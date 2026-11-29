@@ -1,0 +1,40 @@
+---
+source: tests/tui_snapshots.rs
+expression: rendered
+---
+ SharePoint · OneDrive      SharePoint > Acme Engineeri… [Sort: Name] [Cozy] [↻]   [MD] api-gateway-rfc…  [m: Rendered]
+ ▾ PINNED                   [n] New [Ctrl+F] Up [d] DL [s] Share [r] Ren [x] Del   [u: Links] [o: Open] [d: DL]
+   ★ Engineering Docs       [DIR ] RFCs/                    19 items  2026-11-19   Path       /api-gateway-rfc.md
+ ▾ SHAREPOINT                      /RFCs · Maya Patel                              Size       8.4 KiB (8640 bytes)
+  ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
+     ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
+     ▸ Release Artifacts    [MD  ] api-gateway-rfc.md        8.4 KiB  2026-11-19   Modified   2026-11-19T16:35:00Z
+  ▾ ★ Product Hu╭ Links (5) · Enter Open · y Copy · Esc Close ──────────────────────────────────[✕ Esc]╮on (edit)
+     ▸ Roadmap S│  1. Share Link — https://acme.example/:w:/s/eng/api-gateway-rfc-v2                   │
+ ▾ ONEDRIVE     │  2. Open in SharePoint / OneDrive Web — https://acme.example/sites/engineering/Docs/…│w:/s/eng/api-gat
+   ● My Files   │  3. OpenAPI Contract — https://api.acme.example/v2/openapi                           │
+   ◷ Recent     │  4. Grafana SLOs — https://metrics.acme.example/gateway                              │rowser] (press
+   ⇄ Shared with│  5. https://runbooks.acme.example/gateway-failover                                   │for Links)
+                │                                                                                      │
+                │                                                                                      │26-11-19T16:35 ·
+                │                                                                                      │
+                │                                                                                      │26-11-16T10:00 ·
+                │                                                                                      │
+                │                                                                                      │
+                │                                                                                      │────────────────
+                │                                                                                      │
+                │                                                                                      │dered · m Raw ·
+                │                                                                                      │
+                │                                                                                      │
+                │                                                                                      │
+                │                                                                                      │ecture Spec:
+                │                                                                                      │emetry:
+                │ Selected: https://api.acme.example/v2/openapi                                        │: https://runb
+                ╰──────────────────────────────────────────────────────────────────────────────────────╯way-failover
+
+                                                                                  ▎ Summary
+
+                                                                                  • Streaming chunked uploads (> 4
+                                                                                    MiB)
+ Alex Chen                                                                        • Per-tenant adaptive rate limiting
+ SharePoint · Synced · FTS5 ready     [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [Ctrl+, Prefs] [? Help]

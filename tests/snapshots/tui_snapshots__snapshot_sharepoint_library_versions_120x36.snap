@@ -1,0 +1,40 @@
+---
+source: tests/tui_snapshots.rs
+expression: rendered
+---
+ SharePoint · OneDrive      SharePoint > Acme Engineeri… [Sort: Name] [Cozy] [↻]   [MD] api-gateway-rfc…  [m: Rendered]
+ ▾ PINNED                   [n] New [Ctrl+F] Up [d] DL [s] Share [r] Ren [x] Del   [u: Links] [o: Open] [d: DL]
+   ★ Engineering Docs       [DIR ] RFCs/                    19 items  2026-11-19   Path       /api-gateway-rfc.md
+ ▾ SHAREPOINT                      /RFCs · Maya Patel                              Size       8.4 KiB (8640 bytes)
+  ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
+     ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
+     ▸ Release Artifacts    [MD  ] api-gateway-rfc.md        8.4 KiB  2026-11-19   Modified   2026-11-19T16:35:00Z
+  ▾ ★ Product Hub                  /api-gateway-rfc.md · Maya Patel                Sharing    Organization (edit)
+     ▸ Roadmap Specs        [PDF ] security-audit-q4.pdf     1.8 MiB  2026-11-17   Share Link
+ ▾ ONEDRIVE                        /security-audit-q4.pdf · Samira Ortiz          https://acme.example/:w:/s/eng/api-gat
+   ● My Files               [IMG ] slo-dashboard.png       318.8 KiB  2026-11-16  eway-rfc-v2
+   ◷ Recent                        /slo-dashboard.png · Jordan Lee                 Web URL    [Open in Browser] (press
+   ⇄ Shared with Me         [DAT ] terraform-modules.toml    4.0 KiB  2026-11-14  o, h to reveal URL, u for Links)
+                                   /terraform-modules.toml · Alex Chen             Versions (2):
+                                                                                     v5.0 · 8.4 KiB · 2026-11-19T16:35 ·
+                                                                                   Maya Patel
+                                                                                     v4.0 · 7.7 KiB · 2026-11-16T10:00 ·
+                                                                                   Alex Chen
+
+                                                                                  ──────────────────────────────────────
+                                                                                  ──
+                                                                                   Markdown Preview (Rendered · m Raw ·
+                                                                                  u Links · h href OFF):
+                                                                                  ▌ API Gateway v2 RFC
+
+                                                                                  Owner: Platform Architecture Spec:
+                                                                                  OpenAPI Contract ↗ Telemetry:
+                                                                                  Grafana SLOs ↗ Runbook: https://runb
+                                                                                  ooks.acme.example/gateway-failover
+
+                                                                                  ▎ Summary
+
+                                                                                  • Streaming chunked uploads (> 4
+                                                                                    MiB)
+ Alex Chen                                                                        • Per-tenant adaptive rate limiting
+ SharePoint · Synced · FTS5 ready     [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [Ctrl+, Prefs] [? Help]

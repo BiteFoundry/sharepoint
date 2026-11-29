@@ -1,0 +1,40 @@
+---
+source: tests/tui_snapshots.rs
+expression: rendered
+---
+ SharePoint · OneDrive      SharePoint > Acme Engineeri… [Sort: Name] [Cozy] [↻]   [MD] api-gateway-rfc…  [m: Rendered]
+ ▾ PINNED                   [n] New [Ctrl+F] Up [d] DL [s] Share [r] Ren [x] Del   [u: Links] [o: Open] [d: DL]
+   ★ Engineering Docs       [DIR ] RFCs/                    19 items  2026-11-19   Path       /api-gateway-rfc.md
+ ▾ SHAREPOINT                      /RFCs · Maya Patel                              Size       8.4 KiB (8640 bytes)
+  ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
+     ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
+     ▸ Release Artifacts    [MD  ] api-gateway-rfc.md        8.4 KiB  2026-11-19   Modified   2026-11-19T16:35:00Z
+  ▾ ★ Product Hub                  /api-gateway-rfc.md · Maya Patel                Sharing    Organization (edit)
+     ▸ Roadmap Specs   ╭ Command Palette · > cmd  / search · Esc Close ──────────────────[✕ Esc]╮
+ ▾ ONEDRIVE            │> ▏                                                                     │ample/:w:/s/eng/api-gat
+   ● My Files          │                                                                        │
+   ◷ Recent            │ Library: Acme Engineering / Engineering Docs               SharePoint  │en in Browser] (press
+   ⇄ Shared with Me    │ Library: Acme Engineering / Release Artifacts              SharePoint  │URL, u for Links)
+                       │ Library: Product Hub / Roadmap Specs                       SharePoint  │
+                       │ Check for Updates                                                      │iB · 2026-11-19T16:35 ·
+                       │ Create & Copy Share Link                                     s         │
+                       │ Cycle Color Theme                                                      │iB · 2026-11-16T10:00 ·
+                       │ Cycle Image Protocol                                                   │
+                       │ Cycle Sort Mode (Name / Modified / Size / Type)              S         │
+                       │ Delete Selected Item                                         x / Del   │───────────────────────
+                       │ Download Selected File                                       d         │
+                       │ Extract Links from File                                      u         │ew (Rendered · m Raw ·
+                       │ Go to OneDrive: My Files                                               │f OFF):
+                       │ Go to OneDrive: Recent                                                 │2 RFC
+                       │ Go to OneDrive: Shared with Me                                         │
+                       │ HD Image / Interactive HTML Preview                         v / Alt+v  │ Architecture Spec:
+                       │ Keyboard Shortcuts Help                                      ?         │t ↗ Telemetry:
+                       ╰────────────────────────────────────────────────────────────────────────╯Runbook: https://runb
+                                                                                  ooks.acme.example/gateway-failover
+
+                                                                                  ▎ Summary
+
+                                                                                  • Streaming chunked uploads (> 4
+                                                                                    MiB)
+ Alex Chen                                                                        • Per-tenant adaptive rate limiting
+ SharePoint · Synced · FTS5 ready     [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [Ctrl+, Prefs] [? Help]

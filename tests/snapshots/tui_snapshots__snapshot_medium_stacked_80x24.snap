@@ -1,0 +1,28 @@
+---
+source: tests/tui_snapshots.rs
+expression: rendered
+---
+ SharePoint · OneDrive  SharePoint > Acme Engineering … [Sort: Name] [Cozy] [↻]
+ ▾ PINNED               [n] New [Ctrl+F] Up [d] DL [s] Share [r] Ren [x] Del
+   ★ Engineering Docs   [DIR ] RFCs/                       19 items  2026-11-19
+ ▾ SHAREPOINT                  /RFCs · Maya Patel
+  ▾ ★ Acme Engineering  [DIR ] Runbooks/                   11 items  2026-11-18
+     ▸ Engineering Do…         /Runbooks · Jordan Lee
+     ▸ Release Artifa…  [MD  ] api-gateway-rfc.md           8.4 KiB  2026-11-19
+  ▾ ★ Product Hub              /api-gateway-rfc.md · Maya Patel
+     ▸ Roadmap Specs    [PDF ] security-audit-q4.pdf        1.8 MiB  2026-11-17
+ ▾ ONEDRIVE                    /security-audit-q4.pdf · Samira Ortiz
+   ● My Files
+   ◷ Recent             [MD] api-gateway-rfc.md                   [m: Rendered]
+   ⇄ Shared with Me     [u: Links] [o: Open] [d: DL] [s: Share]
+                        Path       /api-gateway-rfc.md
+                        Size       8.4 KiB (8640 bytes)
+                        MIME       text/markdown
+                        Author     Maya Patel
+                        Modified   2026-11-19T16:35:00Z
+                        Sharing    Organization (edit)
+                        Share Link
+                       https://acme.example/:w:/s/eng/api-gateway-rfc-v2
+                        Web URL    [Open in Browser] (press o, h to reveal URL,
+ Alex Chen             u for Links)
+ SharePoint ·… [/ Search] [Ctrl+F Upload] [Ctrl+R Sync] [Ctrl+, Prefs] [? Help]

@@ -1,0 +1,40 @@
+---
+source: tests/tui_snapshots.rs
+expression: rendered
+---
+ OneDrive · SharePoint      OneDrive > My Files          [Sort: Name] [Cozy] [↻]   [MD] q4-roadmap.md     [m: Rendered]
+ ▾ PINNED                   [n] New [Ctrl+F] Up [d] DL [s] Share [r] Ren [x] Del   [u: Links] [o: Open] [d: DL]
+   ★ Engineering Docs       [DIR ] Design Assets/           14 items  2026-11-18   Path       /q4-roadmap.md
+ ▾ ONEDRIVE                        /Design Assets · Maya Patel                     Size       4.7 KiB (4820 bytes)
+   ● My Files               [DIR ] Projects/                 8 items  2026-11-19   MIME       text/markdown
+   ◷ Recent                        /Projects · Alex Chen                           Author     Alex Chen
+   ⇄ Shared with Me         [CSV ] infra-budget-2026.csv    27.7 KiB  2026-11-17   Modified   2026-11-19T15:45:00Z
+ ▾ SHAREPOINT                      /infra-budget-2026.csv · Jordan Lee             Sharing    Organization (view)
+  ▾ ★ Acme Engineering      [MD  ] q4-roadmap.md             4.7 KiB  2026-11-19   Web URL    [Open in Browser] (press
+     ▸ Engineering Docs            /q4-roadmap.md · Alex Chen                     o, h to reveal URL, u for Links)
+     ▸ Release Artifacts    [DAT ] release-checklist.toml    2.1 KiB  2026-11-15   Versions (2):
+  ▾ ★ Product Hub                  /release-checklist.toml · Samira Ortiz            v3.0 · 4.7 KiB · 2026-11-19T15:45 ·
+     ▸ Roadmap Specs        [IMG ] topology-diagram.png    402.9 KiB  2026-11-16   Alex Chen
+                                   /topology-diagram.png · Alex Chen                 v2.0 · 4.2 KiB · 2026-11-14T11:20 ·
+                                                                                   Maya Patel
+
+                                                                                  ──────────────────────────────────────
+                                                                                  ──
+                                                                                   Markdown Preview (Rendered · m Raw ·
+                                                                                  u Links · h href OFF):
+                                                                                  ▌ Q4 Platform Roadmap
+
+                                                                                  ▎ Key Milestones
+
+                                                                                  ☑ Ship SQLite WAL 4-reader pool
+                                                                                  ☑ Enable Kitty / Sixel HD previews
+                                                                                  ☐ Roll out zero-downtime edge sync
+
+                                                                                  ▎ Links
+
+                                                                                  • Architecture RFC ↗
+                                                                                  • SLO Dashboard ↗
+
+
+ Alex Chen
+ OneDrive · Synced · FTS5 ready       [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [Ctrl+, Prefs] [? Help]

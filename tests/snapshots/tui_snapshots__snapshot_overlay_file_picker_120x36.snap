@@ -1,0 +1,40 @@
+---
+source: tests/tui_snapshots.rs
+expression: rendered
+---
+ SharePoint · OneDrive      SharePoint > Acme Engineeri… [Sort: Name] [Cozy] [↻]   [MD] api-gateway-rfc…  [m: Rendered]
+ ▾ PINNED                   [n] New [Ctrl+F] Up [d] DL [s] Share [r] Ren [x] Del   [u: Links] [o: Open] [d: DL]
+   ★ Engineering Docs       [DIR ] RFCs/                    19 items  2026-11-19   Path       /api-gateway-rfc.md
+ ▾ SHAREPOINT                      /RFCs · Maya Patel                              Size       8.4 KiB (8640 bytes)
+  ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
+     ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
+     ▸ Release Ar╭ Upload File · Enter Open/Select · Backspace Up · z Zoxide · Esc Close ──────[✕ Esc]╮9T16:35:00Z
+  ▾ ★ Product Hub│ Dir: /workspace/acme-platform                                                      │ion (edit)
+     ▸ Roadmap Sp│ Filter: ▏                                                                          │
+ ▾ ONEDRIVE      │ 📁  diagrams                                                                 [DIR]  │:w:/s/eng/api-gat
+   ● My Files    │ 📁  specs                                                                    [DIR]  │
+   ◷ Recent      │ 📄  q4-architecture-deck.pdf                                                2.3 MB  │Browser] (press
+   ⇄ Shared with │ 📄  gateway-benchmarks.csv                                                 23.9 KB  │ for Links)
+                 │ 📄  release-notes-v4.md                                                     7.1 KB  │
+                 │ 📄  slo-topology.png                                                      311.4 KB  │026-11-19T16:35 ·
+                 │                                                                                    │
+                 │                                                                                    │026-11-16T10:00 ·
+                 │                                                                                    │
+                 │                                                                                    │
+                 │                                                                                    │─────────────────
+                 │                                                                                    │
+                 │                                                                                    │ndered · m Raw ·
+                 │                                                                                    │:
+                 │                                                                                    │
+                 │                                                                                    │
+                 │                                                                                    │tecture Spec:
+                 │                                                                                    │lemetry:
+                 │                                                                                    │k: https://runb
+                 │ Press z for zoxide jump · Enter to upload into Engineering Docs                    │eway-failover
+                 ╰────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                  ▎ Summary
+
+                                                                                  • Streaming chunked uploads (> 4
+                                                                                    MiB)
+ Alex Chen                                                                        • Per-tenant adaptive rate limiting
+ SharePoint · Synced · FTS5 ready     [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [Ctrl+, Prefs] [? Help]
