@@ -264,7 +264,7 @@ pub fn draw_list(
         1
     };
     let visible_items = list_visible_items(area, ui.density);
-    let skip = selected.saturating_sub(visible_items.saturating_sub(1));
+    let skip = bitefoundry_tui_chrome::selection_offset(selected, items.len(), visible_items, 0);
 
     for (vis_idx, (idx, item)) in items
         .iter()
@@ -881,7 +881,7 @@ pub fn register_list_scrollbar(
         .selected_idx
         .unwrap_or(0)
         .min(total.saturating_sub(1));
-    let skip = selected.saturating_sub(visible_items.saturating_sub(1));
+    let skip = bitefoundry_tui_chrome::selection_offset(selected, total, visible_items, 0);
     let track = Rect::new(body.right().saturating_sub(1), body.y, 1, body.height);
     let geom = bitefoundry_tui_mouse::ScrollbarGeom::new(track, total, visible_items, skip);
     hitmap.add(
@@ -901,26 +901,19 @@ fn render_hover_scrollbar(
     geom: bitefoundry_tui_mouse::ScrollbarGeom,
     theme: &crate::ui::theme::Theme,
 ) {
-    let track = geom.track;
-    let thumb_end = geom.thumb_top.saturating_add(geom.thumb_len);
     let thumb_style = if theme.no_color {
         Style::default().add_modifier(Modifier::REVERSED)
     } else {
         Style::default().fg(theme.accent)
     };
     let track_style = theme.muted_style();
-    let buf = frame.buffer_mut();
-    for y in track.top()..track.bottom() {
-        if let Some(cell) = buf.cell_mut((track.x, y)) {
-            if y >= geom.thumb_top && y < thumb_end {
-                cell.set_symbol("┃");
-                cell.set_style(thumb_style);
-            } else {
-                cell.set_symbol("│");
-                cell.set_style(track_style);
-            }
-        }
-    }
+    bitefoundry_tui_mouse::render_scrollbar(
+        frame.buffer_mut(),
+        geom,
+        thumb_style,
+        track_style,
+        bitefoundry_tui_mouse::ScrollbarStyle::TrackAndThumb,
+    );
 }
 
 /// Narrowest breadcrumb worth keeping beside the short truncation note.

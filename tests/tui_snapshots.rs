@@ -8,7 +8,11 @@
 
 use std::path::PathBuf;
 
-use ratatui::{backend::TestBackend, buffer::Buffer, Terminal};
+use ratatui::{
+    backend::TestBackend,
+    buffer::{Buffer, CellDiffOption},
+    Terminal,
+};
 use sharepoint_cli::{
     auth::{AuthManager, StoredTokens},
     config::{AppConfig, DensityMode, Persona, ThemePreset},
@@ -48,7 +52,7 @@ fn buffer_to_snapshot_string(buf: &Buffer) -> String {
         let mut row = String::with_capacity(area.width as usize);
         for x in area.left()..area.right() {
             if let Some(cell) = buf.cell((x, y)) {
-                if cell.skip {
+                if matches!(cell.diff_option, CellDiffOption::Skip) {
                     continue;
                 }
                 let sym = cell.symbol();

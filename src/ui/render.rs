@@ -4,7 +4,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::Span,
-    widgets::{Clear, Paragraph},
+    widgets::Paragraph,
     Frame,
 };
 use unicode_width::UnicodeWidthStr;
@@ -443,7 +443,7 @@ fn draw_toasts(frame: &mut Frame, area: Rect, ui: &UiState) {
         w,
         1,
     );
-    frame.render_widget(Clear, rect);
+    bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
     let style = if theme.no_color {
         Style::default().add_modifier(Modifier::REVERSED)
     } else {

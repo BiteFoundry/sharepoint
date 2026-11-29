@@ -16,8 +16,7 @@ use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{
-        Block, BorderType, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation,
-        ScrollbarState,
+        Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
     },
     Frame,
 };
@@ -366,7 +365,7 @@ impl HtmlPreviewOverlay {
     ) {
         let theme = ui.theme.clone();
         let rect = Self::modal_rect(area);
-        frame.render_widget(Clear, rect);
+        bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
         hitmap.add(rect, HitTarget::OverlayBody);
 
         let mode_pill = if self.session.raw_mode {
@@ -645,7 +644,7 @@ impl HtmlPreviewOverlay {
             for y in draw_rect.y..y_end {
                 for x in draw_rect.x..x_end {
                     if let Some(cell) = buf.cell_mut((x, y)) {
-                        cell.set_skip(true);
+                        cell.set_diff_option(ratatui::buffer::CellDiffOption::Skip);
                     }
                 }
             }
@@ -1057,8 +1056,14 @@ mod tests {
                 overlay.draw(frame, frame.area(), &app, &mut ui, &mut hitmap);
                 if let Some(pg) = ui.pending_pixel_graphics.first() {
                     let buf = frame.buffer_mut();
-                    all_cells_skipped = (pg.rect.y..pg.rect.bottom())
-                        .all(|y| (pg.rect.x..pg.rect.right()).all(|x| buf[(x, y)].skip));
+                    all_cells_skipped = (pg.rect.y..pg.rect.bottom()).all(|y| {
+                        (pg.rect.x..pg.rect.right()).all(|x| {
+                            matches!(
+                                buf[(x, y)].diff_option,
+                                ratatui::buffer::CellDiffOption::Skip
+                            )
+                        })
+                    });
                 }
             })
             .unwrap();

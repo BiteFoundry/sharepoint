@@ -844,7 +844,7 @@ fn my_drive() -> crate::models::DriveInfo {
 #[tokio::test]
 async fn shared_with_me_folder_navigate_up_returns_to_shared_with_me() {
     use super::{ActiveViewSource, Focus};
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     let (mut app, mut ui, _ui_rx, mut nudge_rx) = build_nav_test_env(None);
     app.my_drive = Some(my_drive());
@@ -1135,7 +1135,7 @@ async fn unloaded_site_past_prefetch_renders_collapsed_and_reports_load_errors()
 #[tokio::test]
 async fn right_opens_list_folder_and_left_collapses_or_climbs_in_nav() {
     use super::{Action, ActiveViewSource, Focus, NavRow};
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     let keymap = crate::ui::keymap::Keymap::default_sharepoint();
     let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
@@ -1325,7 +1325,7 @@ async fn theme_picker_live_preview_filter_revert_and_confirm() {
     use crate::ui::overlays::settings::SettingsState;
     use crate::ui::overlays::{Overlay, OverlayKind};
     use crate::ui::theme::Theme;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     let _lock = crate::config::TEST_ENV_LOCK.lock().await;
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1975,7 +1975,7 @@ async fn pane_divider_drag_resizes_and_clamps_sidebar_and_scrollbar_drag_scrolls
     assert!(!ui.scrollbar_drag.is_dragging());
 
     // 3. Alt+M toggles mouse capture cleanly
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let alt_m = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT);
     assert_eq!(
         crate::ui::event::key_to_action(alt_m, super::Focus::List, &ui.keymap, false),

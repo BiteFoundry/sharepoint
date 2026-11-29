@@ -2,7 +2,8 @@
 //!
 //! Focus-specific bindings take precedence over global bindings.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use bitefoundry_tui_chrome::is_actionable_key;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::ui::{action::Action, app::Focus, overlays::OverlayKind};
 
@@ -196,7 +197,7 @@ impl Keymap {
     }
 
     fn resolve_with(&self, focus: Focus, key: KeyEvent, include_global: bool) -> Option<Action> {
-        if key.kind != KeyEventKind::Press {
+        if !is_actionable_key(key) {
             return None;
         }
         self.bindings

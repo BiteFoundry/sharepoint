@@ -1,17 +1,19 @@
 //! Terminal event (key / mouse) -> `Action` conversion.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
+use bitefoundry_tui_chrome::{is_actionable_key, normalize_ime_key, printable_text_char};
+use ratatui::crossterm::event::{KeyEvent, KeyModifiers, MouseEvent};
 
 use crate::ui::{action::Action, app::Focus, hitmap::HitMap, keymap::Keymap};
 
-/// Maps a crossterm `KeyEvent` to an `Action` respecting text input focus.
+/// Maps a crossterm `KeyEvent` to an `Action` respecting text input focus,
+/// `KeyEventKind::Repeat`, Windows European AltGr symbols, and Korean 2-beolsik IME.
 pub fn key_to_action(
     key: KeyEvent,
     focus: Focus,
     keymap: &Keymap,
     text_input: bool,
 ) -> Option<Action> {
-    if key.kind != KeyEventKind::Press {
+    if !is_actionable_key(key) {
         return None;
     }
 
@@ -19,19 +21,20 @@ pub fn key_to_action(
         if let Some(action) = keymap.resolve_scoped(focus, key) {
             return Some(action);
         }
-        if is_plain_text(key) {
-            if let KeyCode::Char(ch) = key.code {
-                return Some(Action::Input(ch));
-            }
+        if let Some(ch) = printable_text_char(key) {
+            return Some(Action::Input(ch));
         }
+        let normalized = normalize_ime_key(key);
+        return keymap.resolve(focus, normalized);
     }
 
-    if let Some(action) = keymap.resolve(focus, key) {
+    let normalized = normalize_ime_key(key);
+    if let Some(action) = keymap.resolve(focus, normalized) {
         return Some(action);
     }
 
-    if focus == Focus::Overlay && is_plain_text(key) {
-        if let KeyCode::Char(ch) = key.code {
+    if focus == Focus::Overlay {
+        if let Some(ch) = printable_text_char(normalized) {
             return Some(Action::Input(ch));
         }
     }
@@ -39,14 +42,8 @@ pub fn key_to_action(
     None
 }
 
-fn is_plain_text(key: KeyEvent) -> bool {
-    !key.modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        && matches!(key.code, KeyCode::Char(ch) if !ch.is_control())
-}
-
 pub fn mouse_to_action(mouse: MouseEvent, _hitmap: &HitMap) -> Option<Action> {
-    use crossterm::event::{MouseButton, MouseEventKind};
+    use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
     match mouse.kind {
         MouseEventKind::Down(MouseButton::Left) => Some(Action::Click {
@@ -86,5 +83,121 @@ pub fn mouse_to_action(mouse: MouseEvent, _hitmap: &HitMap) -> Option<Action> {
             row: mouse.row,
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::crossterm::event::{KeyCode, KeyEventKind};
+
+    use super::*;
+    use crate::ui::overlays::OverlayKind;
+
+    #[test]
+    fn key_repeat_is_actionable_and_release_is_ignored() {
+        let map = Keymap::default_sharepoint();
+
+        let repeat_j =
+            KeyEvent::new_with_kind(KeyCode::Char('j'), KeyModifiers::NONE, KeyEventKind::Repeat);
+        assert_eq!(
+            key_to_action(repeat_j, Focus::List, &map, false),
+            Some(Action::MoveDown)
+        );
+        assert_eq!(
+            key_to_action(repeat_j, Focus::Overlay, &map, true),
+            Some(Action::Input('j'))
+        );
+
+        let release_j = KeyEvent::new_with_kind(
+            KeyCode::Char('j'),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        );
+        assert_eq!(key_to_action(release_j, Focus::List, &map, false), None);
+        assert_eq!(key_to_action(release_j, Focus::Overlay, &map, true), None);
+    }
+
+    #[test]
+    fn altgr_symbols_and_korean_ime_respect_text_vs_command_mode() {
+        let map = Keymap::default_sharepoint();
+        let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+
+        // Windows European AltGr symbols reach text inputs intact.
+        for ch in ['@', '€', '{', '}', '[', ']', '\\'] {
+            let ev = KeyEvent::new(KeyCode::Char(ch), altgr);
+            assert_eq!(
+                key_to_action(ev, Focus::Overlay, &map, true),
+                Some(Action::Input(ch))
+            );
+        }
+
+        // Command mode translates 2-beolsik Hangul jamo to physical QWERTY shortcuts.
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅓ'), KeyModifiers::NONE),
+                Focus::List,
+                &map,
+                false,
+            ),
+            Some(Action::MoveDown)
+        );
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅇ'), KeyModifiers::NONE),
+                Focus::List,
+                &map,
+                false,
+            ),
+            Some(Action::DownloadSelected)
+        );
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅅ'), KeyModifiers::CONTROL),
+                Focus::List,
+                &map,
+                false,
+            ),
+            Some(Action::OpenOverlay(OverlayKind::ThemePicker))
+        );
+        // Non-text overlay command keys (e.g. 'q' to close Help / ImagePreview) also normalize.
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅂ'), KeyModifiers::NONE),
+                Focus::Overlay,
+                &map,
+                false,
+            ),
+            Some(Action::Input('q'))
+        );
+
+        // Text input mode NEVER mangles Korean jamo or composed syllables, while still
+        // allowing modified global shortcuts (e.g. Ctrl+t via 'ㅅ').
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅂ'), KeyModifiers::NONE),
+                Focus::Overlay,
+                &map,
+                true,
+            ),
+            Some(Action::Input('ㅂ'))
+        );
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('한'), KeyModifiers::NONE),
+                Focus::Overlay,
+                &map,
+                true,
+            ),
+            Some(Action::Input('한'))
+        );
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅅ'), KeyModifiers::CONTROL),
+                Focus::Overlay,
+                &map,
+                true,
+            ),
+            Some(Action::OpenOverlay(OverlayKind::ThemePicker))
+        );
     }
 }

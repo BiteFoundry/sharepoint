@@ -40,27 +40,7 @@ pub fn modal_image_cache_key(
     )
 }
 
-pub fn truncate_width(s: &str, max_w: usize) -> String {
-    if max_w == 0 {
-        return String::new();
-    }
-    if s.width() <= max_w {
-        return s.to_string();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    let budget = max_w.saturating_sub(1);
-    for ch in s.chars() {
-        let cw = ch.width().unwrap_or(0);
-        if used + cw > budget {
-            break;
-        }
-        out.push(ch);
-        used += cw;
-    }
-    out.push('…');
-    out
-}
+pub use bitefoundry_tui_chrome::truncate_width;
 
 pub fn wrapped_line_count(lines: &[Line<'_>], width: u16) -> usize {
     let max_w = width as usize;

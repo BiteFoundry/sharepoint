@@ -6,10 +6,36 @@
 
 use std::{ops::Deref, path::Path};
 
-use bitefoundry_theme::{NamedThemeResolution, SemanticStyles, TerminalColorTier, ThemeTokens};
+use bitefoundry_theme::{
+    BrandAccent, NamedThemeResolution, SemanticStyles, TerminalColorTier, ThemeTokens,
+};
 use ratatui::style::{Color, Style};
 
 use crate::config::ThemePreset;
+
+/// Native SharePoint Teal Brand DNA (`#038387` light / `#2DD4BF` dark) overlaid onto
+/// neutral transparent-canvas presets (`editorial-light`, `editorial-dark`, `default`)
+/// via [`SemanticStyles::with_brand_accent`], while preserving full colored palettes verbatim.
+pub const SHAREPOINT_BRAND: BrandAccent = BrandAccent {
+    primary_light: Color::Rgb(3, 131, 135), // #038387 SharePoint Teal
+    primary_dark: Color::Rgb(45, 212, 191), // #2DD4BF Luminous SharePoint Teal
+    secondary_light: Color::Rgb(0, 100, 120), // #006478 Deep OneDrive Ocean Teal
+    secondary_dark: Color::Rgb(94, 234, 212), // #5EEAD4 Soft Aqua Mint
+    tertiary_light: Color::Rgb(15, 108, 189), // #0F6CBD Fluent OneDrive Blue
+    tertiary_dark: Color::Rgb(119, 183, 247), // #77B7F7 Fluent Sky Blue
+    pill_fg_light: Color::Rgb(3, 131, 135), // #038387
+    pill_bg_light: Color::Rgb(224, 244, 244), // #E0F4F4 Soft Teal Wash
+    pill_fg_dark: Color::Rgb(94, 234, 212), // #5EEAD4
+    pill_bg_dark: Color::Rgb(17, 46, 48),   // #112E30 Deep Teal Tint
+    pill_hover_fg_light: Color::Rgb(255, 255, 255),
+    pill_hover_bg_light: Color::Rgb(3, 131, 135), // #038387
+    pill_hover_fg_dark: Color::Rgb(12, 24, 26),   // #0C181A
+    pill_hover_bg_dark: Color::Rgb(45, 212, 191), // #2DD4BF
+    selected_fg_light: Color::Rgb(2, 92, 95),     // #025C5F Deep Teal Ink
+    selected_bg_light: Color::Rgb(224, 244, 244), // #E0F4F4
+    selected_fg_dark: Color::Rgb(224, 251, 248),  // #E0FBF8 Pale Mint Ink
+    selected_bg_dark: Color::Rgb(19, 52, 54),     // #133436 Subtle Teal Selection
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
@@ -45,8 +71,11 @@ impl Default for Theme {
 }
 
 impl Theme {
-    /// Constructs a SharePoint / OneDrive [`Theme`] from shared [`ThemeTokens`].
+    /// Constructs a SharePoint / OneDrive [`Theme`] from shared [`ThemeTokens`],
+    /// attaching [`SHAREPOINT_BRAND`] DNA deterministically in TrueColor mode.
     pub fn from_tokens(t: &ThemeTokens) -> Self {
+        let styles = SemanticStyles::with_brand_accent(t.clone(), SHAREPOINT_BRAND);
+        let t = styles.tokens();
         let (bg_mention_me, _) = t.mention_colors();
         let bg_reaction_me = if t.no_color {
             Color::Reset
@@ -66,21 +95,31 @@ impl Theme {
         } else {
             t.warning
         };
+        let own = t.accent_soft;
+        let unread = t.tag_fg;
+        let unread_divider = t.error;
+        let reply = t.accent;
+        let date_separator = t.divider;
+        let toast = t.toast_color();
+        let code_bg = t.bg_code;
+        let subject = t.accent_soft;
+        let fg = t.fg_primary;
+        let muted = t.fg_muted;
         Self {
-            styles: SemanticStyles::from_tokens(t),
+            styles,
             bg_mention_me,
             bg_reaction_me,
             fg_mention_me,
-            own: t.accent_soft,
-            unread: t.tag_fg,
-            unread_divider: t.error,
-            reply: t.accent,
-            date_separator: t.divider,
-            toast: t.toast_color(),
-            code_bg: t.bg_code,
-            subject: t.accent_soft,
-            fg: t.fg_primary,
-            muted: t.fg_muted,
+            own,
+            unread,
+            unread_divider,
+            reply,
+            date_separator,
+            toast,
+            code_bg,
+            subject,
+            fg,
+            muted,
         }
     }
 
@@ -251,7 +290,6 @@ mod tests {
         for tokens in [
             bitefoundry_theme::dracula(),
             bitefoundry_theme::daylight_light(),
-            bitefoundry_theme::terminal_default(),
             bitefoundry_theme::ansi16(),
             bitefoundry_theme::no_color(),
         ] {
@@ -274,6 +312,35 @@ mod tests {
             assert_eq!(roundtrip.accent, tokens.accent);
             assert_eq!(roundtrip.author_palette, tokens.author_palette);
         }
+    }
+
+    #[test]
+    fn sharepoint_brand_overlays_neutral_presets_and_preserves_colored_palettes() {
+        let ed_light = Theme::from_tokens(&bitefoundry_theme::editorial_light());
+        assert_eq!(ed_light.brand_accent(), Some(&SHAREPOINT_BRAND));
+        assert_eq!(ed_light.accent, Color::Rgb(3, 131, 135));
+        assert_eq!(ed_light.border_focus, Color::Rgb(3, 131, 135));
+        assert_eq!(ed_light.reply, SHAREPOINT_BRAND.primary_light);
+
+        let ed_dark = Theme::from_tokens(&bitefoundry_theme::editorial_dark());
+        assert_eq!(ed_dark.brand_accent(), Some(&SHAREPOINT_BRAND));
+        assert_eq!(ed_dark.accent, Color::Rgb(45, 212, 191));
+        assert_eq!(ed_dark.border_focus, Color::Rgb(45, 212, 191));
+        assert_eq!(ed_dark.reply, SHAREPOINT_BRAND.primary_dark);
+
+        let term_default = Theme::from_tokens(&bitefoundry_theme::terminal_default());
+        assert_eq!(term_default.bg_canvas, Color::Reset);
+        assert_eq!(term_default.accent, SHAREPOINT_BRAND.primary_dark);
+
+        let tokyo_raw = bitefoundry_theme::tokyo_night();
+        let tokyo = Theme::from_tokens(&tokyo_raw);
+        assert_eq!(tokyo.brand_accent(), Some(&SHAREPOINT_BRAND));
+        assert_eq!(tokyo.accent, tokyo_raw.accent);
+        assert_eq!(tokyo.bg_selected, tokyo_raw.bg_selected);
+
+        let mono = Theme::from_tokens(&bitefoundry_theme::no_color());
+        assert!(mono.no_color);
+        assert_eq!(mono.accent, Color::Reset);
     }
 
     #[tokio::test]

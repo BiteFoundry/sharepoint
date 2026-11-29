@@ -213,22 +213,23 @@ fn buffer_to_rows(buf: &Buffer) -> Value {
 
         for x in 0..buf.area.width {
             let cell = &buf[(x, y)];
-            let (ch, fg, bg, flags) = if skip_next || cell.skip {
-                skip_next = false;
-                let prev_bg = cur_style.map(|(_, b, _)| b).unwrap_or(cell.bg);
-                (' ', cell.fg, prev_bg, 0)
-            } else {
-                let sym = cell.symbol();
-                if unicode_width::UnicodeWidthStr::width(sym) >= 2 {
-                    skip_next = true;
-                }
-                (
-                    normalize_cell_char(sym),
-                    cell.fg,
-                    cell.bg,
-                    modifier_flags(cell.modifier),
-                )
-            };
+            let (ch, fg, bg, flags) =
+                if skip_next || matches!(cell.diff_option, ratatui::buffer::CellDiffOption::Skip) {
+                    skip_next = false;
+                    let prev_bg = cur_style.map(|(_, b, _)| b).unwrap_or(cell.bg);
+                    (' ', cell.fg, prev_bg, 0)
+                } else {
+                    let sym = cell.symbol();
+                    if unicode_width::UnicodeWidthStr::width(sym) >= 2 {
+                        skip_next = true;
+                    }
+                    (
+                        normalize_cell_char(sym),
+                        cell.fg,
+                        cell.bg,
+                        modifier_flags(cell.modifier),
+                    )
+                };
             let key = (fg, bg, flags);
 
             if cur_style == Some(key) {

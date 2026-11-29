@@ -286,9 +286,9 @@ async fn load_more_raises_limit_and_resets_on_navigation() {
 
     // The key is bound where the list is, and is plain text inside a text overlay.
     let keymap = Keymap::default_sharepoint();
-    let shift_l = crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('L'),
-        crossterm::event::KeyModifiers::SHIFT,
+    let shift_l = ratatui::crossterm::event::KeyEvent::new(
+        ratatui::crossterm::event::KeyCode::Char('L'),
+        ratatui::crossterm::event::KeyModifiers::SHIFT,
     );
     for focus in [Focus::List, Focus::Inspector] {
         assert_eq!(keymap.resolve(focus, shift_l), Some(Action::LoadMoreItems));

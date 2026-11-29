@@ -8,23 +8,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use bitefoundry_tui_mouse::{write_disable_mouse, write_enable_mouse_any};
-#[cfg(not(windows))]
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
-use crossterm::event::{
-    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
-    Event as CrosstermEvent, KeyEventKind, MouseEventKind,
+use bitefoundry_tui_chrome::{
+    is_actionable_key, is_safe_terminal_area, restore_terminal_best_effort, SyncGuard,
 };
-use crossterm::event::{
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-};
-use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement, BeginSynchronizedUpdate,
-    EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
-};
-use crossterm::{execute, queue};
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::Rect;
+use ratatui::buffer::{Buffer, CellDiffOption, CellWidth};
+use ratatui::crossterm::event::{
+    DisableFocusChange, EnableFocusChange, Event as CrosstermEvent, KeyboardEnhancementFlags,
+    MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{
+    disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement,
+};
+use ratatui::layout::{Position, Rect};
 use ratatui::Terminal;
 use tokio::sync::mpsc;
 
@@ -45,151 +42,32 @@ use crate::ui::{
 
 static KITTY_USED_GLOBAL: AtomicBool = AtomicBool::new(false);
 
-/// VT DECSET sequence for X10 + button-motion + any-event hover (`?1003h`) + SGR mouse reporting.
-/// Writing these explicitly ensures ConPTY / Windows Terminal / xterm.js / Unix terminals
-/// report hover motion, drag, and wheel events cleanly.
-pub(crate) fn write_vt_mouse_enable(w: &mut impl io::Write) -> io::Result<()> {
-    write_enable_mouse_any(w)
-}
-
-pub(crate) fn write_vt_mouse_disable(w: &mut impl io::Write) -> io::Result<()> {
-    write_disable_mouse(w)
-}
-
-fn apply_mouse_capture(enabled: bool, out: &mut impl io::Write) {
-    if enabled {
-        let _ = execute!(out, EnableMouseCapture);
-        let _ = write_vt_mouse_enable(out);
-        #[cfg(windows)]
-        win_console::enforce_windows_mouse_capture();
-    } else {
-        let _ = write_vt_mouse_disable(out);
-        let _ = execute!(out, DisableMouseCapture);
-        #[cfg(windows)]
-        win_console::release_windows_mouse_capture();
-    }
-}
-
-#[cfg(windows)]
-mod win_console {
-    use std::ptr::null_mut;
-
-    const GENERIC_READ: u32 = 0x8000_0000;
-    const GENERIC_WRITE: u32 = 0x4000_0000;
-    const FILE_SHARE_READ: u32 = 0x0000_0001;
-    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
-    const OPEN_EXISTING: u32 = 3;
-    const INVALID_HANDLE_VALUE: isize = -1;
-    const STD_INPUT_HANDLE: u32 = 0xFFFF_FFF6;
-
-    const ENABLE_WINDOW_INPUT: u32 = 0x0008;
-    const ENABLE_MOUSE_INPUT: u32 = 0x0010;
-    const ENABLE_QUICK_EDIT_MODE: u32 = 0x0040;
-    pub const ENABLE_EXTENDED_FLAGS: u32 = 0x0080;
-
-    /// Raw-mode + ConPTY mouse capture console input mode (`0x0098`):
-    /// enables `ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS`,
-    /// explicitly clearing `ENABLE_QUICK_EDIT_MODE`, `ENABLE_VIRTUAL_TERMINAL_INPUT`,
-    /// `ENABLE_LINE_INPUT`, `ENABLE_ECHO_INPUT`, and `ENABLE_PROCESSED_INPUT`.
-    pub const TUI_MOUSE_CAPTURE_MODE: u32 =
-        ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS;
-
-    /// Raw-mode console input with ConPTY QuickEdit restored (`0x00C8`) when mouse capture
-    /// is toggled OFF (`Alt+M`): clears `ENABLE_MOUSE_INPUT` and re-enables
-    /// `ENABLE_QUICK_EDIT_MODE` so native terminal selection works while raw keys remain live.
-    pub const TUI_MOUSE_RELEASED_MODE: u32 =
-        ENABLE_WINDOW_INPUT | ENABLE_QUICK_EDIT_MODE | ENABLE_EXTENDED_FLAGS;
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn CreateFileW(
-            lp_file_name: *const u16,
-            dw_desired_access: u32,
-            dw_share_mode: u32,
-            lp_security_attributes: *mut std::ffi::c_void,
-            dw_creation_disposition: u32,
-            dw_flags_and_attributes: u32,
-            h_template_file: isize,
-        ) -> isize;
-        fn CloseHandle(h_object: isize) -> i32;
-        fn GetStdHandle(n_std_handle: u32) -> isize;
-        fn GetConsoleMode(h_console_handle: isize, lp_mode: *mut u32) -> i32;
-        fn SetConsoleMode(h_console_handle: isize, dw_mode: u32) -> i32;
-    }
-
-    fn with_conin_handle<T>(f: impl FnOnce(isize) -> Option<T>) -> Option<T> {
-        const CONIN_WIDE: [u16; 7] = [
-            b'C' as u16,
-            b'O' as u16,
-            b'N' as u16,
-            b'I' as u16,
-            b'N' as u16,
-            b'$' as u16,
-            0,
-        ];
-        let conin = unsafe {
-            CreateFileW(
-                CONIN_WIDE.as_ptr(),
-                GENERIC_READ | GENERIC_WRITE,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                null_mut(),
-                OPEN_EXISTING,
-                0,
-                0,
-            )
-        };
-        if conin != 0 && conin != INVALID_HANDLE_VALUE {
-            let res = f(conin);
-            unsafe {
-                CloseHandle(conin);
-            }
-            return res;
+/// Marks cells covered by erased pixel graphics rects with [`CellDiffOption::AlwaysUpdate`]
+/// so Ratatui 0.30 repaints only the invalidated regions without a full `terminal.clear()`.
+fn mark_rects_always_update(buf: &mut Buffer, rects: &[Rect]) {
+    let bounds = buf.area;
+    for &rect in rects {
+        let clipped = rect.intersection(bounds);
+        if clipped.width == 0 || clipped.height == 0 {
+            continue;
         }
-        let std_in = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-        if std_in != 0 && std_in != INVALID_HANDLE_VALUE {
-            f(std_in)
-        } else {
-            None
-        }
-    }
-
-    pub fn snapshot_console_mode() -> Option<u32> {
-        with_conin_handle(|h| {
-            let mut mode = 0u32;
-            if unsafe { GetConsoleMode(h, &mut mode) } != 0 {
-                Some(mode)
-            } else {
-                None
-            }
-        })
-    }
-
-    pub fn enforce_windows_mouse_capture() {
-        let _ = with_conin_handle(|h| {
-            unsafe {
-                SetConsoleMode(h, TUI_MOUSE_CAPTURE_MODE);
-            }
-            Some(())
-        });
-    }
-
-    pub fn release_windows_mouse_capture() {
-        let _ = with_conin_handle(|h| {
-            unsafe {
-                SetConsoleMode(h, TUI_MOUSE_RELEASED_MODE);
-            }
-            Some(())
-        });
-    }
-
-    pub fn restore_console_mode(orig_mode: Option<u32>) {
-        if let Some(mode) = orig_mode {
-            let _ = with_conin_handle(|h| {
-                unsafe {
-                    SetConsoleMode(h, mode | ENABLE_EXTENDED_FLAGS);
+        for y in clipped.top()..clipped.bottom() {
+            if clipped.left() > bounds.left() {
+                if let Some(left_cell) = buf.cell_mut((clipped.left() - 1, y)) {
+                    if matches!(left_cell.diff_option, CellDiffOption::None)
+                        && left_cell.cell_width() > 1
+                    {
+                        left_cell.set_diff_option(CellDiffOption::AlwaysUpdate);
+                    }
                 }
-                Some(())
-            });
+            }
+            for x in clipped.left()..clipped.right() {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    if matches!(cell.diff_option, CellDiffOption::None) {
+                        cell.set_diff_option(CellDiffOption::AlwaysUpdate);
+                    }
+                }
+            }
         }
     }
 }
@@ -445,8 +323,8 @@ impl TerminalEventReader {
             .name("tui-event-reader".to_string())
             .spawn(move || {
                 while !stop.load(Ordering::Acquire) {
-                    match crossterm::event::poll(EVENT_READER_POLL) {
-                        Ok(true) => match crossterm::event::read() {
+                    match ratatui::crossterm::event::poll(EVENT_READER_POLL) {
+                        Ok(true) => match ratatui::crossterm::event::read() {
                             Ok(ev) => {
                                 if tx.send(ReaderMsg::Event(ev)).is_err() {
                                     break;
@@ -493,8 +371,8 @@ impl TerminalEventReader {
     /// and stashing the first non-`Moved` event in `self.peeked` so no input is lost.
     fn drain_coalesced_moved(
         &mut self,
-        mut latest: crossterm::event::MouseEvent,
-    ) -> crossterm::event::MouseEvent {
+        mut latest: ratatui::crossterm::event::MouseEvent,
+    ) -> ratatui::crossterm::event::MouseEvent {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 ReaderMsg::Event(CrosstermEvent::Mouse(m))
@@ -523,49 +401,27 @@ impl Drop for TerminalEventReader {
 }
 
 struct TerminalGuard {
+    chrome: bitefoundry_tui_chrome::TerminalGuard,
     keyboard_enhanced: bool,
     kitty_used: bool,
     pixel_tracker: PixelLayerTracker,
     last_inspector_area: Rect,
-    #[cfg(windows)]
-    orig_conin_mode: Option<u32>,
 }
 
 impl TerminalGuard {
     fn enter(
         image_pref: ImageProtocolPreference,
     ) -> Result<(Self, Terminal<TuiBackend>, TerminalGraphicsCaps)> {
-        #[cfg(windows)]
-        let orig_conin_mode = win_console::snapshot_console_mode();
-
-        enable_raw_mode()?;
-        let mut stdout = io::stdout();
         // Probe graphics & cell pixel size while raw mode is active and BEFORE
         // EnterAlternateScreen / EnableMouseCapture / EnableBracketedPaste so mouse
         // movement or console-mode swaps never race with CSI/DA1/Kitty replies.
+        enable_raw_mode()?;
         let probed_caps = img_preview::probe_terminal_graphics_caps(image_pref);
+        let _ = disable_raw_mode();
 
-        #[cfg(not(windows))]
-        {
-            execute!(
-                stdout,
-                EnterAlternateScreen,
-                EnableMouseCapture,
-                EnableBracketedPaste,
-                EnableFocusChange
-            )?;
-            write_vt_mouse_enable(&mut stdout)?;
-        }
-        #[cfg(windows)]
-        {
-            execute!(
-                stdout,
-                EnterAlternateScreen,
-                EnableMouseCapture,
-                EnableFocusChange
-            )?;
-            write_vt_mouse_enable(&mut stdout)?;
-        }
+        let chrome = bitefoundry_tui_chrome::TerminalGuard::enter(true, cfg!(not(windows)))?;
+        let mut stdout = io::stdout();
+        execute!(stdout, EnableFocusChange)?;
         let keyboard_enhanced = if supports_keyboard_enhancement().unwrap_or(false) {
             execute!(
                 stdout,
@@ -579,12 +435,6 @@ impl TerminalGuard {
             false
         };
 
-        #[cfg(windows)]
-        {
-            win_console::enforce_windows_mouse_capture();
-            let _ = write_vt_mouse_enable(&mut stdout);
-        }
-
         // One frame is assembled in a 64 KiB buffer and written in a single flush, instead of
         // one console write per cell run.
         let backend =
@@ -595,12 +445,11 @@ impl TerminalGuard {
 
         Ok((
             Self {
+                chrome,
                 keyboard_enhanced,
                 kitty_used: false,
                 pixel_tracker: PixelLayerTracker::default(),
                 last_inspector_area: Rect::default(),
-                #[cfg(windows)]
-                orig_conin_mode,
             },
             terminal,
             probed_caps,
@@ -617,42 +466,18 @@ impl TerminalGuard {
         if self.keyboard_enhanced {
             let _ = execute!(stdout, PopKeyboardEnhancementFlags);
         }
-        #[cfg(not(windows))]
-        {
-            let _ = write_vt_mouse_disable(&mut stdout);
-            let _ = execute!(
-                stdout,
-                DisableFocusChange,
-                DisableBracketedPaste,
-                DisableMouseCapture,
-                LeaveAlternateScreen
-            );
-        }
-        #[cfg(windows)]
-        {
-            let _ = write_vt_mouse_disable(&mut stdout);
-            let _ = execute!(
-                stdout,
-                DisableFocusChange,
-                DisableMouseCapture,
-                LeaveAlternateScreen
-            );
-        }
-        let _ = disable_raw_mode();
-        #[cfg(windows)]
-        win_console::restore_console_mode(self.orig_conin_mode);
+        let _ = execute!(stdout, DisableFocusChange);
     }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         self.restore();
+        // `self.chrome` drops next and calls `restore_terminal_best_effort()` + Windows console restore.
     }
 }
 
-fn install_panic_hook(keyboard_enhanced: bool, orig_conin_mode: Option<u32>) {
-    #[cfg(not(windows))]
-    let _ = orig_conin_mode;
+fn install_panic_hook(keyboard_enhanced: bool) {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let mut stdout = io::stdout();
@@ -664,30 +489,8 @@ fn install_panic_hook(keyboard_enhanced: bool, orig_conin_mode: Option<u32>) {
         if keyboard_enhanced {
             let _ = execute!(stdout, PopKeyboardEnhancementFlags);
         }
-        #[cfg(not(windows))]
-        {
-            let _ = write_vt_mouse_disable(&mut stdout);
-            let _ = execute!(
-                stdout,
-                DisableFocusChange,
-                DisableBracketedPaste,
-                DisableMouseCapture,
-                LeaveAlternateScreen
-            );
-        }
-        #[cfg(windows)]
-        {
-            let _ = write_vt_mouse_disable(&mut stdout);
-            let _ = execute!(
-                stdout,
-                DisableFocusChange,
-                DisableMouseCapture,
-                LeaveAlternateScreen
-            );
-        }
-        let _ = disable_raw_mode();
-        #[cfg(windows)]
-        win_console::restore_console_mode(orig_conin_mode);
+        let _ = execute!(stdout, DisableFocusChange);
+        restore_terminal_best_effort();
         prev(info);
     }));
 }
@@ -701,11 +504,7 @@ pub async fn run_tui(
     theme_override: Option<String>,
 ) -> Result<()> {
     let (mut guard, mut terminal, probed_caps) = TerminalGuard::enter(config.image_protocol)?;
-    #[cfg(windows)]
-    let orig_conin_mode = guard.orig_conin_mode;
-    #[cfg(not(windows))]
-    let orig_conin_mode = None;
-    install_panic_hook(guard.keyboard_enhanced, orig_conin_mode);
+    install_panic_hook(guard.keyboard_enhanced);
 
     let (ui_tx, mut ui_rx) = mpsc::unbounded_channel::<UiMsg>();
     let user_id = graph.my_user_id().map(str::to_string);
@@ -756,12 +555,7 @@ pub async fn run_tui(
             {
                 events.pause();
                 img_preview::refresh_cell_pixel_size(&mut ui.graphics_caps);
-                if ui.hover.capture_enabled {
-                    win_console::enforce_windows_mouse_capture();
-                    let _ = write_vt_mouse_enable(terminal.backend_mut());
-                } else {
-                    win_console::release_windows_mouse_capture();
-                }
+                let _ = guard.chrome.set_mouse_capture(ui.hover.capture_enabled);
                 events.resume();
             }
             #[cfg(not(windows))]
@@ -792,7 +586,7 @@ pub async fn run_tui(
                     last_activity_sent = Some(Instant::now());
                 }
                 let maybe_action = match ev {
-                    CrosstermEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                    CrosstermEvent::Key(key) if is_actionable_key(key) => {
                         event::key_to_action(key, ui.effective_focus(), &ui.keymap, ui.accepts_text_input())
                     }
                     CrosstermEvent::Mouse(mouse) if matches!(mouse.kind, MouseEventKind::Moved) => {
@@ -824,7 +618,7 @@ pub async fn run_tui(
                     }
                     if ui.mouse_capture_dirty {
                         ui.mouse_capture_dirty = false;
-                        apply_mouse_capture(ui.hover.capture_enabled, terminal.backend_mut());
+                        let _ = guard.chrome.set_mouse_capture(ui.hover.capture_enabled);
                     }
                     if let Some(seq) = ui.pending_osc52.take() {
                         let out = terminal.backend_mut();
@@ -865,14 +659,22 @@ fn draw_frame(
     ui: &mut UiState,
     guard: &mut TerminalGuard,
 ) -> Result<()> {
-    // Everything below goes through the terminal's buffered writer, so the synchronized
-    // update markers, the cells and the pixel escapes reach the console in order.
-    let _ = queue!(terminal.backend_mut(), BeginSynchronizedUpdate);
+    let size = terminal.size()?;
+    if !is_safe_terminal_area(Rect::new(0, 0, size.width, size.height)) {
+        return Ok(());
+    }
 
-    let mut cursor_pos = None;
-    terminal.draw(|frame| {
-        cursor_pos = ui::draw(frame, app, ui);
-    })?;
+    // Nesting-safe DEC Mode 2026 (`?2026h`/`?2026l`) guard: RAII drop ensures `?2026l` is
+    // emitted on early `?` return and tracked for panic-safe restoration.
+    let sync_guard = SyncGuard::begin()?;
+
+    // Render into Ratatui's back buffer first so pixel erasure can mark invalidated cells
+    // with `CellDiffOption::AlwaysUpdate` and commit the frame in a single diff pass.
+    terminal.autoresize()?;
+    let cursor_pos = {
+        let mut frame = terminal.get_frame();
+        ui::draw(&mut frame, app, ui)
+    };
 
     // Detect startup / pane-resize geometry changes in the inspector so inline images re-decode cleanly.
     if ui.inspector_scroll.area != guard.last_inspector_area {
@@ -1024,19 +826,10 @@ fn draw_frame(
             }
         }
         let _ = out.flush();
-        terminal.clear()?;
-        terminal.draw(|frame| {
-            cursor_pos = ui::draw(frame, app, ui);
-        })?;
-        ui.pending_pixel_graphics.clear();
+        mark_rects_always_update(terminal.current_buffer_mut(), &plan.erase_rects);
     }
 
-    if let Some((cx, cy)) = cursor_pos {
-        terminal.show_cursor()?;
-        terminal.set_cursor_position((cx, cy))?;
-    } else {
-        terminal.hide_cursor()?;
-    }
+    terminal.apply_buffer_with_cursor(cursor_pos.map(|(x, y)| Position::new(x, y)))?;
 
     if plan.emit_desired {
         let out = terminal.backend_mut();
@@ -1066,13 +859,19 @@ fn draw_frame(
                 KITTY_USED_GLOBAL.store(true, Ordering::Relaxed);
             }
         }
+        let _ = out.flush();
+        if let Some((cx, cy)) = cursor_pos {
+            terminal.show_cursor()?;
+            terminal.set_cursor_position((cx, cy))?;
+            let _ = terminal.backend_mut().flush();
+        }
     } else if plan.delete_kitty {
         guard.kitty_used = false;
     }
 
     guard.pixel_tracker.commit(desired, term_size);
 
-    let _ = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
+    sync_guard.finish()?;
     Ok(())
 }
 
@@ -1084,7 +883,7 @@ mod tests {
 
     #[tokio::test]
     async fn terminal_event_reader_delivers_events_in_order_and_ends_on_eof() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let (tx, rx) = mpsc::unbounded_channel();
         let mut reader = TerminalEventReader::from_channel(tx.clone(), rx);
@@ -1337,18 +1136,30 @@ mod tests {
         assert_eq!(too_small, Err(None));
     }
 
-    #[cfg(windows)]
     #[test]
-    fn test_windows_mouse_capture_mode_bits() {
-        // 0x0098 = ENABLE_WINDOW_INPUT (0x0008) | ENABLE_MOUSE_INPUT (0x0010) | ENABLE_EXTENDED_FLAGS (0x0080)
-        assert_eq!(win_console::TUI_MOUSE_CAPTURE_MODE, 0x0098);
-        assert_eq!(win_console::TUI_MOUSE_CAPTURE_MODE & 0x0040, 0); // QuickEdit cleared
-        assert_eq!(win_console::TUI_MOUSE_CAPTURE_MODE & 0x0200, 0); // VTInput cleared
+    fn mark_rects_always_update_forces_diff_only_in_erased_regions() {
+        let prev = Buffer::with_lines([
+            "abcdefghijkl",
+            "한글테스트문",
+            "0123456789ab",
+            "zzzzzzzzzzzz",
+        ]);
+        let mut next = prev.clone();
 
-        // 0x00C8 = ENABLE_WINDOW_INPUT (0x0008) | ENABLE_QUICK_EDIT_MODE (0x0040) | ENABLE_EXTENDED_FLAGS (0x0080)
-        assert_eq!(win_console::TUI_MOUSE_RELEASED_MODE, 0x00C8);
-        assert_ne!(win_console::TUI_MOUSE_RELEASED_MODE & 0x0040, 0); // QuickEdit restored
-        assert_eq!(win_console::TUI_MOUSE_RELEASED_MODE & 0x0010, 0); // MouseInput cleared
+        // Erase rect starts at x=3 (straddling '글' at cols 2..4) and covers rows 1..3.
+        let erase = Rect::new(3, 1, 4, 2);
+        mark_rects_always_update(&mut next, &[erase]);
+
+        let updated: Vec<(u16, u16)> = prev.diff_iter(&next).map(|(x, y, _)| (x, y)).collect();
+        // Straddling wide char '글' at (2, 1) and cells inside erase rect are emitted.
+        assert!(updated.contains(&(2, 1)));
+        assert!(updated.contains(&(4, 1)));
+        assert!(updated.contains(&(3, 2)));
+        assert!(updated.contains(&(6, 2)));
+        // Unrelated rows stay untouched.
+        assert!(!updated.iter().any(|&(_, y)| y == 0 || y == 3));
+        assert!(!updated.contains(&(0, 1)));
+        assert!(!updated.contains(&(8, 2)));
     }
 
     #[test]
@@ -1405,7 +1216,7 @@ mod tests {
     #[test]
     fn test_vt_mouse_enable_and_disable_ansi_sequences() {
         let mut enable_buf = Vec::new();
-        write_vt_mouse_enable(&mut enable_buf).unwrap();
+        bitefoundry_tui_mouse::write_enable_mouse_any(&mut enable_buf).unwrap();
         assert_eq!(
             String::from_utf8(enable_buf).unwrap(),
             bitefoundry_tui_mouse::VT_ENABLE_MOUSE_ANY
@@ -1413,7 +1224,7 @@ mod tests {
         assert!(bitefoundry_tui_mouse::VT_ENABLE_MOUSE_ANY.contains("\x1b[?1003h"));
 
         let mut disable_buf = Vec::new();
-        write_vt_mouse_disable(&mut disable_buf).unwrap();
+        bitefoundry_tui_mouse::write_disable_mouse(&mut disable_buf).unwrap();
         assert_eq!(
             String::from_utf8(disable_buf).unwrap(),
             bitefoundry_tui_mouse::VT_DISABLE_MOUSE
@@ -1423,7 +1234,7 @@ mod tests {
 
     #[tokio::test]
     async fn coalesces_burst_of_mouse_moved_events_without_dropping_next_key() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 
         let (tx, rx) = mpsc::unbounded_channel();
         let mut reader = TerminalEventReader::from_channel(tx.clone(), rx);

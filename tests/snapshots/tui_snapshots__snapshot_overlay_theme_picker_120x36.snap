@@ -9,7 +9,7 @@ expression: rendered
   ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
      ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
      ▸ Release Artifacts    [MD  ] api-gateway-rfc.md        8.4 KiB  2026-11-19   Modified   2026-11-19T16:35:00Z
-  ▾ ★ Product Hub          ╭ Theme Picker (14) ─────────────────────────────────────────────╮ Organization (edit)
+  ▾ ★ Product Hub          ╭ Theme Picker (16) ─────────────────────────────────────────────╮ Organization (edit)
      ▸ Roadmap Specs       │ / Type / to filter themes...                                   │
  ▾ ONEDRIVE                │  Default (Terminal)       ░░ ██ ██ ██ ░░ [Term]                │e.example/:w:/s/eng/api-gat
    ● My Files              │▶ Midnight Dark            ██ ██ ██ ██ ██ [Dark]                │
@@ -25,8 +25,8 @@ expression: rendered
                            │  Dracula                  ██ ██ ██ ██ ██ [Dark]                │
                            │  Everforest Dark          ██ ██ ██ ██ ██ [Dark]                │review (Rendered · m Raw ·
                            │  Rosé Pine                ██ ██ ██ ██ ██ [Dark]                │ href OFF):
-                           │                                                                │ay v2 RFC
-                           │                                                                │
+                           │  Editorial Dark           ░░ ██ ██ ██ ██ [Dark]                │ay v2 RFC
+                           │  Editorial Light          ░░ ██ ██ ██ ██ [Light]               │
                            │                                                                │form Architecture Spec:
                            │                                                                │tract ↗ Telemetry:
                            │ ↑/↓ Live Preview · Enter Save · / Filter · Esc Revert          │s ↗ Runbook: https://runb

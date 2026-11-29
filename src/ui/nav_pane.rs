@@ -164,7 +164,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap:
         return;
     }
     let selected = ui.nav_selected.min(rows.len().saturating_sub(1));
-    let skip = selected.saturating_sub(list_h.saturating_sub(1));
+    let skip = bitefoundry_tui_chrome::selection_offset(selected, rows.len(), list_h, 0);
 
     for (vis_idx, (row_idx, row)) in rows.iter().enumerate().skip(skip).take(list_h).enumerate() {
         let y = area.y + 1 + vis_idx as u16;
