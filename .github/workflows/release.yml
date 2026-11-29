@@ -121,15 +121,15 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
-          name="sharepoint-${version}-${{ matrix.target }}"
-          release_dir="target/${{ matrix.target }}/release"
+          name="sharepoint-${version}-${MATRIX_TARGET}"
+          release_dir="target/${MATRIX_TARGET}/release"
           mkdir -p release-staging release-contents
-          if [ "${{ matrix.archive }}" = "zip" ]; then
+          if [ "${MATRIX_ARCHIVE}" = "zip" ]; then
             cp "$release_dir/sharepoint.exe" release-contents/sharepoint.exe
             cp "$release_dir/sharepoint.exe" release-contents/bitefoundry-onedrive.exe
             cp LICENSE release-contents/
             (cd release-contents && 7z a "../release-staging/${name}.zip" sharepoint.exe bitefoundry-onedrive.exe LICENSE)
-            if [ "${{ matrix.target }}" = "x86_64-pc-windows-msvc" ]; then
+            if [ "${MATRIX_TARGET}" = "x86_64-pc-windows-msvc" ]; then
               cp "$release_dir/sharepoint.exe" release-staging/sharepoint.exe
               cp "$release_dir/sharepoint.exe" release-staging/bitefoundry-onedrive.exe
               cp LICENSE release-staging/
