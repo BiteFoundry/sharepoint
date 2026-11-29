@@ -964,7 +964,7 @@ fn write_and_read_terminal_probe(query: &str, timeout: Duration) -> String {
 
     extern "C" {
         fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
-        fn read(fd: i32, buf: *mut u8, count: usize) -> isize;
+        fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
     }
 
     let mut stdout = std::io::stdout();
@@ -994,7 +994,7 @@ fn write_and_read_terminal_probe(query: &str, timeout: Duration) -> String {
         if rc <= 0 || (pfd.revents & POLLIN) == 0 {
             break;
         }
-        let n = unsafe { read(fd, chunk.as_mut_ptr(), chunk.len()) };
+        let n = unsafe { read(fd, chunk.as_mut_ptr().cast(), chunk.len()) };
         if n <= 0 {
             break;
         }

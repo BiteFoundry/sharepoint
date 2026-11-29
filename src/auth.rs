@@ -1557,7 +1557,7 @@ pub fn save_stored_tokens(tokens: &StoredTokens) -> Result<()> {
             let _ = save_tokens_to_path(tokens, &fallback);
             return Ok(());
         }
-        return save_tokens_to_path(tokens, &fallback);
+        save_tokens_to_path(tokens, &fallback)
     }
     #[cfg(not(target_os = "linux"))]
     {
