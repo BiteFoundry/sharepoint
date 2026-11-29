@@ -1493,4 +1493,330 @@ mod tests {
         assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
     }
+
+    struct TestHttpServer {
+        base_url: String,
+        handle: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for TestHttpServer {
+        fn drop(&mut self) {
+            self.handle.abort();
+        }
+    }
+
+    async fn spawn_test_server(storage: Storage, policy: RouterPolicy) -> TestHttpServer {
+        let cfg = AppConfig::default();
+        let auth = crate::auth::AuthManager::empty_for_test(cfg.clone());
+        let graph = GraphClient::new(cfg.clone(), auth)
+            .unwrap()
+            .with_my_user_id("test-user-1");
+        let router = build_router_with(cfg, graph, storage, policy);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        TestHttpServer { base_url, handle }
+    }
+
+    fn seed_test_storage() -> Storage {
+        use crate::models::{DriveInfo, DriveItem, SharePointSite};
+
+        let storage = Storage::open_in_memory().unwrap();
+        storage
+            .upsert_sites(&[
+                SharePointSite {
+                    id: "site-eng".into(),
+                    name: "engineering".into(),
+                    display_name: "Engineering Hub".into(),
+                    description: Some("Core engineering docs".into()),
+                    web_url: Some("https://contoso.sharepoint.com/sites/eng".into()),
+                    is_followed: true,
+                    ..Default::default()
+                },
+                SharePointSite {
+                    id: "site-hr".into(),
+                    name: "hr".into(),
+                    display_name: "People Operations".into(),
+                    web_url: Some("https://contoso.sharepoint.com/sites/hr".into()),
+                    is_followed: false,
+                    ..Default::default()
+                },
+            ])
+            .unwrap();
+        storage
+            .upsert_drives(&[
+                DriveInfo {
+                    id: "drv-eng".into(),
+                    name: "Documents".into(),
+                    drive_type: "documentLibrary".into(),
+                    site_id: Some("site-eng".into()),
+                    site_name: Some("Engineering Hub".into()),
+                    ..Default::default()
+                },
+                DriveInfo {
+                    id: "drv-me".into(),
+                    name: "OneDrive".into(),
+                    drive_type: "business".into(),
+                    ..Default::default()
+                },
+            ])
+            .unwrap();
+        let item = DriveItem {
+            id: "item-rfc-1".into(),
+            drive_id: "drv-eng".into(),
+            parent_id: Some("root".into()),
+            parent_path: "/Specs".into(),
+            name: "Architecture-RFC.md".into(),
+            size: 4096,
+            is_folder: false,
+            mime_type: Some("text/markdown".into()),
+            ..Default::default()
+        };
+        storage
+            .upsert_drive_items(std::slice::from_ref(&item))
+            .unwrap();
+        storage
+            .replace_recent_items(std::slice::from_ref(&item))
+            .unwrap();
+        storage
+            .replace_shared_items(std::slice::from_ref(&item))
+            .unwrap();
+        storage
+    }
+
+    #[tokio::test]
+    async fn http_health_and_openapi_return_200_with_expected_contract() {
+        let srv = spawn_test_server(Storage::open_in_memory().unwrap(), RouterPolicy::default()).await;
+        let client = reqwest::Client::new();
+
+        let health_resp = client
+            .get(format!("{}/health", srv.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(health_resp.status(), StatusCode::OK);
+        let body: HealthResponse = health_resp.json().await.unwrap();
+        assert_eq!(
+            body,
+            HealthResponse {
+                ok: true,
+                service: "sharepoint".to_string(),
+                user_id: Some("test-user-1".to_string()),
+                version: env!("CARGO_PKG_VERSION").to_string(),
+            }
+        );
+
+        let openapi_resp = client
+            .get(format!("{}/openapi.yaml", srv.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(openapi_resp.status(), StatusCode::OK);
+        let content_type = openapi_resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(content_type.contains("application/yaml"), "{content_type}");
+        let spec = openapi_resp.text().await.unwrap();
+        assert!(spec.contains("openapi:"), "expected OpenAPI YAML spec");
+    }
+
+    #[tokio::test]
+    async fn http_bearer_auth_enforces_401_missing_invalid_and_200_valid() {
+        let srv = spawn_test_server(
+            seed_test_storage(),
+            RouterPolicy::from_api_key(Some("top-secret-token".to_string())),
+        )
+        .await;
+        let client = reqwest::Client::new();
+
+        // /health stays accessible without a bearer key.
+        let health = client
+            .get(format!("{}/health", srv.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(health.status(), StatusCode::OK);
+
+        // Missing Authorization header -> 401.
+        let missing = client
+            .get(format!("{}/v1/sites?offline=true", srv.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+        let missing_json: Value = missing.json().await.unwrap();
+        assert!(missing_json["error"].as_str().is_some());
+
+        // Invalid bearer token -> 401.
+        let invalid = client
+            .get(format!("{}/v1/sites?offline=true", srv.base_url))
+            .bearer_auth("wrong-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
+
+        // Valid bearer token -> 200 with valid JSON payload.
+        let valid = client
+            .get(format!("{}/v1/sites?offline=true", srv.base_url))
+            .bearer_auth("top-secret-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(valid.status(), StatusCode::OK);
+        let payload: Value = valid.json().await.unwrap();
+        assert_eq!(payload["sites"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn http_offline_sites_endpoint_returns_seeded_cache_json() {
+        let srv = spawn_test_server(seed_test_storage(), RouterPolicy::default()).await;
+        let client = reqwest::Client::new();
+
+        let resp = client
+            .get(format!("{}/v1/sites?offline=true&search=Engineering", srv.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = resp.json().await.unwrap();
+        let sites = body["sites"].as_array().expect("sites array");
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0]["id"], "site-eng");
+        assert_eq!(sites[0]["display_name"], "Engineering Hub");
+    }
+
+    #[tokio::test]
+    async fn http_offline_drives_endpoint_returns_seeded_cache_json() {
+        let srv = spawn_test_server(seed_test_storage(), RouterPolicy::default()).await;
+        let client = reqwest::Client::new();
+
+        let all_resp = client
+            .get(format!("{}/v1/drives?offline=true", srv.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(all_resp.status(), StatusCode::OK);
+        let all_body: Value = all_resp.json().await.unwrap();
+        assert_eq!(all_body["drives"].as_array().unwrap().len(), 2);
+
+        let scoped_resp = client
+            .get(format!("{}/v1/drives?offline=true&site=site-eng", srv.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(scoped_resp.status(), StatusCode::OK);
+        let scoped_body: Value = scoped_resp.json().await.unwrap();
+        let drives = scoped_body["drives"].as_array().unwrap();
+        assert_eq!(drives.len(), 1);
+        assert_eq!(drives[0]["id"], "drv-eng");
+    }
+
+    #[tokio::test]
+    async fn http_local_search_endpoint_returns_seeded_cache_json() {
+        let srv = spawn_test_server(seed_test_storage(), RouterPolicy::default()).await;
+        let client = reqwest::Client::new();
+
+        let resp = client
+            .get(format!("{}/v1/search?q=Architecture&remote=false", srv.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["query"], "Architecture");
+        let items = body["items"].as_array().expect("items array");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], "item-rfc-1");
+        assert_eq!(items[0]["name"], "Architecture-RFC.md");
+    }
+
+    #[tokio::test]
+    async fn http_offline_recent_shared_and_whoami_return_valid_json() {
+        let srv = spawn_test_server(seed_test_storage(), RouterPolicy::default()).await;
+        let client = reqwest::Client::new();
+
+        for path in ["/v1/recent?offline=true", "/v1/shared?offline=true"] {
+            let resp = client
+                .get(format!("{}{path}", srv.base_url))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{path}");
+            let body: Value = resp.json().await.unwrap();
+            let items = body["items"].as_array().expect("items array");
+            assert_eq!(items.len(), 1, "{path}");
+            assert_eq!(items[0]["id"], "item-rfc-1");
+        }
+
+        let whoami = client
+            .get(format!("{}/v1/whoami", srv.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(whoami.status(), StatusCode::OK);
+        let whoami_json: Value = whoami.json().await.unwrap();
+        assert_eq!(whoami_json["authenticated"], false);
+        assert!(whoami_json["auth_source"].is_string());
+    }
+
+    #[tokio::test]
+    async fn http_foreign_host_returns_403_and_foreign_origin_is_not_granted_cors() {
+        let srv = spawn_test_server(Storage::open_in_memory().unwrap(), RouterPolicy::default()).await;
+        let client = reqwest::Client::new();
+        let port = srv.base_url.rsplit(':').next().unwrap();
+
+        let bad_host = client
+            .get(format!("{}/health", srv.base_url))
+            .header(header::HOST, format!("evil.example:{port}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_host.status(), StatusCode::FORBIDDEN);
+        let body: Value = bad_host.json().await.unwrap();
+        assert!(body["error"].as_str().unwrap().contains("Host header not allowed"));
+
+        let foreign_origin = client
+            .get(format!("{}/health", srv.base_url))
+            .header(header::ORIGIN, "https://evil.example")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(foreign_origin.status(), StatusCode::OK);
+        assert!(foreign_origin.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+
+        let local_origin = client
+            .get(format!("{}/health", srv.base_url))
+            .header(header::ORIGIN, "http://localhost:5173")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(local_origin.status(), StatusCode::OK);
+        assert_eq!(
+            local_origin
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some("http://localhost:5173")
+        );
+    }
+
+    #[tokio::test]
+    async fn http_unknown_routes_return_404() {
+        let srv = spawn_test_server(Storage::open_in_memory().unwrap(), RouterPolicy::default()).await;
+        let client = reqwest::Client::new();
+
+        for path in ["/does-not-exist", "/v1/does-not-exist"] {
+            let resp = client
+                .get(format!("{}{path}", srv.base_url))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
+        }
+    }
 }

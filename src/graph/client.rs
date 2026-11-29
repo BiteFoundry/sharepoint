@@ -1,14 +1,13 @@
 //! Core HTTP transport, resilience (401 refresh-retry, 429/502/503/504 Retry-After backoff),
 //! `$batch` execution, single-flight `/me` profile resolution, and streaming downloads.
 
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anyhow::{bail, Context, Result};
 use futures_util::StreamExt;
 use rand::Rng;
 use reqwest::{Method, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
 
 use super::GraphClient;
 use crate::models::UserProfile;
@@ -195,10 +194,6 @@ impl GraphClient {
         self.resolve_my_user_id_inner().await.ok()
     }
 
-    pub async fn require_my_user_id(&self) -> Result<String> {
-        self.resolve_my_user_id_inner().await
-    }
-
     pub async fn get_json<T: DeserializeOwned>(&self, path_or_url: &str) -> Result<T> {
         self.get_json_with_headers(path_or_url, &[]).await
     }
@@ -319,34 +314,6 @@ impl GraphClient {
             .with_context(|| format!("Failed to deserialize Graph JSON ({url})"))
     }
 
-    pub async fn post_json_empty<B: Serialize + ?Sized>(
-        &self,
-        path_or_url: &str,
-        body: &B,
-    ) -> Result<()> {
-        let url = self.resolve_url(path_or_url);
-        let json_val = serde_json::to_value(body)?;
-        self.execute_with_retry(
-            Method::POST,
-            &url,
-            RequestBody::Json(json_val),
-            &[],
-            true,
-            STANDARD_REQUEST_TIMEOUT,
-        )
-        .await?;
-        Ok(())
-    }
-
-    pub async fn patch_json<B: Serialize + ?Sized>(
-        &self,
-        path_or_url: &str,
-        body: &B,
-    ) -> Result<()> {
-        self.patch_json_response(path_or_url, body, &[]).await?;
-        Ok(())
-    }
-
     /// Executes a Graph PATCH request with JSON body and deserializes an optional JSON response (returning `None` on empty/204 body).
     pub async fn patch_json_optional<B: Serialize + ?Sized, T: DeserializeOwned>(
         &self,
@@ -386,20 +353,6 @@ impl GraphClient {
             STANDARD_REQUEST_TIMEOUT,
         )
         .await
-    }
-
-    pub async fn post_empty(&self, path_or_url: &str) -> Result<()> {
-        let url = self.resolve_url(path_or_url);
-        self.execute_with_retry(
-            Method::POST,
-            &url,
-            RequestBody::Empty,
-            &[],
-            true,
-            STANDARD_REQUEST_TIMEOUT,
-        )
-        .await?;
-        Ok(())
     }
 
     pub async fn delete_req(&self, path_or_url: &str) -> Result<()> {
@@ -494,25 +447,6 @@ impl GraphClient {
         Ok((status, val))
     }
 
-    pub async fn get_bytes(&self, path_or_url: &str) -> Result<Vec<u8>> {
-        let url = self.resolve_url(path_or_url);
-        let resp = self
-            .execute_with_retry(
-                Method::GET,
-                &url,
-                RequestBody::Empty,
-                &[],
-                true,
-                MEDIA_REQUEST_TIMEOUT,
-            )
-            .await?;
-        let bytes = resp
-            .bytes()
-            .await
-            .context("Failed to read Graph binary response")?;
-        Ok(bytes.to_vec())
-    }
-
     pub async fn get_bytes_with_limit(
         &self,
         url_or_path: &str,
@@ -549,122 +483,6 @@ impl GraphClient {
             out.extend_from_slice(&chunk);
         }
         Ok(out)
-    }
-
-    /// Streams a Graph or external asset download directly to `dest_path` using a 64 KiB `BufWriter`.
-    pub async fn get_to_file(
-        &self,
-        url_or_path: &str,
-        dest_path: &Path,
-        use_bearer: bool,
-    ) -> Result<u64> {
-        let url = self.resolve_url(url_or_path);
-        let resp = self
-            .execute_with_retry(
-                Method::GET,
-                &url,
-                RequestBody::Empty,
-                &[],
-                use_bearer,
-                MEDIA_REQUEST_TIMEOUT,
-            )
-            .await?;
-
-        let file = tokio::fs::File::create(dest_path)
-            .await
-            .with_context(|| format!("Failed to create destination file: {}", dest_path.display()))?;
-        let mut writer = tokio::io::BufWriter::with_capacity(64 * 1024, file);
-        let mut stream = resp.bytes_stream();
-        let mut total_written: u64 = 0;
-
-        while let Some(chunk_res) = stream.next().await {
-            let chunk = match chunk_res {
-                Ok(c) => c,
-                Err(err) => {
-                    let _ = tokio::fs::remove_file(dest_path).await;
-                    return Err(err).context("Failed to stream download chunk");
-                }
-            };
-            if let Err(err) = writer.write_all(&chunk).await {
-                let _ = tokio::fs::remove_file(dest_path).await;
-                return Err(err).with_context(|| {
-                    format!("Failed to write downloaded bytes to {}", dest_path.display())
-                });
-            }
-            total_written += chunk.len() as u64;
-        }
-        if let Err(err) = writer.flush().await {
-            let _ = tokio::fs::remove_file(dest_path).await;
-            return Err(err).with_context(|| {
-                format!("Failed to flush downloaded file {}", dest_path.display())
-            });
-        }
-        Ok(total_written)
-    }
-
-    pub async fn get_text(&self, path_or_url: &str) -> Result<String> {
-        let url = self.resolve_url(path_or_url);
-        let resp = self
-            .execute_with_retry(
-                Method::GET,
-                &url,
-                RequestBody::Empty,
-                &[],
-                true,
-                STANDARD_REQUEST_TIMEOUT,
-            )
-            .await?;
-        resp.text().await.context("Failed to read Graph text response")
-    }
-
-    pub async fn post_bytes_json<T: DeserializeOwned>(
-        &self,
-        path_or_url: &str,
-        bytes: Vec<u8>,
-        content_type: &str,
-    ) -> Result<T> {
-        let url = self.resolve_url(path_or_url);
-        let resp = self
-            .execute_with_retry(
-                Method::POST,
-                &url,
-                RequestBody::Bytes {
-                    data: Arc::from(bytes),
-                    content_type: Some(content_type.to_string()),
-                },
-                &[],
-                true,
-                STANDARD_REQUEST_TIMEOUT,
-            )
-            .await?;
-        let resp_bytes = resp
-            .bytes()
-            .await
-            .context("Failed to read Graph POST response body")?;
-        serde_json::from_slice(&resp_bytes)
-            .with_context(|| format!("Failed to deserialize Graph POST JSON ({url})"))
-    }
-
-    pub async fn patch_bytes_empty(
-        &self,
-        path_or_url: &str,
-        bytes: Vec<u8>,
-        content_type: &str,
-    ) -> Result<()> {
-        let url = self.resolve_url(path_or_url);
-        self.execute_with_retry(
-            Method::PATCH,
-            &url,
-            RequestBody::Bytes {
-                data: Arc::from(bytes),
-                content_type: Some(content_type.to_string()),
-            },
-            &[],
-            true,
-            STANDARD_REQUEST_TIMEOUT,
-        )
-        .await?;
-        Ok(())
     }
 
     /// Executes `POST /$batch` in chunks of up to 20 sub-requests.
