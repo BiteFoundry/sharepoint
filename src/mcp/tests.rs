@@ -122,6 +122,54 @@ fn every_tool_and_parameter_has_concise_description() {
     }
 }
 
+#[test]
+fn every_tool_has_valid_annotations_and_strict_input_schema() {
+    let tools = tool_catalog();
+    assert_eq!(tools.len(), 20);
+    for tool in &tools {
+        let tool_name = tool["name"].as_str().expect("tool name");
+        let ann = tool["annotations"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{tool_name}: missing annotations object"));
+        assert!(
+            ann.get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_some_and(|t| !t.is_empty()),
+            "{tool_name}: missing or empty annotations.title"
+        );
+        for key in [
+            "readOnlyHint",
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint",
+        ] {
+            assert!(
+                ann.get(key).is_some_and(Value::is_boolean),
+                "{tool_name}: missing boolean annotations.{key}"
+            );
+        }
+        assert_eq!(
+            tool["inputSchema"]["additionalProperties"],
+            json!(false),
+            "{tool_name}: inputSchema.additionalProperties must be false"
+        );
+    }
+
+    let by_name = |name: &str| {
+        tools
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("missing tool {name}"))
+    };
+    assert_eq!(by_name("delete_item")["annotations"]["destructiveHint"], json!(true));
+    assert_eq!(by_name("delete_item")["annotations"]["readOnlyHint"], json!(false));
+    assert_eq!(by_name("download_file")["annotations"]["readOnlyHint"], json!(false));
+    assert_eq!(by_name("upload_file")["annotations"]["readOnlyHint"], json!(false));
+    assert_eq!(by_name("whoami")["annotations"]["readOnlyHint"], json!(true));
+    assert_eq!(by_name("whoami")["annotations"]["openWorldHint"], json!(false));
+}
+
 #[tokio::test]
 async fn unauthenticated_whoami_includes_persona() {
     let cfg = AppConfig::default();

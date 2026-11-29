@@ -33,14 +33,31 @@
 
 ## Quick Start
 
-```sh
-# 1. Install globally via npm (precompiled native binary for win32 / darwin / linux)
-npm i -g @bitefoundry/sharepoint
+Install the precompiled native binary (zero-Node options available — see [bitefoundry.dev/sharepoint](https://bitefoundry.dev/sharepoint)):
 
-# 2. Authenticate with Microsoft 365 (PKCE loopback, --device-code, or shared M365 token)
+```sh
+# Homebrew (macOS / Linux)
+brew install bitefoundry/tap/sharepoint
+
+# Zero-Node shell installer (macOS / Linux)
+curl -fsSL https://bitefoundry.dev/i | sh -s sharepoint
+
+# npm (Windows / macOS / Linux)
+npm i -g @bitefoundry/sharepoint
+```
+
+```powershell
+# PowerShell (Windows, zero-Node)
+& ([scriptblock]::Create((irm https://bitefoundry.dev/w))) sharepoint
+```
+
+Then sign in and launch the interactive 3-pane TUI:
+
+```sh
+# Authenticate with Microsoft 365 (PKCE loopback, --device-code, or shared M365 token)
 sharepoint login
 
-# 3. Launch the interactive 3-pane TUI in either persona
+# Launch in either persona
 sharepoint           # SharePoint sites and document libraries
 bitefoundry-onedrive # Personal OneDrive, including My Files, Recent, and Shared
 ```
