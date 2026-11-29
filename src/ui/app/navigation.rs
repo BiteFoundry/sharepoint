@@ -41,9 +41,13 @@ impl AppState {
         }
     }
 
-    pub fn virtual_list_status_for_active(&self) -> Option<(VirtualListKind, Option<&VirtualListStatus>)> {
+    pub fn virtual_list_status_for_active(
+        &self,
+    ) -> Option<(VirtualListKind, Option<&VirtualListStatus>)> {
         match &self.active_source {
-            ActiveViewSource::Recent => Some((VirtualListKind::Recent, self.recent_status.as_ref())),
+            ActiveViewSource::Recent => {
+                Some((VirtualListKind::Recent, self.recent_status.as_ref()))
+            }
             ActiveViewSource::SharedWithMe => {
                 Some((VirtualListKind::SharedWithMe, self.shared_status.as_ref()))
             }
@@ -58,7 +62,11 @@ impl AppState {
     /// True for the user's own OneDrive and for the libraries loaded for the sidebar's sites.
     pub fn is_known_drive(&self, drive_id: &str) -> bool {
         self.my_drive.as_ref().is_some_and(|d| d.id == drive_id)
-            || self.site_drives.values().flatten().any(|d| d.id == drive_id)
+            || self
+                .site_drives
+                .values()
+                .flatten()
+                .any(|d| d.id == drive_id)
     }
 
     /// Display name of a drive the sidebar knows: `My Files` for the user's OneDrive, the
@@ -80,8 +88,17 @@ impl AppState {
         if self.my_drive.as_ref().is_some_and(|d| d.id == drive_id) {
             return "OneDrive";
         }
-        if let Some(d) = self.site_drives.values().flatten().find(|d| d.id == drive_id) {
-            return if d.is_personal_onedrive() { "OneDrive" } else { "SharePoint" };
+        if let Some(d) = self
+            .site_drives
+            .values()
+            .flatten()
+            .find(|d| d.id == drive_id)
+        {
+            return if d.is_personal_onedrive() {
+                "OneDrive"
+            } else {
+                "SharePoint"
+            };
         }
         match self.persona {
             Persona::OneDrive => "OneDrive",
@@ -122,7 +139,10 @@ impl AppState {
                     // A drive outside the sidebar is entered through one of its folders, and
                     // its label is that folder's name: the trail already says it.
                     let label_repeats_folder = !self.is_known_drive(drive_id)
-                        && self.folder_stack.first().is_some_and(|(_, name)| name == label);
+                        && self
+                            .folder_stack
+                            .first()
+                            .is_some_and(|(_, name)| name == label);
                     if label.trim().is_empty() || label_repeats_folder {
                         family.to_string()
                     } else {
@@ -149,7 +169,10 @@ impl AppState {
         let shown = self.current_items.len();
         if self.folder_item_limit >= MAX_FOLDER_ITEMS {
             return Some((
-                format!(" · first {shown} shown · rest: {} ls --limit", self.persona.bin_name()),
+                format!(
+                    " · first {shown} shown · rest: {} ls --limit",
+                    self.persona.bin_name()
+                ),
                 format!(" · {shown}+"),
             ));
         }
@@ -184,15 +207,17 @@ impl AppState {
     pub fn sorted_visible_items(&self) -> Vec<DriveItem> {
         let mut items = self.current_items.clone();
         items.sort_by(|a, b| {
-            b.is_folder.cmp(&a.is_folder).then_with(|| match self.sort_mode {
-                SortMode::NameAsc => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-                SortMode::ModifiedDesc => b.last_modified_at.cmp(&a.last_modified_at),
-                SortMode::SizeDesc => b.size.cmp(&a.size),
-                SortMode::TypeAsc => a
-                    .type_badge()
-                    .cmp(b.type_badge())
-                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
-            })
+            b.is_folder
+                .cmp(&a.is_folder)
+                .then_with(|| match self.sort_mode {
+                    SortMode::NameAsc => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                    SortMode::ModifiedDesc => b.last_modified_at.cmp(&a.last_modified_at),
+                    SortMode::SizeDesc => b.size.cmp(&a.size),
+                    SortMode::TypeAsc => a
+                        .type_badge()
+                        .cmp(b.type_badge())
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+                })
         });
         items
     }
@@ -208,7 +233,6 @@ impl AppState {
         }
         self.sorted_visible_items().into_iter().next()
     }
-
 
     pub(crate) fn reconcile_selection_after_items_update(&mut self, ui: &mut UiState) {
         let items = self.sorted_visible_items();
@@ -246,5 +270,4 @@ impl AppState {
         self.clear_inspector_preview(ui);
         self.load_active_folder(ui);
     }
-
 }

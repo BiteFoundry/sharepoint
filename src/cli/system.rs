@@ -6,9 +6,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use crate::{
-    auth::{
-        diagnose_access_token_scopes, read_external_token_file, AuthManager, LoginOptions,
-    },
+    auth::{diagnose_access_token_scopes, read_external_token_file, AuthManager, LoginOptions},
     config::{self, AppConfig, Persona},
     graph::GraphClient,
     img_preview,
@@ -125,7 +123,10 @@ pub(super) async fn cmd_whoami(config: &AppConfig, persona: Persona, as_json: bo
                 }))?
             );
         } else {
-            println!("Not signed in (persona: {}). Run 'sharepoint login'.", persona.display_name());
+            println!(
+                "Not signed in (persona: {}). Run 'sharepoint login'.",
+                persona.display_name()
+            );
         }
         return Ok(());
     };
@@ -154,7 +155,11 @@ pub(super) async fn cmd_whoami(config: &AppConfig, persona: Persona, as_json: bo
             sanitize_terminal_inline(tok.user_display_name.as_deref().unwrap_or("Unknown")),
             sanitize_terminal_inline(tok.user_email.as_deref().unwrap_or("-"))
         );
-        println!("Auth:     {} ({})", tok.auth_mode, sanitize_terminal_inline(&source));
+        println!(
+            "Auth:     {} ({})",
+            tok.auth_mode,
+            sanitize_terminal_inline(&source)
+        );
         if !diag.warnings.is_empty() {
             for w in &diag.warnings {
                 println!("Warning:  {}", sanitize_terminal_inline(w));
@@ -164,7 +169,12 @@ pub(super) async fn cmd_whoami(config: &AppConfig, persona: Persona, as_json: bo
     Ok(())
 }
 
-pub(super) async fn cmd_doctor(config: &AppConfig, persona: Persona, online: bool, as_json: bool) -> Result<()> {
+pub(super) async fn cmd_doctor(
+    config: &AppConfig,
+    persona: Persona,
+    online: bool,
+    as_json: bool,
+) -> Result<()> {
     let auth = AuthManager::new(config.clone())?;
     let tokens = auth.current_tokens().await;
     let user_id = tokens.as_ref().and_then(|t| t.user_id.clone());
@@ -200,10 +210,20 @@ pub(super) async fn cmd_doctor(config: &AppConfig, persona: Persona, online: boo
     if as_json {
         println!("{}", serde_json::to_string_pretty(&info)?);
     } else {
-        println!("@bitefoundry/sharepoint v{} ({})", env!("CARGO_PKG_VERSION"), persona.display_name());
+        println!(
+            "@bitefoundry/sharepoint v{} ({})",
+            env!("CARGO_PKG_VERSION"),
+            persona.display_name()
+        );
         println!("Config:         {}", config::config_file_path().display());
-        println!("SQLite DB:      {}", config::db_path(user_id.as_deref()).display());
-        println!("Download dir:   {}", config.resolved_download_dir().display());
+        println!(
+            "SQLite DB:      {}",
+            config::db_path(user_id.as_deref()).display()
+        );
+        println!(
+            "Download dir:   {}",
+            config.resolved_download_dir().display()
+        );
         println!("Graph URL:      {}", config.graph_base_url);
         println!("Authenticated:  {}", tokens.is_some());
         println!("Image protocol: {}", caps.protocol.label());

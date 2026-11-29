@@ -32,7 +32,10 @@ async fn mock_graph_handler(
     body: Bytes,
 ) -> axum::response::Response {
     let path = uri.path().to_string();
-    recorded.lock().await.push((method.to_string(), path.clone()));
+    recorded
+        .lock()
+        .await
+        .push((method.to_string(), path.clone()));
     let item = |id: &str, name: &str, size: usize| {
         json!({
             "id": id,
@@ -56,9 +59,11 @@ async fn mock_graph_handler(
             Json(item("item-doc", "doc.txt", 5)).into_response()
         }
         ("GET", "/v1.0/drives/drv-me/items/item-doc/content") => "hello".into_response(),
-        ("PUT", p) if p.ends_with(":/content") => {
-            (StatusCode::CREATED, Json(item("item-new", "new.txt", body.len()))).into_response()
-        }
+        ("PUT", p) if p.ends_with(":/content") => (
+            StatusCode::CREATED,
+            Json(item("item-new", "new.txt", body.len())),
+        )
+            .into_response(),
         _ => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
 }
@@ -161,7 +166,11 @@ async fn cors_preflight_rejects_localhost_evil_com() {
         );
     }
 
-    for local in ["http://localhost:5173", "http://127.0.0.1:3000", "http://[::1]:8080"] {
+    for local in [
+        "http://localhost:5173",
+        "http://127.0.0.1:3000",
+        "http://[::1]:8080",
+    ] {
         let resp = preflight(&h.api, local).await;
         assert_eq!(
             resp.headers()
@@ -297,8 +306,15 @@ async fn keyless_server_rejects_local_path_and_dir() {
         .unwrap();
     assert_eq!(upload.status(), StatusCode::FORBIDDEN);
     let body: Value = upload.json().await.unwrap();
-    assert!(body["error"].as_str().unwrap().contains("--allow-local-paths"));
-    assert_eq!(h.uploads().await, 0, "a refused local_path must not reach Graph");
+    assert!(body["error"]
+        .as_str()
+        .unwrap()
+        .contains("--allow-local-paths"));
+    assert_eq!(
+        h.uploads().await,
+        0,
+        "a refused local_path must not reach Graph"
+    );
     assert!(
         h.recorded.lock().await.is_empty(),
         "a refused local_path must not cause any Graph request"
@@ -313,7 +329,10 @@ async fn keyless_server_rejects_local_path_and_dir() {
             .unwrap();
         assert_eq!(download.status(), StatusCode::FORBIDDEN, "{key}");
         let body: Value = download.json().await.unwrap();
-        assert!(body["error"].as_str().unwrap().contains("--allow-local-paths"));
+        assert!(body["error"]
+            .as_str()
+            .unwrap()
+            .contains("--allow-local-paths"));
     }
     let by_id = http
         .post(format!("{}/v1/items/item-doc/download", h.api))
@@ -322,7 +341,11 @@ async fn keyless_server_rejects_local_path_and_dir() {
         .await
         .unwrap();
     assert_eq!(by_id.status(), StatusCode::FORBIDDEN);
-    assert_eq!(dir_entries(&out_dir), 0, "nothing may be written to the refused dir");
+    assert_eq!(
+        dir_entries(&out_dir),
+        0,
+        "nothing may be written to the refused dir"
+    );
     assert_eq!(dir_entries(h.download_dir.path()), 0);
     assert!(h.recorded.lock().await.is_empty());
 
@@ -377,19 +400,27 @@ async fn keyed_or_flagged_server_allows_local_paths() {
         let mut upload = http
             .post(format!("{}/v1/items/upload", h.api))
             .json(&json!({ "drive": "me", "local_path": local_file.to_string_lossy() }));
-        let mut download = http
-            .post(format!("{}/v1/download", h.api))
-            .json(&json!({ "drive": "me", "item_id": "item-doc", "dir": out_dir.to_string_lossy() }));
+        let mut download = http.post(format!("{}/v1/download", h.api)).json(
+            &json!({ "drive": "me", "item_id": "item-doc", "dir": out_dir.to_string_lossy() }),
+        );
         if let Some(key) = key {
             upload = upload.bearer_auth(key);
             download = download.bearer_auth(key);
         }
         let upload = upload.send().await.unwrap();
-        assert_eq!(upload.status(), StatusCode::OK, "local_path upload (key: {key:?})");
+        assert_eq!(
+            upload.status(),
+            StatusCode::OK,
+            "local_path upload (key: {key:?})"
+        );
         assert_eq!(h.uploads().await, 1);
 
         let download = download.send().await.unwrap();
-        assert_eq!(download.status(), StatusCode::OK, "dir download (key: {key:?})");
+        assert_eq!(
+            download.status(),
+            StatusCode::OK,
+            "dir download (key: {key:?})"
+        );
         assert_eq!(std::fs::read(out_dir.join("doc.txt")).unwrap(), b"hello");
     }
 

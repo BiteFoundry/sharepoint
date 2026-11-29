@@ -27,7 +27,11 @@ impl std::fmt::Display for AmbiguousMatch {
 
 impl std::error::Error for AmbiguousMatch {}
 
-fn ambiguous_site_error(query: &str, message: String, candidates: &[&SharePointSite]) -> anyhow::Error {
+fn ambiguous_site_error(
+    query: &str,
+    message: String,
+    candidates: &[&SharePointSite],
+) -> anyhow::Error {
     anyhow::Error::new(AmbiguousMatch {
         query: query.to_string(),
         candidates: candidates
@@ -248,8 +252,7 @@ fn resolve_drive_from_slice_inner(
     let exact_name: Vec<&DriveInfo> = drives
         .iter()
         .filter(|d| {
-            d.name.trim().to_lowercase() == q_lower
-                || d.display_label().to_lowercase() == q_lower
+            d.name.trim().to_lowercase() == q_lower || d.display_label().to_lowercase() == q_lower
         })
         .collect();
     if exact_name.len() == 1 {
@@ -358,10 +361,12 @@ pub async fn resolve_target_drive(
         if let Some(d_str) = dq {
             return resolve_drive_from_slice_inner(&drives, d_str, false);
         }
-        return drives
-            .into_iter()
-            .next()
-            .ok_or_else(|| anyhow::anyhow!("No document libraries found for site '{}'", site.effective_name()));
+        return drives.into_iter().next().ok_or_else(|| {
+            anyhow::anyhow!(
+                "No document libraries found for site '{}'",
+                site.effective_name()
+            )
+        });
     }
 
     if let Some(d_str) = dq {
@@ -601,10 +606,15 @@ mod tests {
                 ..Default::default()
             },
         ];
-        assert_eq!(resolve_site_from_slice(&sites, "s-eng").unwrap().id, "s-eng");
+        assert_eq!(
+            resolve_site_from_slice(&sites, "s-eng").unwrap().id,
+            "s-eng"
+        );
         assert_eq!(resolve_site_from_slice(&sites, "eng").unwrap().id, "s-eng");
         assert_eq!(
-            resolve_site_from_slice(&sites, "finance portal").unwrap().id,
+            resolve_site_from_slice(&sites, "finance portal")
+                .unwrap()
+                .id,
             "s-fin"
         );
         assert!(resolve_site_from_slice(&sites, "missing").is_err());
@@ -625,9 +635,15 @@ mod tests {
                 ..Default::default()
             },
         ];
-        assert_eq!(resolve_drive_from_slice(&drives, "onedrive").unwrap().id, "d-me");
+        assert_eq!(
+            resolve_drive_from_slice(&drives, "onedrive").unwrap().id,
+            "d-me"
+        );
         assert_eq!(resolve_drive_from_slice(&drives, "me").unwrap().id, "d-me");
-        assert_eq!(resolve_drive_from_slice(&drives, "Shared").unwrap().id, "d-docs");
+        assert_eq!(
+            resolve_drive_from_slice(&drives, "Shared").unwrap().id,
+            "d-docs"
+        );
 
         let dup_drives = vec![
             DriveInfo {

@@ -84,7 +84,9 @@ pub(super) async fn cmd_ls(
                 let size = if item.is_folder {
                     format!(
                         "{} items",
-                        item.child_count.map(|c| c.to_string()).unwrap_or_else(|| "-".into())
+                        item.child_count
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "-".into())
                     )
                 } else {
                     format_human_size(item.size)
@@ -132,7 +134,11 @@ pub(super) async fn cmd_tree(
     )
     .await?;
     // A shortcut / shared folder (`remoteItem`) is listed in the drive it points into.
-    let (tree_drive_id, parent_id) = match path_or_id.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "/") {
+    let (tree_drive_id, parent_id) = match path_or_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "/")
+    {
         Some(p) => {
             let item = resolver::resolve_item(&graph, &storage, &target_drive.id, p, false).await?;
             (
@@ -160,7 +166,10 @@ pub(super) async fn cmd_tree(
             }))?
         );
     } else {
-        println!("{}", sanitize_terminal_inline(&target_drive.display_label()));
+        println!(
+            "{}",
+            sanitize_terminal_inline(&target_drive.display_label())
+        );
         print_tree_nodes(&nodes, "");
         if root_cut {
             println!("… more items not shown (200 per folder)");
@@ -193,8 +202,7 @@ pub(super) async fn cmd_info(
     )
     .await?;
     let item =
-        resolver::resolve_item(&graph, &storage, &target_drive.id, &item_or_path, offline)
-            .await?;
+        resolver::resolve_item(&graph, &storage, &target_drive.id, &item_or_path, offline).await?;
     let vers = if versions {
         match graph
             .list_item_versions_page(
@@ -221,7 +229,10 @@ pub(super) async fn cmd_info(
         println!("Name:      {}", sanitize_terminal_inline(&item.name));
         println!("ID:        {}", sanitize_terminal_inline(&item.id));
         println!("Drive:     {}", sanitize_terminal_inline(&item.drive_id));
-        println!("Path:      {}", sanitize_terminal_inline(&item.display_path()));
+        println!(
+            "Path:      {}",
+            sanitize_terminal_inline(&item.display_path())
+        );
         println!(
             "Type:      {}",
             if item.is_folder {
@@ -230,7 +241,11 @@ pub(super) async fn cmd_info(
                 sanitize_terminal_inline(item.mime_type.as_deref().unwrap_or("File"))
             }
         );
-        println!("Size:      {} ({} bytes)", format_human_size(item.size), item.size);
+        println!(
+            "Size:      {} ({} bytes)",
+            format_human_size(item.size),
+            item.size
+        );
         if let Some(m) = &item.last_modified_at {
             println!("Modified:  {}", sanitize_terminal_inline(m));
         }
@@ -285,8 +300,7 @@ pub(super) async fn cmd_cat(
     )
     .await?;
     let item =
-        resolver::resolve_item(&graph, &storage, &target_drive.id, &item_or_path, false)
-            .await?;
+        resolver::resolve_item(&graph, &storage, &target_drive.id, &item_or_path, false).await?;
     if item.is_folder {
         bail!("'{}' is a folder, not a file.", item.name);
     }
@@ -342,8 +356,7 @@ pub(super) async fn cmd_download(
     )
     .await?;
     let item =
-        resolver::resolve_item(&graph, &storage, &target_drive.id, &item_or_path, false)
-            .await?;
+        resolver::resolve_item(&graph, &storage, &target_drive.id, &item_or_path, false).await?;
     if item.is_folder {
         bail!("Cannot download folder '{}'; select a file.", item.name);
     }
@@ -402,9 +415,9 @@ pub(super) async fn cmd_upload(
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "/" && *s != "root")
     {
-        Some(p) => Some(
-            resolver::resolve_item_for_write(&graph, &storage, &target_drive.id, p).await?,
-        ),
+        Some(p) => {
+            Some(resolver::resolve_item_for_write(&graph, &storage, &target_drive.id, p).await?)
+        }
         None => None,
     };
     let parent_id = parent_item.as_ref().map(|p| p.id.clone());
@@ -426,11 +439,7 @@ pub(super) async fn cmd_upload(
         if_match.as_deref(),
         explicit_conflict,
     );
-    if let Some(explicit_id) = item_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(explicit_id) = item_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if if_match
             .as_deref()
             .map(str::trim)
@@ -554,9 +563,7 @@ pub(super) async fn cmd_mv(
         resolver::resolve_item_for_write(&graph, &storage, &target_drive.id, &item_or_path);
     let parent_fut = async {
         match parent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(p) if p == "/" || p.eq_ignore_ascii_case("root") => {
-                Ok(Some("root".to_string()))
-            }
+            Some(p) if p == "/" || p.eq_ignore_ascii_case("root") => Ok(Some("root".to_string())),
             Some(p) => resolver::resolve_item_for_write(&graph, &storage, &target_drive.id, p)
                 .await
                 .map(|dest| Some(dest.id)),
@@ -612,8 +619,7 @@ pub(super) async fn cmd_rm(
     )
     .await?;
     let item =
-        resolver::resolve_item_for_write(&graph, &storage, &target_drive.id, &item_or_path)
-            .await?;
+        resolver::resolve_item_for_write(&graph, &storage, &target_drive.id, &item_or_path).await?;
     if !yes {
         eprint!(
             "Delete '{}' ({})? [y/N]: ",
@@ -680,8 +686,7 @@ pub(super) async fn cmd_search(
         None
     };
     let results =
-        search_items_combined(&graph, &storage, &query, drive_id.as_deref(), remote, limit)
-            .await?;
+        search_items_combined(&graph, &storage, &query, drive_id.as_deref(), remote, limit).await?;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&results)?);
     } else if results.is_empty() {
@@ -728,8 +733,7 @@ pub(super) async fn cmd_share(
     )
     .await?;
     let item =
-        resolver::resolve_item(&graph, &storage, &target_drive.id, &item_or_path, false)
-            .await?;
+        resolver::resolve_item(&graph, &storage, &target_drive.id, &item_or_path, false).await?;
     let link = graph
         .create_share_link(
             item.effective_drive_id(),
@@ -774,8 +778,7 @@ pub(super) async fn cmd_preview(
     )
     .await?;
     let item =
-        resolver::resolve_item(&graph, &storage, &target_drive.id, &item_or_path, false)
-            .await?;
+        resolver::resolve_item(&graph, &storage, &target_drive.id, &item_or_path, false).await?;
     let bytes = graph
         .download_item_bytes(
             item.effective_drive_id(),

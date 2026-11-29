@@ -47,12 +47,12 @@ impl Fixture {
             selection.map(String::as_str),
             Some("id,name,displayName,webUrl,list")
         );
-        fixture.state.lock().await.reads.push((
-            "lists".into(),
-            selection.cloned(),
-            None,
-            None,
-        ));
+        fixture
+            .state
+            .lock()
+            .await
+            .reads
+            .push(("lists".into(), selection.cloned(), None, None));
         Json(json!({ "value": [
             {
                 "id": LIST,
@@ -355,7 +355,9 @@ async fn cli_and_stdio_mcp_read_two_pages_and_update_one_typed_field() {
             .await
             .unwrap(),
     );
-    let mcp_lists = client.mcp_raw("list_lists", json!({ "site_id": SITE })).await;
+    let mcp_lists = client
+        .mcp_raw("list_lists", json!({ "site_id": SITE }))
+        .await;
     assert_eq!(mcp_lists["isError"], false);
     assert_eq!(mcp_lists["structuredContent"], cli_lists);
     assert_eq!(cli_lists["returned"], 2);
@@ -365,7 +367,11 @@ async fn cli_and_stdio_mcp_read_two_pages_and_update_one_typed_field() {
     assert_eq!(cli_lists["lists"][1]["template"], "documentLibrary");
     let discovered_list_id = cli_lists["lists"][0]["id"].as_str().unwrap();
 
-    let columns = cli_json(client.cli_for(SITE, discovered_list_id, "columns", &[]).await);
+    let columns = cli_json(
+        client
+            .cli_for(SITE, discovered_list_id, "columns", &[])
+            .await,
+    );
     assert_eq!(
         client.mcp("list_columns", json!({})).await["structuredContent"],
         columns
@@ -400,7 +406,9 @@ async fn cli_and_stdio_mcp_read_two_pages_and_update_one_typed_field() {
         client
             .cli(
                 "items",
-                &["--field", "Title", "--field", "Quantity", "--cursor", &cursor],
+                &[
+                    "--field", "Title", "--field", "Quantity", "--cursor", &cursor,
+                ],
             )
             .await,
     );
@@ -454,7 +462,10 @@ async fn cli_and_stdio_mcp_read_two_pages_and_update_one_typed_field() {
     assert_eq!(before["items"][0]["fields"], original);
     let before_p2 = cli_json(
         client
-            .cli("items", &["--cursor", before["next_cursor"].as_str().unwrap()])
+            .cli(
+                "items",
+                &["--cursor", before["next_cursor"].as_str().unwrap()],
+            )
             .await,
     );
     let first = cli_json(
@@ -956,7 +967,11 @@ async fn list_items_rejects_bad_limit_and_malformed_cursor() {
         assert_eq!(out.status.code(), Some(1));
         let stdout = String::from_utf8_lossy(&out.stdout);
         let lines: Vec<&str> = stdout.lines().collect();
-        assert_eq!(lines.len(), 1, "expected single-line JSON error on stdout, got: {stdout}");
+        assert_eq!(
+            lines.len(),
+            1,
+            "expected single-line JSON error on stdout, got: {stdout}"
+        );
         let err_json: Value = serde_json::from_str(lines[0]).unwrap();
         assert_eq!(err_json["ok"], false);
         assert_eq!(err_json["error"]["code"], "error");
@@ -996,7 +1011,10 @@ async fn list_items_rejects_bad_limit_and_malformed_cursor() {
 
     let mcp_cursor_num = client.mcp("list_items", json!({"cursor": 7})).await;
     assert_eq!(mcp_cursor_num["isError"], true);
-    assert_eq!(mcp_cursor_num["content"][0]["text"], "cursor must be a string");
+    assert_eq!(
+        mcp_cursor_num["content"][0]["text"],
+        "cursor must be a string"
+    );
 
     assert_eq!(
         state.lock().await.requests.len(),
@@ -1085,7 +1103,11 @@ async fn list_items_cursor_is_bound_to_site_list_and_fields() {
         assert_eq!(out.status.code(), Some(1));
         let stdout = String::from_utf8_lossy(&out.stdout);
         let lines: Vec<&str> = stdout.lines().collect();
-        assert_eq!(lines.len(), 1, "expected single-line JSON error on stdout, got: {stdout}");
+        assert_eq!(
+            lines.len(),
+            1,
+            "expected single-line JSON error on stdout, got: {stdout}"
+        );
         let err_json: Value = serde_json::from_str(lines[0]).unwrap();
         assert_eq!(err_json["ok"], false);
         assert!(err_json["error"]["message"]
@@ -1157,7 +1179,11 @@ async fn list_items_cursor_rejects_foreign_host_and_shape() {
         assert_eq!(out.status.code(), Some(1));
         let stdout = String::from_utf8_lossy(&out.stdout);
         let lines: Vec<&str> = stdout.lines().collect();
-        assert_eq!(lines.len(), 1, "expected single-line JSON error on stdout, got: {stdout}");
+        assert_eq!(
+            lines.len(),
+            1,
+            "expected single-line JSON error on stdout, got: {stdout}"
+        );
         let err_json: Value = serde_json::from_str(lines[0]).unwrap();
         assert_eq!(err_json["ok"], false);
         assert!(err_json["error"]["message"]
@@ -1211,7 +1237,9 @@ async fn list_items_cursor_accepts_equivalent_spelling() {
         client
             .cli(
                 "items",
-                &["--field", "Quantity", "--field", "Title", "--cursor", &cursor],
+                &[
+                    "--field", "Quantity", "--field", "Title", "--cursor", &cursor,
+                ],
             )
             .await,
     );
@@ -1223,13 +1251,7 @@ async fn list_items_cursor_accepts_equivalent_spelling() {
             .cli(
                 "items",
                 &[
-                    "--field",
-                    "Title",
-                    "--field",
-                    "Quantity",
-                    "--field",
-                    "Title",
-                    "--cursor",
+                    "--field", "Title", "--field", "Quantity", "--field", "Title", "--cursor",
                     &cursor,
                 ],
             )
@@ -1245,7 +1267,9 @@ async fn list_items_cursor_accepts_equivalent_spelling() {
                 &upper_site,
                 LIST,
                 "items",
-                &["--field", "Quantity", "--field", "Title", "--cursor", &cursor],
+                &[
+                    "--field", "Quantity", "--field", "Title", "--cursor", &cursor,
+                ],
             )
             .await,
     );
@@ -1259,7 +1283,9 @@ async fn list_items_cursor_accepts_equivalent_spelling() {
                 SITE,
                 &padded_list,
                 "items",
-                &["--field", "Quantity", "--field", "Title", "--cursor", &cursor],
+                &[
+                    "--field", "Quantity", "--field", "Title", "--cursor", &cursor,
+                ],
             )
             .await,
     );

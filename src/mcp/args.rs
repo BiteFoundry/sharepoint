@@ -79,7 +79,10 @@ impl<'a> Args<'a> {
     }
 
     pub(super) fn conflict_behavior(&self) -> Result<Option<ConflictBehavior>, String> {
-        match self.str("conflict_behavior").or_else(|| self.str("conflict")) {
+        match self
+            .str("conflict_behavior")
+            .or_else(|| self.str("conflict"))
+        {
             Some(raw) => Ok(Some(
                 ConflictBehavior::parse_str(&raw).map_err(|e| e.to_string())?,
             )),

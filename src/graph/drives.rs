@@ -59,7 +59,9 @@ impl ConflictBehavior {
             "replace" => Ok(Self::Replace),
             "fail" => Ok(Self::Fail),
             "rename" => Ok(Self::Rename),
-            other => bail!("Invalid conflict behavior '{other}'; expected one of: replace, fail, rename"),
+            other => {
+                bail!("Invalid conflict behavior '{other}'; expected one of: replace, fail, rename")
+            }
         }
     }
 }
@@ -172,13 +174,18 @@ pub fn is_virtual_list_retired_or_unsupported(err: &anyhow::Error) -> Option<Str
         || lower.contains("itemnotfound")
         || lower.contains("not supported")
     {
-        let summary = if lower.contains("410") || lower.contains("deprecated") || lower.contains("retired") {
-            "Microsoft Graph retired this endpoint (no longer returns data)".to_string()
-        } else if lower.contains("404") || lower.contains("501") || lower.contains("notsupported") || lower.contains("not supported") {
-            "Endpoint unavailable or unsupported for this account".to_string()
-        } else {
-            "Virtual list unavailable from Microsoft Graph".to_string()
-        };
+        let summary =
+            if lower.contains("410") || lower.contains("deprecated") || lower.contains("retired") {
+                "Microsoft Graph retired this endpoint (no longer returns data)".to_string()
+            } else if lower.contains("404")
+                || lower.contains("501")
+                || lower.contains("notsupported")
+                || lower.contains("not supported")
+            {
+                "Endpoint unavailable or unsupported for this account".to_string()
+            } else {
+                "Virtual list unavailable from Microsoft Graph".to_string()
+            };
         return Some(summary);
     }
     None
@@ -326,7 +333,9 @@ impl GraphDrive {
         DriveInfo {
             id: self.id,
             name: self.name.unwrap_or_else(|| "Documents".to_string()),
-            drive_type: self.drive_type.unwrap_or_else(|| "documentLibrary".to_string()),
+            drive_type: self
+                .drive_type
+                .unwrap_or_else(|| "documentLibrary".to_string()),
             site_id: site_id.map(str::to_string),
             site_name: site_name.map(str::to_string),
             web_url: self.web_url,
@@ -576,7 +585,11 @@ impl GraphDriveItem {
         let description = self
             .description
             .as_deref()
-            .or_else(|| self.remote_item.as_ref().and_then(|r| r.description.as_deref()))
+            .or_else(|| {
+                self.remote_item
+                    .as_ref()
+                    .and_then(|r| r.description.as_deref())
+            })
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
@@ -587,10 +600,11 @@ impl GraphDriveItem {
         let web_url = self
             .web_url
             .or_else(|| self.remote_item.as_ref().and_then(|r| r.web_url.clone()));
-        let shared_scope = self
-            .shared
-            .and_then(|s| s.scope)
-            .or_else(|| self.remote_item.and_then(|r| r.shared).and_then(|s| s.scope));
+        let shared_scope = self.shared.and_then(|s| s.scope).or_else(|| {
+            self.remote_item
+                .and_then(|r| r.shared)
+                .and_then(|s| s.scope)
+        });
         let list_item_fields = extract_list_item_fields(self.list_item);
 
         DriveItem {
@@ -735,7 +749,8 @@ impl GraphClient {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
-        let mut next: Option<String> = Some(format!("/me/drive/recent?$top={}", limit.clamp(1, 200)));
+        let mut next: Option<String> =
+            Some(format!("/me/drive/recent?$top={}", limit.clamp(1, 200)));
         while let Some(url) = next {
             let page: GraphListPage<GraphDriveItem> = self.get_json(&url).await?;
             for item in page.value {
@@ -754,8 +769,10 @@ impl GraphClient {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
-        let mut next: Option<String> =
-            Some(format!("/me/drive/sharedWithMe?$top={}", limit.clamp(1, 200)));
+        let mut next: Option<String> = Some(format!(
+            "/me/drive/sharedWithMe?$top={}",
+            limit.clamp(1, 200)
+        ));
         while let Some(url) = next {
             let page: GraphListPage<GraphDriveItem> = self.get_json(&url).await?;
             for item in page.value {
@@ -825,7 +842,9 @@ impl GraphClient {
             }
             break;
         }
-        bail!("Graph drive delta (?token=latest) returned no @odata.deltaLink for drive '{drive_id}'")
+        bail!(
+            "Graph drive delta (?token=latest) returned no @odata.deltaLink for drive '{drive_id}'"
+        )
     }
 
     /// Fetches a single page of `driveItem: delta`, preserving HTTP `410 Gone` and its `Location` header.
@@ -834,7 +853,10 @@ impl GraphClient {
         drive_id: &str,
         url_or_path: &str,
     ) -> Result<DriveDeltaPageResponse> {
-        match self.get_json_or_gone::<GraphDeltaPageWire>(url_or_path).await? {
+        match self
+            .get_json_or_gone::<GraphDeltaPageWire>(url_or_path)
+            .await?
+        {
             GraphGetOrGone::Gone { location, detail } => {
                 Ok(DriveDeltaPageResponse::ResyncRequired { location, detail })
             }
@@ -984,7 +1006,10 @@ impl GraphClient {
             Some(cap) => cap.saturating_add(1).clamp(1, 200),
             None => 200,
         };
-        let initial = match parent_item_id.map(str::trim).filter(|s| !s.is_empty() && *s != "root") {
+        let initial = match parent_item_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "root")
+        {
             Some(pid) => {
                 let enc_item = urlencoding::encode(pid);
                 format!("/drives/{enc_drive}/items/{enc_item}/children?$top={top}")
@@ -1287,12 +1312,17 @@ impl GraphClient {
             let page: GraphListPage<GraphVersion> = self.get_json(&url).await?;
             let remaining = limit - out.len();
             let page_len = page.value.len();
-            out.extend(page.value.into_iter().take(remaining).map(|v| DriveItemVersion {
-                id: v.id,
-                last_modified_at: v.last_modified_date_time,
-                last_modified_by: v.last_modified_by.and_then(|u| u.display_label()),
-                size: v.size.unwrap_or(0),
-            }));
+            out.extend(
+                page.value
+                    .into_iter()
+                    .take(remaining)
+                    .map(|v| DriveItemVersion {
+                        id: v.id,
+                        last_modified_at: v.last_modified_date_time,
+                        last_modified_by: v.last_modified_by.and_then(|u| u.display_label()),
+                        size: v.size.unwrap_or(0),
+                    }),
+            );
             if out.len() >= limit {
                 let has_more = page_len > remaining || page.next_link.is_some();
                 return Ok(VersionsPage {
@@ -1392,10 +1422,7 @@ impl GraphClient {
                     (crate::net::annotate_tls_error(err), retryable)
                 }
                 Err(_elapsed) => (
-                    anyhow!(
-                        "{what}: no response within {:.0?}",
-                        header_timeout
-                    ),
+                    anyhow!("{what}: no response within {:.0?}", header_timeout),
                     true,
                 ),
             };
@@ -1455,13 +1482,18 @@ impl GraphClient {
     ) -> Result<reqwest::Response> {
         let enc_drive = urlencoding::encode(drive_id.trim());
         let enc_item = urlencoding::encode(item_id.trim());
-        let content_url = self.resolve_url(&format!("/drives/{enc_drive}/items/{enc_item}/content"));
+        let content_url =
+            self.resolve_url(&format!("/drives/{enc_drive}/items/{enc_item}/content"));
 
         let mut token = self.auth().valid_access_token().await?;
         let mut resp = self
             .send_download_hop(
                 &format!("Graph content download failed (GET {content_url})"),
-                || self.http_no_redirect().get(&content_url).bearer_auth(&token),
+                || {
+                    self.http_no_redirect()
+                        .get(&content_url)
+                        .bearer_auth(&token)
+                },
             )
             .await?;
 
@@ -1472,7 +1504,11 @@ impl GraphClient {
             resp = self
                 .send_download_hop(
                     &format!("Graph content download retry failed (GET {content_url})"),
-                    || self.http_no_redirect().get(&content_url).bearer_auth(&token),
+                    || {
+                        self.http_no_redirect()
+                            .get(&content_url)
+                            .bearer_auth(&token)
+                    },
                 )
                 .await?;
         }
@@ -1537,7 +1573,9 @@ impl GraphClient {
             .await?;
         if let Some(len) = resp.content_length() {
             if len > max_bytes as u64 {
-                bail!("File size ({len} bytes) exceeds preview/in-memory limit ({max_bytes} bytes)");
+                bail!(
+                    "File size ({len} bytes) exceeds preview/in-memory limit ({max_bytes} bytes)"
+                );
             }
         }
         let mut out = Vec::new();
@@ -1561,9 +1599,12 @@ impl GraphClient {
         download_url: Option<&str>,
         dest_dir: &Path,
     ) -> Result<DownloadedFile> {
-        tokio::fs::create_dir_all(dest_dir)
-            .await
-            .with_context(|| format!("Failed to create download directory: {}", dest_dir.display()))?;
+        tokio::fs::create_dir_all(dest_dir).await.with_context(|| {
+            format!(
+                "Failed to create download directory: {}",
+                dest_dir.display()
+            )
+        })?;
 
         let resp = self
             .fetch_content_response(drive_id, item_id, download_url)
@@ -1615,7 +1656,10 @@ impl GraphClient {
             }
             total_written += chunk.len() as u64;
         }
-        writer.flush().await.context("Failed to flush downloaded file")?;
+        writer
+            .flush()
+            .await
+            .context("Failed to flush downloaded file")?;
 
         let mime_type = suggested_mime
             .map(str::trim)
@@ -1766,14 +1810,7 @@ impl GraphClient {
             .filter(|s| !s.is_empty())
         {
             return self
-                .upload_item_content_put(
-                    drive_id,
-                    item_id,
-                    file_name,
-                    bytes,
-                    content_type,
-                    options,
-                )
+                .upload_item_content_put(drive_id, item_id, file_name, bytes, content_type, options)
                 .await;
         }
 
@@ -1897,7 +1934,10 @@ impl GraphClient {
     ) -> Result<DriveItem> {
         let enc_drive = urlencoding::encode(drive_id.trim());
         let enc_name = urlencoding::encode(file_name.trim());
-        let endpoint = match parent_item_id.map(str::trim).filter(|s| !s.is_empty() && *s != "root") {
+        let endpoint = match parent_item_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "root")
+        {
             Some(pid) => {
                 let enc_parent = urlencoding::encode(pid);
                 format!("/drives/{enc_drive}/items/{enc_parent}:/{enc_name}:/content")
@@ -1958,41 +1998,41 @@ impl GraphClient {
         extra_headers: &[(&str, String)],
     ) -> Result<UploadSession> {
         let enc_drive = urlencoding::encode(drive_id.trim());
-        let (endpoint, body) = if let Some(item_id) = target_item_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let enc_item = urlencoding::encode(item_id);
-            (
-                format!("/drives/{enc_drive}/items/{enc_item}/createUploadSession"),
-                json!({
-                    "item": {
-                        "@microsoft.graph.conflictBehavior": conflict_behavior,
+        let (endpoint, body) =
+            if let Some(item_id) = target_item_id.map(str::trim).filter(|s| !s.is_empty()) {
+                let enc_item = urlencoding::encode(item_id);
+                (
+                    format!("/drives/{enc_drive}/items/{enc_item}/createUploadSession"),
+                    json!({
+                        "item": {
+                            "@microsoft.graph.conflictBehavior": conflict_behavior,
+                        }
+                    }),
+                )
+            } else {
+                let enc_name = urlencoding::encode(file_name.trim());
+                let ep = match parent_item_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != "root")
+                {
+                    Some(pid) => {
+                        let enc_parent = urlencoding::encode(pid);
+                        format!(
+                        "/drives/{enc_drive}/items/{enc_parent}:/{enc_name}:/createUploadSession"
+                    )
                     }
-                }),
-            )
-        } else {
-            let enc_name = urlencoding::encode(file_name.trim());
-            let ep = match parent_item_id
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && *s != "root")
-            {
-                Some(pid) => {
-                    let enc_parent = urlencoding::encode(pid);
-                    format!("/drives/{enc_drive}/items/{enc_parent}:/{enc_name}:/createUploadSession")
-                }
-                None => format!("/drives/{enc_drive}/root:/{enc_name}:/createUploadSession"),
+                    None => format!("/drives/{enc_drive}/root:/{enc_name}:/createUploadSession"),
+                };
+                (
+                    ep,
+                    json!({
+                        "item": {
+                            "@microsoft.graph.conflictBehavior": conflict_behavior,
+                            "name": file_name.trim(),
+                        }
+                    }),
+                )
             };
-            (
-                ep,
-                json!({
-                    "item": {
-                        "@microsoft.graph.conflictBehavior": conflict_behavior,
-                        "name": file_name.trim(),
-                    }
-                }),
-            )
-        };
         let session: GraphUploadSession = self
             .post_json_with_headers(&endpoint, &body, extra_headers)
             .await?;
@@ -2107,7 +2147,12 @@ impl GraphClient {
             .unwrap_or(ConflictBehavior::Replace)
             .as_str();
         let mut session_headers: Vec<(&str, String)> = Vec::new();
-        if let Some(etag) = options.if_match.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(etag) = options
+            .if_match
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             session_headers.push(("If-Match", etag.to_string()));
         }
         let session = self
@@ -2319,7 +2364,13 @@ impl GraphClient {
             }
             let end_inclusive = offset + filled as u64 - 1;
             let (status, val) = self
-                .put_upload_chunk(&session.upload_url, &buf[..filled], offset, end_inclusive, total)
+                .put_upload_chunk(
+                    &session.upload_url,
+                    &buf[..filled],
+                    offset,
+                    end_inclusive,
+                    total,
+                )
                 .await
                 .map_err(|err| annotate_local_upload_conflict(err, local_path, &effective_opts))?;
             if status == StatusCode::OK || status == StatusCode::CREATED {
@@ -2330,7 +2381,10 @@ impl GraphClient {
             offset += filled as u64;
         }
 
-        bail!("Chunked upload of '{}' finished without DriveItem response", local_path.display())
+        bail!(
+            "Chunked upload of '{}' finished without DriveItem response",
+            local_path.display()
+        )
     }
 
     // -----------------------------------------------------------------------
@@ -2348,7 +2402,10 @@ impl GraphClient {
             bail!("Folder name cannot be empty.");
         }
         let enc_drive = urlencoding::encode(drive_id.trim());
-        let endpoint = match parent_item_id.map(str::trim).filter(|s| !s.is_empty() && *s != "root") {
+        let endpoint = match parent_item_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "root")
+        {
             Some(pid) => {
                 let enc_parent = urlencoding::encode(pid);
                 format!("/drives/{enc_drive}/items/{enc_parent}/children")
@@ -2369,9 +2426,7 @@ impl GraphClient {
     /// (such as move-to-root) use this live check so an unreachable `/root` aborts before PATCH.
     pub async fn get_drive_root_id(&self, drive_id: &str) -> Result<String> {
         let enc_drive = urlencoding::encode(drive_id.trim());
-        let raw: GraphDriveItem = self
-            .get_json(&format!("/drives/{enc_drive}/root"))
-            .await?;
+        let raw: GraphDriveItem = self.get_json(&format!("/drives/{enc_drive}/root")).await?;
         let id = raw.id.trim();
         if id.is_empty() {
             bail!("Graph /drives/{drive_id}/root response returned an empty root folder id.");
@@ -2561,9 +2616,14 @@ fn annotate_local_upload_conflict(
     if !is_precondition_failed_error(&err) {
         return err;
     }
-    let already_annotated = format!("{err:#}").contains("Upload conflict (412 Precondition Failed)");
+    let already_annotated =
+        format!("{err:#}").contains("Upload conflict (412 Precondition Failed)");
     if already_annotated {
-        anyhow!("{} Local file preserved at '{}'.", err, local_path.display())
+        anyhow!(
+            "{} Local file preserved at '{}'.",
+            err,
+            local_path.display()
+        )
     } else if let Some(etag) = options.if_match.as_deref() {
         anyhow!(
             "Upload conflict (412 Precondition Failed): remote file changed since expected version ({etag}). Local file preserved at '{}'; re-download to merge or pass --conflict replace to overwrite. Cause: {err:#}",
@@ -2586,9 +2646,15 @@ mod tests {
     #[test]
     fn test_normalize_graph_parent_path_and_encode() {
         assert_eq!(normalize_graph_parent_path("/drive/root:"), "");
-        assert_eq!(normalize_graph_parent_path("/drives/d1/root:/Projects/Q4%20Plan"), "/Projects/Q4 Plan");
+        assert_eq!(
+            normalize_graph_parent_path("/drives/d1/root:/Projects/Q4%20Plan"),
+            "/Projects/Q4 Plan"
+        );
         assert_eq!(normalize_graph_parent_path("/drive/root:/Docs/"), "/Docs");
-        assert_eq!(encode_graph_path("/Projects/Q4 Plan/deck.pptx"), "Projects/Q4%20Plan/deck.pptx");
+        assert_eq!(
+            encode_graph_path("/Projects/Q4 Plan/deck.pptx"),
+            "Projects/Q4%20Plan/deck.pptx"
+        );
         assert_eq!(encode_graph_path("/"), "");
     }
 
@@ -2600,12 +2666,18 @@ mod tests {
         assert_eq!(renamed_file_name("README", 1), "README 1");
         assert_eq!(renamed_file_name(".env", 1), ".env 1");
         assert_eq!(renamed_file_name("trailing.", 1), "trailing. 1");
-        assert_eq!(renamed_file_name("  보고서 v1.docx ", 3), "보고서 v1 3.docx");
+        assert_eq!(
+            renamed_file_name("  보고서 v1.docx ", 3),
+            "보고서 v1 3.docx"
+        );
     }
 
     #[tokio::test]
     async fn get_item_and_by_path_expand_list_item_fields_and_fallback_on_400() {
-        use std::sync::{Arc, Mutex};
+        use crate::{
+            auth::{AuthManager, StoredTokens},
+            config::AppConfig,
+        };
         use axum::{
             extract::{Query, State},
             http::StatusCode as AxumStatus,
@@ -2613,11 +2685,8 @@ mod tests {
             routing::get,
             Json, Router,
         };
+        use std::sync::{Arc, Mutex};
         use tokio::net::TcpListener;
-        use crate::{
-            auth::{AuthManager, StoredTokens},
-            config::AppConfig,
-        };
 
         let seen_queries: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let seen_clone = seen_queries.clone();
@@ -2815,16 +2884,16 @@ mod tests {
 
     #[tokio::test]
     async fn get_drive_root_id_caches_per_drive_across_repeated_calls() {
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering},
-            Arc,
-        };
-        use axum::{extract::State, routing::get, Json, Router};
-        use tokio::net::TcpListener;
         use crate::{
             auth::{AuthManager, StoredTokens},
             config::AppConfig,
         };
+        use axum::{extract::State, routing::get, Json, Router};
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use tokio::net::TcpListener;
 
         let hits = Arc::new(AtomicUsize::new(0));
         let app = Router::new()
@@ -2870,7 +2939,10 @@ mod tests {
         );
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         // Live get_drive_root_id still verifies /root directly for mutating callers.
-        assert_eq!(graph.get_drive_root_id("drv-1").await.unwrap(), "root-guid-1");
+        assert_eq!(
+            graph.get_drive_root_id("drv-1").await.unwrap(),
+            "root-guid-1"
+        );
         assert_eq!(hits.load(Ordering::SeqCst), 2);
 
         server.abort();

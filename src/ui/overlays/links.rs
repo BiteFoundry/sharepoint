@@ -198,10 +198,7 @@ impl LinkExtractorOverlay {
                 let used = unicode_width::UnicodeWidthStr::width(prefix_trunc.as_str());
                 let rem = avail.saturating_sub(used);
                 let mut spans = vec![
-                    Span::styled(
-                        num,
-                        theme.muted_style(),
-                    ),
+                    Span::styled(num, theme.muted_style()),
                     Span::styled(
                         crate::ui::truncate_width(&item.label, avail.saturating_sub(5)),
                         Style::default()
@@ -220,14 +217,22 @@ impl LinkExtractorOverlay {
                 Line::from(vec![
                     Span::styled(num, theme.muted_style()),
                     Span::styled(
-                        crate::ui::truncate_width(&item.url, (inner.width as usize).saturating_sub(5)),
+                        crate::ui::truncate_width(
+                            &item.url,
+                            (inner.width as usize).saturating_sub(5),
+                        ),
                         theme.accent_style(),
                     ),
                 ])
             };
 
             frame.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
-            hitmap.add_line(inner.x, y, inner.width, HitTarget::OverlayItem { index: idx });
+            hitmap.add_line(
+                inner.x,
+                y,
+                inner.width,
+                HitTarget::OverlayItem { index: idx },
+            );
         }
 
         if inner.height > 1 {
@@ -545,9 +550,7 @@ mod tests {
         assert_eq!(overlay.selected, 1);
         assert_eq!(
             overlay.handle(&Action::Input('y')),
-            OverlayOutcome::Dispatch(Action::CopyUrlToClipboard(
-                "https://two.example.com".into()
-            ))
+            OverlayOutcome::Dispatch(Action::CopyUrlToClipboard("https://two.example.com".into()))
         );
         assert_eq!(
             overlay.handle(&Action::Activate),

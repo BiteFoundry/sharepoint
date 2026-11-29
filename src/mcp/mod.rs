@@ -22,8 +22,8 @@ use crate::{
     storage::Storage,
 };
 
-pub use self::catalog::tool_catalog;
 use self::args::Args;
+pub use self::catalog::tool_catalog;
 
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
 const LATEST_PROTOCOL_VERSION: &str = "2025-06-18";

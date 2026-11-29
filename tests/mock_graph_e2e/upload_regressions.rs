@@ -1,18 +1,18 @@
 //! Upload item_id targeting and copy-upload download baseline regression tests.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::routing::{get, post, put};
 use axum::response::IntoResponse;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use sharepoint_cli::storage::Storage;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
-use sharepoint_cli::storage::Storage;
 
 #[tokio::test]
 async fn regression_sharepoint_sp_02_small_and_large_upload_with_item_id_target_exact_item() {
@@ -318,7 +318,10 @@ async fn regression_sharepoint_sp_02_small_and_large_upload_with_item_id_target_
         String::from_utf8_lossy(&out_small.stderr)
     );
     let small_json: Value = serde_json::from_slice(&out_small.stdout).unwrap();
-    assert_eq!(small_json["id"], "item-nested", "small upload must return nested item ID");
+    assert_eq!(
+        small_json["id"], "item-nested",
+        "small upload must return nested item ID"
+    );
     assert_eq!(
         st.contents
             .lock()
@@ -811,7 +814,11 @@ async fn regression_sharepoint_sp_05_copy_upload_preserves_original_download_bas
         "--json".into(),
     ])
     .await;
-    assert!(out_dl.status.success(), "download failed: {}", String::from_utf8_lossy(&out_dl.stderr));
+    assert!(
+        out_dl.status.success(),
+        "download failed: {}",
+        String::from_utf8_lossy(&out_dl.stderr)
+    );
     let dl_json: Value = serde_json::from_slice(&out_dl.stdout).unwrap();
     let local_path = std::path::PathBuf::from(dl_json["path"].as_str().unwrap());
     assert_eq!(dl_json["item_id"], "item-spec-orig");
@@ -858,14 +865,16 @@ async fn regression_sharepoint_sp_05_copy_upload_preserves_original_download_bas
     // 3. Server colleague edits original /FolderA/spec.md
     {
         let mut items = st.items.lock().await;
-        let orig = items.get_mut(&("drv-me".into(), "item-spec-orig".into())).unwrap();
+        let orig = items
+            .get_mut(&("drv-me".into(), "item-spec-orig".into()))
+            .unwrap();
         orig["eTag"] = json!("\"spec-v2-server\"");
         orig["cTag"] = json!("\"spec-ctag-v2-server\"");
         orig["size"] = json!(23);
-        st.contents
-            .lock()
-            .await
-            .insert(("drv-me".into(), "item-spec-orig".into()), b"SERVER EDIT BY COLLEAGUE".to_vec());
+        st.contents.lock().await.insert(
+            ("drv-me".into(), "item-spec-orig".into()),
+            b"SERVER EDIT BY COLLEAGUE".to_vec(),
+        );
     }
 
     // 4. Re-upload local file to original location /FolderA -> MUST fail with 412 conflict!
@@ -951,7 +960,10 @@ async fn regression_sharepoint_sp_05_copy_upload_preserves_original_download_bas
         .as_str()
         .unwrap()
         .to_string();
-    let baseline2 = storage.get_download_baseline(&local_path2).unwrap().unwrap();
+    let baseline2 = storage
+        .get_download_baseline(&local_path2)
+        .unwrap()
+        .unwrap();
     assert_eq!(baseline2.item_id, "item-spec-orig");
     assert_eq!(baseline2.e_tag.as_deref(), Some(ok1_etag.as_str()));
 
@@ -982,4 +994,3 @@ async fn regression_sharepoint_sp_05_copy_upload_preserves_original_download_bas
 
     server.abort();
 }
-

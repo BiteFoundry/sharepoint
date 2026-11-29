@@ -585,7 +585,11 @@ mod tests {
         });
         let event: CoreEvent = serde_json::from_value(old_frame).expect("old frame parses");
         match event {
-            CoreEvent::FolderItemsUpdated { drive_id, truncated, .. } => {
+            CoreEvent::FolderItemsUpdated {
+                drive_id,
+                truncated,
+                ..
+            } => {
                 assert_eq!(drive_id, "d1");
                 assert!(!truncated);
             }

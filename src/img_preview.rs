@@ -662,7 +662,8 @@ pub fn probe_terminal_graphics_caps(pref: ImageProtocolPreference) -> TerminalGr
     }
 
     let get_env = |k: &str| std::env::var(k).ok();
-    let is_mux = non_empty_env(&get_env, "TMUX").is_some() || non_empty_env(&get_env, "STY").is_some();
+    let is_mux =
+        non_empty_env(&get_env, "TMUX").is_some() || non_empty_env(&get_env, "STY").is_some();
     let has_env_override = env_protocol_override(&get_env).is_some();
 
     let need_cell_px = !caps.cell_px_exact;
@@ -1205,9 +1206,8 @@ fn write_and_read_terminal_probe(query: &str, timeout: Duration) -> String {
                 }
                 let to_peek = (avail as usize).min(records.len()) as u32;
                 let mut peeked = 0u32;
-                if unsafe {
-                    PeekConsoleInputW(handle, records.as_mut_ptr(), to_peek, &mut peeked)
-                } == 0
+                if unsafe { PeekConsoleInputW(handle, records.as_mut_ptr(), to_peek, &mut peeked) }
+                    == 0
                     || peeked == 0
                 {
                     break;
@@ -1423,7 +1423,10 @@ pub fn is_image_mime_or_name(content_type: &str, file_name: Option<&str>) -> boo
     let ct = content_type.trim();
     if ct.eq_ignore_ascii_case("hostedcontent") {
         if let Some(name) = file_name {
-            if matches!(sniff_content_kind(None, Some(name), None), ContentKind::Html) {
+            if matches!(
+                sniff_content_kind(None, Some(name), None),
+                ContentKind::Html
+            ) {
                 return false;
             }
         }
@@ -1514,10 +1517,9 @@ fn prepare_image_bytes<'a>(
         #[cfg(feature = "svg-graphics")]
         ContentKind::Svg => {
             let (max_px_w, max_px_h) = svg_raster_budget(fit, cell_px);
-            let raster = bitefoundry_html::graphics::rasterize_svg_to_png(
-                bytes, max_px_w, max_px_h, None,
-            )
-            .context("Failed to rasterize SVG image")?;
+            let raster =
+                bitefoundry_html::graphics::rasterize_svg_to_png(bytes, max_px_w, max_px_h, None)
+                    .context("Failed to rasterize SVG image")?;
             Ok(PreparedImageBytes::RasterizedSvg(raster.png_bytes))
         }
         #[cfg(not(feature = "svg-graphics"))]
@@ -1771,12 +1773,7 @@ pub fn decode_and_render_for_protocol(
             let encoded_owned;
             let raw_bytes: &[u8] = if matches!(
                 guessed,
-                Some(
-                    ImageFormat::Png
-                        | ImageFormat::Jpeg
-                        | ImageFormat::Gif
-                        | ImageFormat::WebP
-                )
+                Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP)
             ) && decode_bytes.len() <= MAX_ITERM2_RAW_BYTES
                 && width_px <= MAX_RENDER_PX_W
                 && height_px <= MAX_RENDER_PX_H
@@ -1996,7 +1993,10 @@ pub(crate) fn compute_pixel_fit_for_protocol(
     let is_tall_scrollable = fit.scrollable
         && is_portrait_tall
         && (height_px as u64).saturating_mul(vp_w as u64)
-            > (width_px as u64).saturating_mul(vp_h as u64).saturating_mul(3) / 2;
+            > (width_px as u64)
+                .saturating_mul(vp_h as u64)
+                .saturating_mul(3)
+                / 2;
 
     let base_scale = if is_tall_scrollable {
         (vp_w as f64 / width_px as f64).min(1.0)
@@ -2419,7 +2419,11 @@ fn quantize_rgba_to_256_with_stats(
                 sg += b.sum_g;
                 sb += b.sum_b;
             }
-            match (sr.checked_div(cnt), sg.checked_div(cnt), sb.checked_div(cnt)) {
+            match (
+                sr.checked_div(cnt),
+                sg.checked_div(cnt),
+                sb.checked_div(cnt),
+            ) {
                 (Some(r), Some(g), Some(b)) => (r as u8, g as u8, b as u8),
                 _ => (0, 0, 0),
             }
@@ -2450,9 +2454,7 @@ fn quantize_rgba_to_256_with_stats(
     let mut used = [false; 256];
 
     let mut lookup_nearest = |r: u8, g: u8, b: u8| -> u8 {
-        let qkey = (((r as usize) >> 3) << 10)
-            | (((g as usize) >> 3) << 5)
-            | ((b as usize) >> 3);
+        let qkey = (((r as usize) >> 3) << 10) | (((g as usize) >> 3) << 5) | ((b as usize) >> 3);
         let word = qkey >> 6;
         let bit = 1u64 << (qkey & 63);
         if (lut_valid[word] & bit) != 0 {
@@ -2491,7 +2493,11 @@ fn quantize_rgba_to_256_with_stats(
         let row_base = y * width;
         let left_to_right = y % 2 == 0;
         for step in 0..width {
-            let x = if left_to_right { step } else { width - 1 - step };
+            let x = if left_to_right {
+                step
+            } else {
+                width - 1 - step
+            };
             let px_idx = row_base + x;
             let off = px_idx * 4;
             let orig_r = flat_rgba[off];
@@ -2637,7 +2643,8 @@ fn render_ansi_stdout_with_caps(
     match caps.protocol {
         TerminalImageProtocol::ITerm2 => {
             let guessed = image::guess_format(decode_bytes).ok();
-            let dyn_img = image::load_from_memory(decode_bytes).context("Failed to decode image")?;
+            let dyn_img =
+                image::load_from_memory(decode_bytes).context("Failed to decode image")?;
             let (width_px, height_px) = (dyn_img.width(), dyn_img.height());
             if width_px == 0 || height_px == 0 {
                 bail!("Image dimensions are 0x0");
@@ -2646,12 +2653,7 @@ fn render_ansi_stdout_with_caps(
             let encoded_owned;
             let raw_bytes: &[u8] = if matches!(
                 guessed,
-                Some(
-                    ImageFormat::Png
-                        | ImageFormat::Jpeg
-                        | ImageFormat::Gif
-                        | ImageFormat::WebP
-                )
+                Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP)
             ) && decode_bytes.len() <= MAX_ITERM2_RAW_BYTES
                 && width_px <= MAX_RENDER_PX_W
                 && height_px <= MAX_RENDER_PX_H
@@ -2670,7 +2672,8 @@ fn render_ansi_stdout_with_caps(
         }
         TerminalImageProtocol::Kitty => {
             let guessed = image::guess_format(decode_bytes).ok();
-            let dyn_img = image::load_from_memory(decode_bytes).context("Failed to decode image")?;
+            let dyn_img =
+                image::load_from_memory(decode_bytes).context("Failed to decode image")?;
             let (width_px, height_px) = (dyn_img.width(), dyn_img.height());
             if width_px == 0 || height_px == 0 {
                 bail!("Image dimensions are 0x0");
@@ -2799,11 +2802,8 @@ fn encode_png(img: &DynamicImage) -> Result<Vec<u8>> {
     use image::ImageEncoder;
 
     let mut buf = Vec::new();
-    let encoder = PngEncoder::new_with_quality(
-        &mut buf,
-        CompressionType::Fast,
-        PngFilterType::NoFilter,
-    );
+    let encoder =
+        PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, PngFilterType::NoFilter);
     encoder
         .write_image(
             img.as_bytes(),
@@ -2883,7 +2883,9 @@ mod tests {
             &mut writer,
             || Some(initial_mode),
             move |mode| {
-                events_for_set.borrow_mut().push(format!("set_mode:0x{mode:04x}"));
+                events_for_set
+                    .borrow_mut()
+                    .push(format!("set_mode:0x{mode:04x}"));
             },
             move || {
                 events_for_read.borrow_mut().push("read_reply".to_string());
@@ -2893,7 +2895,11 @@ mod tests {
 
         assert_eq!(reply, "\x1b[6;20;10t\x1b[?61;4c");
         let log = events.borrow();
-        assert_eq!(log.len(), 5, "expected set_mode -> write -> flush -> read -> restore, got {log:?}");
+        assert_eq!(
+            log.len(),
+            5,
+            "expected set_mode -> write -> flush -> read -> restore, got {log:?}"
+        );
 
         let expected_probe_mode =
             restore_windows_console_mode_flags(initial_mode) | WIN_ENABLE_VIRTUAL_TERMINAL_INPUT;
@@ -2907,7 +2913,10 @@ mod tests {
         assert_eq!(log[4], format!("set_mode:0x{expected_restored_mode:04x}"));
         assert_eq!(expected_restored_mode & WIN_ENABLE_QUICK_EDIT_MODE, 0);
         assert_ne!(expected_restored_mode & WIN_ENABLE_EXTENDED_FLAGS, 0);
-        assert_eq!(expected_restored_mode & WIN_ENABLE_VIRTUAL_TERMINAL_INPUT, 0);
+        assert_eq!(
+            expected_restored_mode & WIN_ENABLE_VIRTUAL_TERMINAL_INPUT,
+            0
+        );
     }
 
     #[test]
@@ -3019,8 +3028,9 @@ mod tests {
 
         // Width-constrained landscape image: 1600x900 in 80x40 cells -> emits `c=`, omits `,r=`
         let wide_png = make_test_png(1600, 900);
-        let wide = decode_and_render_for_protocol(&wide_png, FitBox::fixed(80, 40), (0, 0, 0), caps)
-            .unwrap();
+        let wide =
+            decode_and_render_for_protocol(&wide_png, FitBox::fixed(80, 40), (0, 0, 0), caps)
+                .unwrap();
         let wide_payload = wide.pixel_payload.as_deref().unwrap();
         let wide_header = wide_payload.split(';').next().unwrap();
         assert!(
@@ -3035,8 +3045,9 @@ mod tests {
 
         // Height-constrained portrait image: 400x1200 in 80x20 cells -> emits `r=`, omits `,c=`
         let tall_png = make_test_png(400, 1200);
-        let tall = decode_and_render_for_protocol(&tall_png, FitBox::fixed(80, 20), (0, 0, 0), caps)
-            .unwrap();
+        let tall =
+            decode_and_render_for_protocol(&tall_png, FitBox::fixed(80, 20), (0, 0, 0), caps)
+                .unwrap();
         let tall_payload = tall.pixel_payload.as_deref().unwrap();
         let tall_header = tall_payload.split(';').next().unwrap();
         assert!(
@@ -3058,13 +3069,9 @@ mod tests {
             cell_px: (10, 20),
             cell_px_exact: true,
         };
-        let rendered = decode_and_render_for_protocol(
-            &png,
-            FitBox::scrollable(40, 20, 100),
-            (0, 0, 0),
-            caps,
-        )
-        .unwrap();
+        let rendered =
+            decode_and_render_for_protocol(&png, FitBox::scrollable(40, 20, 100), (0, 0, 0), caps)
+                .unwrap();
 
         let (slice_payload, draw_cols, draw_rows) = rendered
             .viewport_pixel_payload(0, 10, 40, 20)
@@ -3127,10 +3134,22 @@ mod tests {
             TerminalImageProtocol::Kitty,
         );
 
-        assert!(cols100 > 92, "tall screenshot should exceed old 92-col cap, got {cols100}");
-        assert!(w200 > 1920, "200% zoom must exceed old 1920px cap, got {w200}");
-        assert!(w100 < w200 && w200 < w300, "widths must grow monotonically: {w100} < {w200} < {w300}");
-        assert!(h100 < h200 && h200 < h300, "heights must grow monotonically: {h100} < {h200} < {h300}");
+        assert!(
+            cols100 > 92,
+            "tall screenshot should exceed old 92-col cap, got {cols100}"
+        );
+        assert!(
+            w200 > 1920,
+            "200% zoom must exceed old 1920px cap, got {w200}"
+        );
+        assert!(
+            w100 < w200 && w200 < w300,
+            "widths must grow monotonically: {w100} < {w200} < {w300}"
+        );
+        assert!(
+            h100 < h200 && h200 < h300,
+            "heights must grow monotonically: {h100} < {h200} < {h300}"
+        );
         assert!(cols100 < cols200 && cols200 < cols300);
     }
 
@@ -3178,8 +3197,14 @@ mod tests {
             .map(|&(r, g, b)| redmean_dist_sq(235, 30, 30, r, g, b))
             .min()
             .unwrap();
-        assert!(min_blue <= 400, "blue accent lost in palette: min_dist={min_blue}");
-        assert!(min_red <= 400, "red accent lost in palette: min_dist={min_red}");
+        assert!(
+            min_blue <= 400,
+            "blue accent lost in palette: min_dist={min_blue}"
+        );
+        assert!(
+            min_red <= 400,
+            "red accent lost in palette: min_dist={min_red}"
+        );
 
         // (b) Every pixel in the flat gray background region maps to a single palette index (zero dither noise)
         let bg_ref_idx = indexed[50 * w + 50];
@@ -3261,7 +3286,10 @@ mod tests {
     fn test_is_image_mime_or_name() {
         assert!(is_image_mime_or_name("image/png", None));
         assert!(is_image_mime_or_name("hostedContent", None));
-        assert!(is_image_mime_or_name("application/octet-stream", Some("photo.WEBP")));
+        assert!(is_image_mime_or_name(
+            "application/octet-stream",
+            Some("photo.WEBP")
+        ));
         assert!(!is_image_mime_or_name("application/pdf", Some("doc.pdf")));
         assert!(!is_image_mime_or_name("text/html", Some("avatar.png")));
         assert!(is_image_mime_or_name("image/svg+xml", Some("logo.svg")));
@@ -3283,7 +3311,10 @@ mod tests {
             assert_eq!(hb.format_label, "SVG");
             assert_eq!(hb.protocol, TerminalImageProtocol::Halfblock);
             assert!(!hb.lines.is_empty());
-            assert!(hb.lines.iter().any(|l| l.spans.iter().any(|s| s.content.contains('▀'))));
+            assert!(hb
+                .lines
+                .iter()
+                .any(|l| l.spans.iter().any(|s| s.content.contains('▀'))));
 
             let sixel = decode_and_render_for_protocol(
                 svg,
@@ -3297,7 +3328,10 @@ mod tests {
             .expect("svg sixel");
             assert_eq!(sixel.format_label, "SVG");
             assert_eq!(sixel.protocol, TerminalImageProtocol::Sixel);
-            assert!(sixel.pixel_payload.as_deref().is_some_and(|p| p.starts_with("\x1bP0;1;q")));
+            assert!(sixel
+                .pixel_payload
+                .as_deref()
+                .is_some_and(|p| p.starts_with("\x1bP0;1;q")));
 
             let kitty = decode_and_render_for_protocol(
                 svg,
@@ -3310,7 +3344,10 @@ mod tests {
             )
             .expect("svg kitty");
             assert_eq!(kitty.format_label, "SVG");
-            assert!(kitty.pixel_payload.as_deref().is_some_and(|p| p.starts_with("\x1b_G")));
+            assert!(kitty
+                .pixel_payload
+                .as_deref()
+                .is_some_and(|p| p.starts_with("\x1b_G")));
         }
         #[cfg(not(feature = "svg-graphics"))]
         {
@@ -3336,19 +3373,17 @@ mod tests {
         assert_eq!(rendered.lines.len(), 4);
 
         for line in &rendered.lines {
-            let char_count: usize = line
+            let char_count: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+            assert_eq!(char_count, 16);
+            assert!(line
                 .spans
                 .iter()
-                .map(|s| s.content.chars().count())
-                .sum();
-            assert_eq!(char_count, 16);
-            assert!(line.spans.iter().all(|s| s.content.chars().all(|c| c == '▀')));
+                .all(|s| s.content.chars().all(|c| c == '▀')));
         }
 
         let solid: RgbaImage = ImageBuffer::from_pixel(10, 4, Rgba([255, 0, 0, 255]));
         let solid_png = encode_png(&DynamicImage::ImageRgba8(solid)).unwrap();
-        let solid_rendered =
-            decode_and_render_halfblocks(&solid_png, 20, 10, (0, 0, 0)).unwrap();
+        let solid_rendered = decode_and_render_halfblocks(&solid_png, 20, 10, (0, 0, 0)).unwrap();
         assert_eq!(solid_rendered.lines.len(), 2);
         assert_eq!(solid_rendered.lines[0].spans.len(), 1);
         assert_eq!(solid_rendered.lines[0].spans[0].content, "▀▀▀▀▀▀▀▀▀▀");
@@ -3499,9 +3534,7 @@ mod tests {
                 .unwrap();
         let kitty_payload = kitty_tui.pixel_payload.as_deref().unwrap();
         let kitty_hdr = kitty_payload.split(';').next().unwrap();
-        assert!(kitty_hdr.starts_with(&format!(
-            "\x1b_Gf=100,a=T,q=2,i={KITTY_PREVIEW_IMAGE_ID},"
-        )));
+        assert!(kitty_hdr.starts_with(&format!("\x1b_Gf=100,a=T,q=2,i={KITTY_PREVIEW_IMAGE_ID},")));
         assert!(kitty_hdr.contains(",C=1,m="));
         assert!(kitty_hdr.contains(",c=") ^ kitty_hdr.contains(",r="));
         assert!(kitty_payload.ends_with("\x1b\\"));
@@ -3660,10 +3693,22 @@ mod tests {
 
     #[test]
     fn test_protocol_helpers_and_cell_size_parser() {
-        assert_eq!(TerminalImageProtocol::Kitty.next_manual(), TerminalImageProtocol::ITerm2);
-        assert_eq!(TerminalImageProtocol::ITerm2.next_manual(), TerminalImageProtocol::Sixel);
-        assert_eq!(TerminalImageProtocol::Sixel.next_manual(), TerminalImageProtocol::Halfblock);
-        assert_eq!(TerminalImageProtocol::Halfblock.next_manual(), TerminalImageProtocol::Kitty);
+        assert_eq!(
+            TerminalImageProtocol::Kitty.next_manual(),
+            TerminalImageProtocol::ITerm2
+        );
+        assert_eq!(
+            TerminalImageProtocol::ITerm2.next_manual(),
+            TerminalImageProtocol::Sixel
+        );
+        assert_eq!(
+            TerminalImageProtocol::Sixel.next_manual(),
+            TerminalImageProtocol::Halfblock
+        );
+        assert_eq!(
+            TerminalImageProtocol::Halfblock.next_manual(),
+            TerminalImageProtocol::Kitty
+        );
 
         assert!(TerminalImageProtocol::Kitty.is_pixel());
         assert!(TerminalImageProtocol::ITerm2.is_pixel());
@@ -3690,10 +3735,7 @@ mod tests {
 
     #[test]
     fn test_terminal_probe_reply_parsers() {
-        assert_eq!(
-            parse_csi_cell_size_reply(b"\x1b[6;24;12t"),
-            Some((12, 24))
-        );
+        assert_eq!(parse_csi_cell_size_reply(b"\x1b[6;24;12t"), Some((12, 24)));
         assert_eq!(
             parse_csi_cell_size_reply(b"noise\x1b[6;20;10t\x1b[?62;4c"),
             Some((10, 20))
@@ -3717,7 +3759,9 @@ mod tests {
         assert_eq!(parse_csi_win_size_reply(b"\x1b[4;0;1200t", 120, 40), None);
 
         assert!(parse_kitty_query_ok(b"\x1b_Gi=31;OK\x1b\\"));
-        assert!(parse_kitty_query_ok(b"\x1b[6;20;10t\x1b_Gi=31,s=1;OK\x07\x1b[?62c"));
+        assert!(parse_kitty_query_ok(
+            b"\x1b[6;20;10t\x1b_Gi=31,s=1;OK\x07\x1b[?62c"
+        ));
         assert!(!parse_kitty_query_ok(b"\x1b_Gi=31;ENOENT:not found\x1b\\"));
         assert!(!parse_kitty_query_ok(b"\x1b_Gi=99;OK\x1b\\"));
         assert!(!parse_kitty_query_ok(b"\x1b[?62;4c"));
@@ -3793,7 +3837,10 @@ mod tests {
             let needle = format!("\x1b[{};5H{expected_spaces}", row + 1);
             assert!(seq.contains(&needle), "missing row {row}: {seq:?}");
         }
-        assert!(!seq.contains("\x1b[8;5H"), "should not exceed y + height + 2");
+        assert!(
+            !seq.contains("\x1b[8;5H"),
+            "should not exceed y + height + 2"
+        );
 
         let clamped = erase_pixel_rect_sequence(78, 22, 5, 5, 80, 24);
         assert!(clamped.starts_with("\x1b[0m"));

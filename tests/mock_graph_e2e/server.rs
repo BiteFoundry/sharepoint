@@ -490,4 +490,3 @@ pub(crate) fn make_graph_and_storage(base_url: &str) -> (AppConfig, GraphClient,
     let storage = Storage::open_in_memory().unwrap();
     (cfg, graph, storage)
 }
-

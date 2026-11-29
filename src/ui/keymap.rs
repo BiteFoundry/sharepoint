@@ -49,7 +49,12 @@ impl Keymap {
         map.bind(Some(Focus::Overlay), Tab, M::NONE, Action::Tab);
         map.bind(Some(Focus::Overlay), BackTab, M::SHIFT, Action::PrevFocus);
         map.bind(Some(Focus::Overlay), Enter, M::NONE, Action::Activate);
-        map.bind(Some(Focus::Overlay), Enter, M::CONTROL, Action::OverlaySubmit);
+        map.bind(
+            Some(Focus::Overlay),
+            Enter,
+            M::CONTROL,
+            Action::OverlaySubmit,
+        );
         map.bind(Some(Focus::Overlay), Enter, M::ALT, Action::OverlaySubmit);
         map.bind(Some(Focus::Overlay), Backspace, M::NONE, Action::Backspace);
         map.bind(Some(Focus::Overlay), Delete, M::NONE, Action::DeleteForward);
@@ -73,14 +78,29 @@ impl Keymap {
             map.bind(Some(focus), Char('d'), M::NONE, Action::DownloadSelected);
             map.bind(Some(focus), Char('n'), M::NONE, Action::OpenNewFolder);
             map.bind(Some(focus), Char('r'), M::NONE, Action::OpenRenameItem);
-            map.bind(Some(focus), Char('x'), M::NONE, Action::ConfirmDeleteSelected);
+            map.bind(
+                Some(focus),
+                Char('x'),
+                M::NONE,
+                Action::ConfirmDeleteSelected,
+            );
             map.bind(Some(focus), Delete, M::NONE, Action::ConfirmDeleteSelected);
-            map.bind(Some(focus), Char('s'), M::NONE, Action::CreateAndCopyShareLink);
+            map.bind(
+                Some(focus),
+                Char('s'),
+                M::NONE,
+                Action::CreateAndCopyShareLink,
+            );
             map.bind(Some(focus), Char('S'), M::SHIFT, Action::CycleSortMode);
             map.bind(Some(focus), Char('L'), M::SHIFT, Action::LoadMoreItems);
             map.bind(Some(focus), Char('u'), M::NONE, Action::OpenLinkExtractor);
             map.bind(Some(focus), Char('h'), M::NONE, Action::ToggleShowLinkUrls);
-            map.bind(Some(focus), Char('m'), M::NONE, Action::TogglePreviewRenderMode);
+            map.bind(
+                Some(focus),
+                Char('m'),
+                M::NONE,
+                Action::TogglePreviewRenderMode,
+            );
             map.bind(Some(focus), Char('o'), M::NONE, Action::OpenActiveWebUrl);
             map.bind(Some(focus), Char('p'), M::NONE, Action::TogglePinCurrent);
             map.bind(Some(focus), Char('.'), M::NONE, Action::OpenContextMenuHere);
@@ -259,7 +279,10 @@ mod tests {
             Some(Action::TogglePreviewRenderMode)
         );
         assert_eq!(
-            map.resolve(Focus::Inspector, key(KeyCode::Char('m'), KeyModifiers::NONE)),
+            map.resolve(
+                Focus::Inspector,
+                key(KeyCode::Char('m'), KeyModifiers::NONE)
+            ),
             Some(Action::TogglePreviewRenderMode)
         );
     }
@@ -286,9 +309,6 @@ mod tests {
             Some(Action::Input('m'))
         );
         // Even in non-text overlays, Focus::Overlay does not resolve List/Inspector `m`
-        assert_eq!(
-            map.resolve(Focus::Overlay, m_key),
-            None
-        );
+        assert_eq!(map.resolve(Focus::Overlay, m_key), None);
     }
 }

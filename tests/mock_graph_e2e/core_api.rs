@@ -1,13 +1,13 @@
 //! Core OneDrive/SharePoint pagination, uploads/downloads, FTS5, HTTP API, and MCP parity tests.
 
-use std::sync::atomic::Ordering;
+use crate::server::{make_graph_and_storage, start_mock_graph};
 use axum::http::StatusCode;
 use serde_json::{json, Value};
-use tempfile::tempdir;
-use tokio::net::TcpListener;
 use sharepoint_cli::mcp;
 use sharepoint_cli::serve;
-use crate::server::{make_graph_and_storage, start_mock_graph};
+use std::sync::atomic::Ordering;
+use tempfile::tempdir;
+use tokio::net::TcpListener;
 
 #[tokio::test]
 async fn e2e_onedrive_sharepoint_pagination_uploads_downloads_and_fts5() {
@@ -45,19 +45,45 @@ async fn e2e_onedrive_sharepoint_pagination_uploads_downloads_and_fts5() {
 
     // 3. Multi-page @odata.nextLink pagination + SQLite FTS5 + Korean <3 char LIKE fallback
     let children = graph.list_children("drv-me", None, None).await.unwrap();
-    assert_eq!(children.len(), 3, "must follow @odata.nextLink across 2 pages");
+    assert_eq!(
+        children.len(),
+        3,
+        "must follow @odata.nextLink across 2 pages"
+    );
     storage.upsert_drive_items(&children).unwrap();
-    assert_eq!(storage.search_items("README", Some("drv-me"), 10).unwrap().len(), 1);
-    assert_eq!(storage.search_items("기획", Some("drv-me"), 10).unwrap().len(), 1);
+    assert_eq!(
+        storage
+            .search_items("README", Some("drv-me"), 10)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        storage
+            .search_items("기획", Some("drv-me"), 10)
+            .unwrap()
+            .len(),
+        1
+    );
 
     // 4. Path-based lookup
-    let by_path = graph.get_item_by_path("drv-me", "/Docs/spec.md").await.unwrap();
+    let by_path = graph
+        .get_item_by_path("drv-me", "/Docs/spec.md")
+        .await
+        .unwrap();
     assert_eq!(by_path.name, "spec.md");
 
     // 5. Download with 302 redirect Authorization stripping!
     let tmp = tempdir().unwrap();
     let dl = graph
-        .download_item_to_file("drv-me", "item-img", Some("chart.png"), Some("image/png"), None, tmp.path())
+        .download_item_to_file(
+            "drv-me",
+            "item-img",
+            Some("chart.png"),
+            Some("image/png"),
+            None,
+            tmp.path(),
+        )
         .await
         .unwrap();
     assert!(dl.ok);
@@ -72,7 +98,13 @@ async fn e2e_onedrive_sharepoint_pagination_uploads_downloads_and_fts5() {
 
     // 6. Simple upload (< 4 MiB)
     let simple = graph
-        .upload_file_simple("drv-me", None, "hello.txt", b"hello sharepoint".to_vec(), None)
+        .upload_file_simple(
+            "drv-me",
+            None,
+            "hello.txt",
+            b"hello sharepoint".to_vec(),
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(simple.id, "item-uploaded-simple");
@@ -93,12 +125,20 @@ async fn e2e_onedrive_sharepoint_pagination_uploads_downloads_and_fts5() {
     );
 
     // 8. mkdir, rename, versions, share link, delete, cross-site search
-    let folder = graph.create_folder("drv-me", None, "Reports").await.unwrap();
+    let folder = graph
+        .create_folder("drv-me", None, "Reports")
+        .await
+        .unwrap();
     assert_eq!(folder.name, "Reports");
     assert!(folder.is_folder);
 
     let renamed = graph
-        .rename_or_move_item("drv-me", "item-readme", Some("GUIDE.md"), Some("folder-proj"))
+        .rename_or_move_item(
+            "drv-me",
+            "item-readme",
+            Some("GUIDE.md"),
+            Some("folder-proj"),
+        )
         .await
         .unwrap();
     assert_eq!(renamed.name, "GUIDE.md");
@@ -111,7 +151,10 @@ async fn e2e_onedrive_sharepoint_pagination_uploads_downloads_and_fts5() {
     assert_eq!(versions[0].id, "2.0");
     assert_eq!(mock_state.version_pages.load(Ordering::SeqCst), 1);
 
-    let versions = graph.list_item_versions("drv-me", "item-readme").await.unwrap();
+    let versions = graph
+        .list_item_versions("drv-me", "item-readme")
+        .await
+        .unwrap();
     let ids: Vec<_> = versions.iter().map(|v| v.id.as_str()).collect();
     assert_eq!(ids, ["2.0", "1.0"]);
     assert_eq!(mock_state.version_pages.load(Ordering::SeqCst), 3);
@@ -127,7 +170,10 @@ async fn e2e_onedrive_sharepoint_pagination_uploads_downloads_and_fts5() {
     assert_eq!(cross[0].id, "item-cross-1");
 
     graph.delete_item("drv-me", "item-readme").await.unwrap();
-    assert_eq!(mock_state.deleted_items.lock().await.as_slice(), &["item-readme"]);
+    assert_eq!(
+        mock_state.deleted_items.lock().await.as_slice(),
+        &["item-readme"]
+    );
 
     server.abort();
 }
@@ -252,7 +298,9 @@ async fn e2e_http_api_and_mcp_tools_parity() {
     .await
     .unwrap();
     let compact = &compact_info["result"]["structuredContent"];
-    assert_eq!(compact, &json!({ "item": {
+    assert_eq!(
+        compact,
+        &json!({ "item": {
         "drive_id": "drv-me",
         "id": "item-readme",
         "name": "README.md",
@@ -266,8 +314,11 @@ async fn e2e_http_api_and_mcp_tools_parity() {
             "versions": null
         },
         "hint": "Call get_file_info with item_id \"item-readme\", drive \"drv-me\" and fields: [...] for specific fields or compact:false for every field."
-    } }));
-    let text = compact_info["result"]["content"][0]["text"].as_str().unwrap();
+    } })
+    );
+    let text = compact_info["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert_eq!(&serde_json::from_str::<Value>(text).unwrap(), compact);
 
     // read_text_file
@@ -371,4 +422,3 @@ async fn e2e_http_api_and_mcp_tools_parity() {
     api_server.abort();
     graph_server.abort();
 }
-

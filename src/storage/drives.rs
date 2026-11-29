@@ -11,9 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::{
     graph::drives::DriveDeltaChange,
-    models::{
-        DownloadBaseline, DriveInfo, DriveItem, PinnedTarget, SharePointSite, SyncCursor,
-    },
+    models::{DownloadBaseline, DriveInfo, DriveItem, PinnedTarget, SharePointSite, SyncCursor},
 };
 
 pub(crate) fn escape_like(input: &str) -> String {
@@ -54,7 +52,10 @@ fn upsert_sites_inner(
     let tx = conn.transaction()?;
     {
         if authoritative_follow_state {
-            tx.execute("UPDATE sites SET is_followed = 0 WHERE is_followed != 0", [])?;
+            tx.execute(
+                "UPDATE sites SET is_followed = 0 WHERE is_followed != 0",
+                [],
+            )?;
         }
         if !sites.is_empty() {
             let follow_expr = if authoritative_follow_state {
@@ -115,7 +116,8 @@ pub fn list_sites(conn: &Connection) -> Result<Vec<SharePointSite>> {
             last_modified_at: row.get(7)?,
         })
     })?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 // ---------------------------------------------------------------------------
@@ -193,7 +195,8 @@ pub fn list_drives(conn: &Connection, site_id: Option<&str>) -> Result<Vec<Drive
             ",
         )?;
         let rows = stmt.query_map([sid], map_row)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     } else {
         let mut stmt = conn.prepare_cached(
             "
@@ -204,7 +207,8 @@ pub fn list_drives(conn: &Connection, site_id: Option<&str>) -> Result<Vec<Drive
             ",
         )?;
         let rows = stmt.query_map([], map_row)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 }
 
@@ -249,8 +253,14 @@ pub(crate) fn map_drive_item_row(row: &Row<'_>) -> rusqlite::Result<DriveItem> {
 
 fn author_text(item: &DriveItem) -> String {
     match (
-        item.last_modified_by.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        item.created_by.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        item.last_modified_by
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        item.created_by
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
     ) {
         (Some(m), Some(c)) if !m.eq_ignore_ascii_case(c) => format!("{m} {c}"),
         (Some(m), _) => m.to_string(),
@@ -382,11 +392,9 @@ fn upsert_drive_items_tx_with_moves(
                 remote_item_id = COALESCE(excluded.remote_item_id, drive_items.remote_item_id)
             ",
         )?;
-        let mut get_rowid_stmt = tx.prepare_cached(
-            "SELECT rowid FROM drive_items WHERE drive_id = ?1 AND id = ?2",
-        )?;
-        let mut del_fts_stmt =
-            tx.prepare_cached("DELETE FROM drive_items_fts WHERE rowid = ?1")?;
+        let mut get_rowid_stmt =
+            tx.prepare_cached("SELECT rowid FROM drive_items WHERE drive_id = ?1 AND id = ?2")?;
+        let mut del_fts_stmt = tx.prepare_cached("DELETE FROM drive_items_fts WHERE rowid = ?1")?;
         let mut ins_fts_stmt = tx.prepare_cached(
             "
             INSERT INTO drive_items_fts (rowid, drive_id, item_id, name, parent_path, author, mime_type)
@@ -647,9 +655,10 @@ fn delete_item_and_descendants_tx(
                        OR parent_path LIKE ?4 ESCAPE '\\' COLLATE NOCASE
                    )",
             )?;
-            let mapped = stmt.query_map(params![drive_id, folder_id, folder_path, like_pat], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-            })?;
+            let mapped = stmt
+                .query_map(params![drive_id, folder_id, folder_path, like_pat], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?;
             mapped.collect::<rusqlite::Result<Vec<_>>>()?
         };
         for (rid, cid, is_folder, pp, name) in children {
@@ -682,7 +691,9 @@ pub fn replace_folder_children(
     parent_id: Option<&str>,
     items: &[DriveItem],
 ) -> Result<()> {
-    let pid = parent_id.map(str::trim).filter(|s| !s.is_empty() && *s != "root");
+    let pid = parent_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "root");
     let tx = conn.transaction()?;
     {
         let existing_ids: Vec<String> = if let Some(p) = pid {
@@ -768,7 +779,10 @@ pub fn list_folder_children(
         return Ok(Vec::new());
     }
     let lim = limit as i64;
-    if let Some(pid) = parent_id.map(str::trim).filter(|s| !s.is_empty() && *s != "root") {
+    if let Some(pid) = parent_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "root")
+    {
         let sql = format!(
             "SELECT {DRIVE_ITEM_COLS} FROM drive_items
              WHERE drive_id = ?1 AND parent_id = ?2
@@ -777,7 +791,9 @@ pub fn list_folder_children(
         );
         let mut stmt = conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(params![drive_id, pid, lim], map_drive_item_row)?;
-        return rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into);
+        return rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into);
     }
 
     let norm_path = normalize_parent_path(parent_path.unwrap_or(""));
@@ -790,7 +806,9 @@ pub fn list_folder_children(
         );
         let mut stmt = conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(params![drive_id, lim], map_drive_item_row)?;
-        return rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into);
+        return rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into);
     }
 
     let sql = format!(
@@ -801,7 +819,8 @@ pub fn list_folder_children(
     );
     let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map(params![drive_id, norm_path, lim], map_drive_item_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 fn get_drive_item_by_path_conn(
@@ -866,7 +885,10 @@ pub fn get_drive_item(
         .map_err(Into::into)
 }
 
-pub fn get_drive_item_by_id_any_drive(conn: &Connection, item_id: &str) -> Result<Option<DriveItem>> {
+pub fn get_drive_item_by_id_any_drive(
+    conn: &Connection,
+    item_id: &str,
+) -> Result<Option<DriveItem>> {
     let sql = format!("SELECT {DRIVE_ITEM_COLS} FROM drive_items WHERE id = ?1 LIMIT 1");
     let mut stmt = conn.prepare_cached(&sql)?;
     stmt.query_row([item_id], map_drive_item_row)
@@ -908,7 +930,11 @@ pub fn replace_named_item_list(
     Ok(())
 }
 
-pub fn list_named_items(conn: &Connection, list_kind: &str, limit: usize) -> Result<Vec<DriveItem>> {
+pub fn list_named_items(
+    conn: &Connection,
+    list_kind: &str,
+    limit: usize,
+) -> Result<Vec<DriveItem>> {
     if limit == 0 {
         return Ok(Vec::new());
     }
@@ -924,7 +950,8 @@ pub fn list_named_items(conn: &Connection, list_kind: &str, limit: usize) -> Res
         ";
     let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map(params![list_kind, limit as i64], map_drive_item_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 // ---------------------------------------------------------------------------
@@ -974,7 +1001,8 @@ pub fn list_pins(conn: &Connection) -> Result<Vec<PinnedTarget>> {
             label: row.get(5)?,
         })
     })?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 // ---------------------------------------------------------------------------
@@ -1308,8 +1336,14 @@ pub fn replace_drive_items_from_resync(
                 outcome.affected_parent_ids.insert(p);
             }
             tx.execute("DELETE FROM drive_items_fts WHERE rowid = ?1", [rowid])?;
-            tx.execute("DELETE FROM drive_items WHERE drive_id = ?1 AND id = ?2", params![drive_id, id])?;
-            tx.execute("DELETE FROM drive_item_lists WHERE drive_id = ?1 AND item_id = ?2", params![drive_id, id])?;
+            tx.execute(
+                "DELETE FROM drive_items WHERE drive_id = ?1 AND id = ?2",
+                params![drive_id, id],
+            )?;
+            tx.execute(
+                "DELETE FROM drive_item_lists WHERE drive_id = ?1 AND item_id = ?2",
+                params![drive_id, id],
+            )?;
             outcome.deleted_count += 1;
         }
     }

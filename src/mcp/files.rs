@@ -54,7 +54,11 @@ pub(super) async fn list_files(
         .await,
     )
     .await?;
-    Ok(cli::folder_listing_json(&drive, &listing, args.bool("compact")))
+    Ok(cli::folder_listing_json(
+        &drive,
+        &listing,
+        args.bool("compact"),
+    ))
 }
 
 pub(super) async fn get_file_info(
@@ -110,7 +114,12 @@ pub(super) async fn get_file_info(
     if let Some(requested) = fields {
         return Ok(cli::file_info_fields_json(&item, &requested));
     }
-    Ok(cli::file_info_json(&item, !compact, cli::DetailHint::Mcp, false))
+    Ok(cli::file_info_json(
+        &item,
+        !compact,
+        cli::DetailHint::Mcp,
+        false,
+    ))
 }
 
 pub(super) async fn read_text_file(
@@ -305,8 +314,8 @@ pub(super) async fn upload_file(
         cli::refresh_download_baseline_after_upload(storage, &path, &item, &opts);
         item
     } else if let Some(b64) = args.str("content_base64") {
-        let name = file_name
-            .ok_or_else(|| "file_name is required with content_base64".to_string())?;
+        let name =
+            file_name.ok_or_else(|| "file_name is required with content_base64".to_string())?;
         let bytes = B64_STANDARD
             .decode(b64.trim())
             .map_err(|e| format!("Invalid base64: {e}"))?;
@@ -331,8 +340,8 @@ pub(super) async fn upload_file(
         )
         .await?
     } else if let Some(text) = args.raw().get("content_text").and_then(Value::as_str) {
-        let name = file_name
-            .ok_or_else(|| "file_name is required with content_text".to_string())?;
+        let name =
+            file_name.ok_or_else(|| "file_name is required with content_text".to_string())?;
         let opts = UploadOptions {
             conflict_behavior: explicit_conflict,
             if_match,
@@ -436,7 +445,11 @@ pub(super) async fn move_or_rename_item(
     .await?;
     let item_fut = resolver::resolve_item_for_write(graph, storage, &drive.id, &item_q);
     let parent_fut = async {
-        match new_parent_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match new_parent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             Some(p) if p == "/" || p.eq_ignore_ascii_case("root") => Ok(Some("root".to_string())),
             Some(p) if p.starts_with('/') || p.contains('/') => {
                 resolver::resolve_item_for_write(graph, storage, &drive.id, p)
@@ -606,7 +619,9 @@ pub(super) async fn list_recent(
     let items = if limit == 0 {
         Vec::new()
     } else if offline {
-        storage.list_recent_items(limit).map_err(|e| e.to_string())?
+        storage
+            .list_recent_items(limit)
+            .map_err(|e| e.to_string())?
     } else {
         let live = map_graph_err(graph, graph.list_recent_items(limit).await).await?;
         let _ = storage.replace_recent_items(&live);
@@ -625,7 +640,9 @@ pub(super) async fn list_shared_with_me(
     let items = if limit == 0 {
         Vec::new()
     } else if offline {
-        storage.list_shared_items(limit).map_err(|e| e.to_string())?
+        storage
+            .list_shared_items(limit)
+            .map_err(|e| e.to_string())?
     } else {
         let live = map_graph_err(graph, graph.list_shared_with_me(limit).await).await?;
         let _ = storage.replace_shared_items(&live);
@@ -665,11 +682,7 @@ pub(super) async fn list_versions(
     let page = map_graph_err(
         graph,
         graph
-            .list_item_versions_page(
-                item.effective_drive_id(),
-                item.effective_item_id(),
-                limit,
-            )
+            .list_item_versions_page(item.effective_drive_id(), item.effective_item_id(), limit)
             .await,
     )
     .await?;

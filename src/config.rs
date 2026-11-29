@@ -386,10 +386,9 @@ impl AppConfig {
         if let Some(tf) = first_non_empty_env(&["SHAREPOINT_TOKEN_FILE", "ONEDRIVE_TOKEN_FILE"]) {
             cfg.token_file = tf;
         }
-        if let Some(rcmd) = first_non_empty_env(&[
-            "SHAREPOINT_TOKEN_REFRESH_CMD",
-            "ONEDRIVE_TOKEN_REFRESH_CMD",
-        ]) {
+        if let Some(rcmd) =
+            first_non_empty_env(&["SHAREPOINT_TOKEN_REFRESH_CMD", "ONEDRIVE_TOKEN_REFRESH_CMD"])
+        {
             cfg.token_refresh_cmd = rcmd;
         }
         if let Some(rmins) = first_non_empty_env(&[
@@ -400,10 +399,9 @@ impl AppConfig {
                 cfg.token_refresh_mins = parsed;
             }
         }
-        if let Some(share) = first_non_empty_env(&[
-            "SHAREPOINT_SHARE_M365_AUTH",
-            "ONEDRIVE_SHARE_M365_AUTH",
-        ]) {
+        if let Some(share) =
+            first_non_empty_env(&["SHAREPOINT_SHARE_M365_AUTH", "ONEDRIVE_SHARE_M365_AUTH"])
+        {
             if let Some(parsed) = parse_env_bool(&share) {
                 cfg.share_m365_auth = parsed;
             }
@@ -415,9 +413,7 @@ impl AppConfig {
                 cfg.cli_cache_ttl_secs = parsed;
             }
         }
-        if let Some(ad) =
-            first_non_empty_env(&["SHAREPOINT_AUTO_DAEMON", "ONEDRIVE_AUTO_DAEMON"])
-        {
+        if let Some(ad) = first_non_empty_env(&["SHAREPOINT_AUTO_DAEMON", "ONEDRIVE_AUTO_DAEMON"]) {
             if let Some(parsed) = parse_env_bool(&ad) {
                 cfg.auto_daemon = parsed;
             }
@@ -910,11 +906,26 @@ mod tests {
 
     #[test]
     fn test_persona_detection_env_and_argv0() {
-        assert_eq!(Persona::detect_from(None, Some("sharepoint")), Persona::SharePoint);
-        assert_eq!(Persona::detect_from(None, Some("/usr/local/bin/sp")), Persona::SharePoint);
-        assert_eq!(Persona::detect_from(None, Some("onedrive.exe")), Persona::OneDrive);
-        assert_eq!(Persona::detect_from(None, Some("C:\\bin\\od.exe")), Persona::OneDrive);
-        assert_eq!(Persona::detect_from(None, Some("bin/od.js")), Persona::OneDrive);
+        assert_eq!(
+            Persona::detect_from(None, Some("sharepoint")),
+            Persona::SharePoint
+        );
+        assert_eq!(
+            Persona::detect_from(None, Some("/usr/local/bin/sp")),
+            Persona::SharePoint
+        );
+        assert_eq!(
+            Persona::detect_from(None, Some("onedrive.exe")),
+            Persona::OneDrive
+        );
+        assert_eq!(
+            Persona::detect_from(None, Some("C:\\bin\\od.exe")),
+            Persona::OneDrive
+        );
+        assert_eq!(
+            Persona::detect_from(None, Some("bin/od.js")),
+            Persona::OneDrive
+        );
         assert_eq!(
             Persona::detect_from(None, Some("/usr/local/bin/bitefoundry-onedrive")),
             Persona::OneDrive
@@ -943,8 +954,14 @@ mod tests {
         assert_eq!(DEFAULT_SERVE_PORT, 8790);
         assert_eq!(APP_DIR_NAME, "sharepoint-cli");
         assert_eq!(DEFAULT_GITHUB_REPO, "BiteFoundry/sharepoint");
-        assert!(cfg.effective_scopes().iter().any(|s| s == "Files.ReadWrite.All"));
-        assert!(cfg.effective_scopes().iter().any(|s| s == "Sites.ReadWrite.All"));
+        assert!(cfg
+            .effective_scopes()
+            .iter()
+            .any(|s| s == "Files.ReadWrite.All"));
+        assert!(cfg
+            .effective_scopes()
+            .iter()
+            .any(|s| s == "Sites.ReadWrite.All"));
 
         cfg.theme = ThemePreset::Light;
         cfg.density = DensityMode::Compact;
@@ -967,11 +984,18 @@ mod tests {
         let _clean = EnvVarGuard::clear_auth_env();
         let dir = tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        fs::write(&path, format!("graph_base_url = \"{DEFAULT_GRAPH_BASE_URL}\"\nnotify = true\n")).unwrap();
+        fs::write(
+            &path,
+            format!("graph_base_url = \"{DEFAULT_GRAPH_BASE_URL}\"\nnotify = true\n"),
+        )
+        .unwrap();
         let dir_str = dir.path().to_string_lossy().into_owned();
         let _env = EnvVarGuard::set(&[
             ("SHAREPOINT_CONFIG_DIR", Some(dir_str.as_str())),
-            ("SHAREPOINT_GRAPH_BASE_URL", Some("http://127.0.0.1:9/mock/v1.0")),
+            (
+                "SHAREPOINT_GRAPH_BASE_URL",
+                Some("http://127.0.0.1:9/mock/v1.0"),
+            ),
             ("SHAREPOINT_CLIENT_ID", Some("client-id-from-env")),
             ("SHAREPOINT_IMAGE_PROTOCOL", Some("sixel")),
         ]);
@@ -985,7 +1009,10 @@ mod tests {
         // ...and saving one setting writes that setting only.
         persist_config_keys(&[("notify", toml::Value::Boolean(false))]).unwrap();
         let table = read_table(&path);
-        assert_eq!(table["graph_base_url"].as_str(), Some(DEFAULT_GRAPH_BASE_URL));
+        assert_eq!(
+            table["graph_base_url"].as_str(),
+            Some(DEFAULT_GRAPH_BASE_URL)
+        );
         assert_eq!(table["notify"].as_bool(), Some(false));
         assert_eq!(table.len(), 2, "no other key may appear: {table:?}");
 
@@ -1011,7 +1038,10 @@ mod tests {
         persist_keys(
             &path,
             &[
-                ("density", toml::Value::try_from(DensityMode::Compact).unwrap()),
+                (
+                    "density",
+                    toml::Value::try_from(DensityMode::Compact).unwrap(),
+                ),
                 ("theme", toml::Value::try_from(ThemePreset::Dark).unwrap()),
             ],
         )
@@ -1023,7 +1053,11 @@ mod tests {
         assert_eq!(table["pinned_sites"].as_array().map(Vec::len), Some(1));
         let loaded = AppConfig::load_from(&path).unwrap();
         assert_eq!(loaded.density, DensityMode::Compact);
-        assert_eq!(loaded.theme, ThemePreset::Dark, "an existing key takes the new value");
+        assert_eq!(
+            loaded.theme,
+            ThemePreset::Dark,
+            "an existing key takes the new value"
+        );
         assert_eq!(loaded.pinned_sites, vec!["site-1".to_string()]);
 
         // No updates, no write.
@@ -1126,7 +1160,10 @@ mod tests {
         let missing = dir.path().join("alpha").join("beta").join("config.toml");
         assert_eq!(
             canonicalize_existing_ancestor(&missing),
-            canonical_root.join("alpha").join("beta").join("config.toml")
+            canonical_root
+                .join("alpha")
+                .join("beta")
+                .join("config.toml")
         );
 
         let real_sub = dir.path().join("real_sub");
@@ -1158,7 +1195,10 @@ mod tests {
         ]);
         assert_eq!(config_dir(), home.join("sp-custom-cfg"));
         assert_eq!(data_dir(), home.join("sp-custom-data"));
-        assert_eq!(legacy_teams_config_dir(), Some(home.join("teams-custom-cfg")));
+        assert_eq!(
+            legacy_teams_config_dir(),
+            Some(home.join("teams-custom-cfg"))
+        );
     }
 
     #[test]

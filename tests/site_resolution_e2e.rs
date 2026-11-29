@@ -85,14 +85,16 @@ async fn start(mock: SiteMock) -> (GraphClient, Storage, tokio::task::JoinHandle
         )
         .route(
             "/v1.0/sites/{id}",
-            get(|State(m): State<SiteMock>, Path(id): Path<String>| async move {
-                m.requests.lock().await.push(format!("direct={id}"));
-                graph_error(
-                    m.direct_status,
-                    "invalidRequest",
-                    "RAW-GRAPH-BODY: provided identifier is malformed",
-                )
-            }),
+            get(
+                |State(m): State<SiteMock>, Path(id): Path<String>| async move {
+                    m.requests.lock().await.push(format!("direct={id}"));
+                    graph_error(
+                        m.direct_status,
+                        "invalidRequest",
+                        "RAW-GRAPH-BODY: provided identifier is malformed",
+                    )
+                },
+            ),
         )
         .with_state(mock);
     let server = tokio::spawn(async move {
@@ -115,13 +117,21 @@ async fn start(mock: SiteMock) -> (GraphClient, Storage, tokio::task::JoinHandle
         auth_mode: "access_token".to_string(),
     };
     let auth = AuthManager::from_tokens(cfg.clone(), tokens);
-    let graph = GraphClient::new(cfg, auth).unwrap().with_my_user_id("user-1");
+    let graph = GraphClient::new(cfg, auth)
+        .unwrap()
+        .with_my_user_id("user-1");
     (graph, Storage::open_in_memory().unwrap(), server)
 }
 
 fn filler_sites(n: usize) -> Vec<Value> {
     (0..n)
-        .map(|i| site(&format!("site-filler-{i}"), &format!("filler{i}"), &format!("Filler {i}")))
+        .map(|i| {
+            site(
+                &format!("site-filler-{i}"),
+                &format!("filler{i}"),
+                &format!("Filler {i}"),
+            )
+        })
         .collect()
 }
 
@@ -156,7 +166,11 @@ async fn resolve_site_searches_for_query_beyond_first_100() {
         "a resolved search must not fall through to /sites/{{name}}: {reqs:?}"
     );
     assert!(
-        storage.list_sites().unwrap().iter().any(|s| s.id == "site-zeta"),
+        storage
+            .list_sites()
+            .unwrap()
+            .iter()
+            .any(|s| s.id == "site-zeta"),
         "search results must populate the site cache"
     );
     server.abort();
@@ -184,7 +198,10 @@ async fn resolve_site_substring_still_resolves_via_wildcard_fallback() {
     let reqs = requests.lock().await.clone();
     let query_pos = reqs.iter().position(|r| r == "search=ineer").unwrap();
     let wildcard_pos = reqs.iter().position(|r| r == "search=*").unwrap();
-    assert!(query_pos < wildcard_pos, "query search comes first: {reqs:?}");
+    assert!(
+        query_pos < wildcard_pos,
+        "query search comes first: {reqs:?}"
+    );
     server.abort();
 }
 
@@ -201,9 +218,15 @@ async fn resolve_site_not_found_is_actionable() {
             .await
             .unwrap_err();
         let msg = format!("{err:#}");
-        assert!(msg.contains("SharePoint site not found: No Such Site"), "{msg}");
+        assert!(
+            msg.contains("SharePoint site not found: No Such Site"),
+            "{msg}"
+        );
         assert!(msg.contains("sharepoint sites"), "{msg}");
-        assert!(!msg.contains("RAW-GRAPH-BODY"), "raw Graph body leaked: {msg}");
+        assert!(
+            !msg.contains("RAW-GRAPH-BODY"),
+            "raw Graph body leaked: {msg}"
+        );
         server.abort();
     }
 }
@@ -261,7 +284,10 @@ async fn resolve_site_keeps_cache_and_ambiguity_behaviour() {
     let err = resolver::resolve_site(&graph, &storage, "fin", false)
         .await
         .unwrap_err();
-    assert!(err.downcast_ref::<resolver::AmbiguousMatch>().is_some(), "{err:#}");
+    assert!(
+        err.downcast_ref::<resolver::AmbiguousMatch>().is_some(),
+        "{err:#}"
+    );
 
     // Both candidates are cached now: an exact name resolves without any request.
     let before = requests.lock().await.len();

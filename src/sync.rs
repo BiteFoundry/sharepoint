@@ -36,8 +36,7 @@ use crate::{
     },
     models::{
         CoreEvent, DriveInfo, DriveItem, SharePointSite, SyncCursor, VirtualListAvailability,
-        VirtualListKind,
-        POLL_RETRY_SUMMARY,
+        VirtualListKind, POLL_RETRY_SUMMARY,
     },
     storage::Storage,
 };
@@ -57,7 +56,8 @@ const MAX_RESYNC_PAGES: usize = 200;
 /// Folders above the active one that a partial resync re-lists.
 const MAX_RESYNC_ANCESTORS: usize = 16;
 /// Shown after a resync that could only re-list the folders on the way to the open one.
-pub const PARTIAL_RESYNC_SUMMARY: &str = "Resynced the open folder; other folders refresh when opened";
+pub const PARTIAL_RESYNC_SUMMARY: &str =
+    "Resynced the open folder; other folders refresh when opened";
 const NOTIFICATION_COALESCE_MS: u64 = 80;
 const SOCKET_SAFETY_DELTA_SECS: u64 = 120;
 const SOCKET_RECONNECT_BASE_SECS: u64 = 2;
@@ -195,10 +195,7 @@ pub(crate) fn classify_sync_error(err: &anyhow::Error) -> SyncErrorKind {
         return SyncErrorKind::Forbidden403;
     }
 
-    if detail.contains("401")
-        || lower.contains("unauthorized")
-        || lower.contains("token expired")
-    {
+    if detail.contains("401") || lower.contains("unauthorized") || lower.contains("token expired") {
         return SyncErrorKind::Unauthorized401;
     }
 
@@ -339,7 +336,10 @@ pub enum SyncCommand {
     Bootstrap,
     RefreshAll,
     SyncSites,
-    SyncSiteDrives { site_id: String, site_name: Option<String> },
+    SyncSiteDrives {
+        site_id: String,
+        site_name: Option<String>,
+    },
     SyncFolder {
         drive_id: String,
         parent_id: Option<String>,
@@ -465,7 +465,8 @@ impl DriveSyncRuntime {
     fn note_delta_progress(&mut self, drive_id: &str, progress: DeltaProgress) {
         match progress {
             DeltaProgress::CaughtUp => {
-                self.last_delta_at.insert(drive_id.to_string(), Instant::now());
+                self.last_delta_at
+                    .insert(drive_id.to_string(), Instant::now());
             }
             DeltaProgress::MorePending => {
                 self.last_delta_at.remove(drive_id);
@@ -483,7 +484,8 @@ impl DriveSyncRuntime {
     }
 
     fn folder_is_incomplete(&self, drive_id: &str, parent_id: Option<&str>) -> bool {
-        self.incomplete_folders.contains(&folder_key(drive_id, parent_id))
+        self.incomplete_folders
+            .contains(&folder_key(drive_id, parent_id))
     }
 
     fn snapshot_for_drive(&self, drive_id: &str) -> Self {
@@ -547,10 +549,9 @@ async fn cached_folder_page(
     let storage = storage.clone();
     let did = drive_id.to_string();
     let pid = parent_id.map(str::to_string);
-    let (items, cut) = run_blocking(move || {
-        storage.list_folder_children_page(&did, pid.as_deref(), limit)
-    })
-    .await?;
+    let (items, cut) =
+        run_blocking(move || storage.list_folder_children_page(&did, pid.as_deref(), limit))
+            .await?;
     Ok((items, cut || incomplete))
 }
 
@@ -1403,8 +1404,18 @@ pub async fn sync_drive_delta_once(
     limit: usize,
 ) -> Result<()> {
     if rt.delta_unsupported_drives.contains(drive_id) {
-        sync_folder_once(graph, storage, event_tx, rt, drive_id, active_parent_id, limit).await?;
-        rt.last_delta_at.insert(drive_id.to_string(), Instant::now());
+        sync_folder_once(
+            graph,
+            storage,
+            event_tx,
+            rt,
+            drive_id,
+            active_parent_id,
+            limit,
+        )
+        .await?;
+        rt.last_delta_at
+            .insert(drive_id.to_string(), Instant::now());
         return Ok(());
     }
 
@@ -1734,7 +1745,11 @@ async fn resync_drive_after_410_or_overflow(
     // The root is listed in full only when it is the folder on screen.
     // Fetch root, active folder, and cached ancestors concurrently under a bounded cap
     // (after `fresh_seed` was acquired for gap closure).
-    let root_limit = if active_parent_id.is_none() { limit } else { FOLDER_PAGE_SIZE };
+    let root_limit = if active_parent_id.is_none() {
+        limit
+    } else {
+        FOLDER_PAGE_SIZE
+    };
     let mut folder_requests: Vec<(Option<String>, usize, bool)> =
         Vec::with_capacity(1 + usize::from(active_parent_id.is_some()) + ancestors.len());
     folder_requests.push((None, root_limit, true));
@@ -1791,7 +1806,8 @@ async fn resync_drive_after_410_or_overflow(
         })
         .await?;
     }
-    let (items, truncated) = cached_folder_page(storage, rt, drive_id, active_parent_id, limit).await?;
+    let (items, truncated) =
+        cached_folder_page(storage, rt, drive_id, active_parent_id, limit).await?;
     let _ = event_tx.send(CoreEvent::FolderItemsUpdated {
         drive_id: drive_id.to_string(),
         parent_id: active_parent_id.map(str::to_string),
@@ -1822,7 +1838,9 @@ async fn resync_drive_after_410_or_overflow(
             });
             Ok(())
         }
-        DeltaPullStatus::ResyncRequired { .. } => anyhow::bail!("Graph requested another drive resync"),
+        DeltaPullStatus::ResyncRequired { .. } => {
+            anyhow::bail!("Graph requested another drive resync")
+        }
     }
 }
 
@@ -1901,8 +1919,7 @@ async fn sync_core_discovery(
                 })
                 .await;
                 let _ = event_tx.send(CoreEvent::MyDriveLoaded(drive.clone()));
-                let skipped_for_active =
-                    overlap_drive_id.as_deref() == Some(drive.id.as_str());
+                let skipped_for_active = overlap_drive_id.as_deref() == Some(drive.id.as_str());
                 let mut local_rt = DriveSyncRuntime::default();
                 if rt_delta_unsupported.contains(&drive.id) {
                     local_rt.delta_unsupported_drives.insert(drive.id.clone());
@@ -1957,8 +1974,7 @@ async fn sync_core_discovery(
     };
 
     let sites_fut = sync_sites_once(graph, storage, event_tx, active_site_id);
-    let recent_fut =
-        fetch_and_emit_virtual_list(graph, storage, event_tx, VirtualListKind::Recent);
+    let recent_fut = fetch_and_emit_virtual_list(graph, storage, event_tx, VirtualListKind::Recent);
     let shared_fut =
         fetch_and_emit_virtual_list(graph, storage, event_tx, VirtualListKind::SharedWithMe);
 
@@ -2290,10 +2306,17 @@ mod tests {
         discovered.push(test_site("followed-b", false));
 
         let merged = merge_sidebar_sites(followed, discovered);
-        assert_eq!(merged.len(), SIDEBAR_SITE_DISCOVERY_LIMIT + 2, "no duplicate of followed-b");
+        assert_eq!(
+            merged.len(),
+            SIDEBAR_SITE_DISCOVERY_LIMIT + 2,
+            "no duplicate of followed-b"
+        );
         assert_eq!(merged[0].id, "followed-a");
         assert_eq!(merged[1].id, "followed-b");
-        assert!(merged[1].is_followed, "the followed entry wins over the discovered duplicate");
+        assert!(
+            merged[1].is_followed,
+            "the followed entry wins over the discovered duplicate"
+        );
 
         let prefetch = sites_for_drive_prefetch(&merged);
         assert_eq!(prefetch.len(), SIDEBAR_DRIVE_PREFETCH_SITES);
@@ -2854,12 +2877,22 @@ mod tests {
         .expect("403 accessDenied on the foreign /root/delta must fall back to listing the folder");
 
         assert_eq!(delta_calls.load(Ordering::SeqCst), 1);
-        assert_eq!(root_calls.load(Ordering::SeqCst), 0, "the foreign drive root must never be listed");
+        assert_eq!(
+            root_calls.load(Ordering::SeqCst),
+            0,
+            "the foreign drive root must never be listed"
+        );
         assert!(rt.delta_unsupported_drives.contains("drv-foreign"));
 
         let mut listed = None;
         while let Ok(ev) = event_rx.try_recv() {
-            if let CoreEvent::FolderItemsUpdated { drive_id, parent_id, items, truncated } = ev {
+            if let CoreEvent::FolderItemsUpdated {
+                drive_id,
+                parent_id,
+                items,
+                truncated,
+            } = ev
+            {
                 listed = Some((drive_id, parent_id, items, truncated));
             }
         }

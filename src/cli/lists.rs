@@ -5,13 +5,13 @@ use serde_json::json;
 
 use crate::{config::AppConfig, safe_text::sanitize_terminal_inline};
 
-use super::{
-    args::ListAction,
-    data::init_runtime,
-    format::wrap_graph_permission_error,
-};
+use super::{args::ListAction, data::init_runtime, format::wrap_graph_permission_error};
 
-pub(super) async fn run_list_action(config: &AppConfig, action: ListAction, as_json: bool) -> Result<()> {
+pub(super) async fn run_list_action(
+    config: &AppConfig,
+    action: ListAction,
+    as_json: bool,
+) -> Result<()> {
     let (_, graph, _) = init_runtime(config, false).await?;
     let outcome: Result<()> = async {
         match action {

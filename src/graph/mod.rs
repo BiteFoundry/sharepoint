@@ -146,14 +146,23 @@ impl GraphClient {
         }
     }
 
-    pub(crate) fn cached_list_columns(&self, site_key: &str, list_key: &str) -> Option<Vec<ListColumn>> {
-        self.cached_list_columns
-            .lock()
-            .ok()
-            .and_then(|map| map.get(&(site_key.to_string(), list_key.to_string())).cloned())
+    pub(crate) fn cached_list_columns(
+        &self,
+        site_key: &str,
+        list_key: &str,
+    ) -> Option<Vec<ListColumn>> {
+        self.cached_list_columns.lock().ok().and_then(|map| {
+            map.get(&(site_key.to_string(), list_key.to_string()))
+                .cloned()
+        })
     }
 
-    pub(crate) fn cache_list_columns(&self, site_key: &str, list_key: &str, columns: Vec<ListColumn>) {
+    pub(crate) fn cache_list_columns(
+        &self,
+        site_key: &str,
+        list_key: &str,
+        columns: Vec<ListColumn>,
+    ) {
         if let Ok(mut map) = self.cached_list_columns.lock() {
             map.insert((site_key.to_string(), list_key.to_string()), columns);
         }

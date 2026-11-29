@@ -93,14 +93,8 @@ pub fn render_html(
 ) -> Vec<Line<'static>> {
     let html_theme = to_html_theme(theme);
     let doc = DomDocument::parse(raw);
-    let mut rendered = bitefoundry_html::render_dom(
-        &doc,
-        width.max(12),
-        &html_theme,
-        None,
-        None,
-        show_link_urls,
-    );
+    let mut rendered =
+        bitefoundry_html::render_dom(&doc, width.max(12), &html_theme, None, None, show_link_urls);
 
     // The static inspector renders `Vec<Line>` without blitting inline pixel graphics;
     // replace reserved graphic placeholder slots with clean text chips.
@@ -119,7 +113,9 @@ pub fn render_html(
                 },
             };
             let chip_line = Line::from(Span::styled(chip, theme.muted_style()));
-            rendered.lines.splice(start..end, std::iter::once(chip_line));
+            rendered
+                .lines
+                .splice(start..end, std::iter::once(chip_line));
         }
     }
 
@@ -155,10 +151,26 @@ mod tests {
             ("index.html", None, Some(MarkupKind::Html)),
             ("legacy.htm", None, Some(MarkupKind::Html)),
             ("spec.xhtml", None, Some(MarkupKind::Html)),
-            ("untitled", Some("text/markdown; charset=utf-8"), Some(MarkupKind::Markdown)),
-            ("untitled", Some("text/x-markdown"), Some(MarkupKind::Markdown)),
-            ("untitled", Some("text/html; charset=utf-8"), Some(MarkupKind::Html)),
-            ("untitled", Some("application/xhtml+xml"), Some(MarkupKind::Html)),
+            (
+                "untitled",
+                Some("text/markdown; charset=utf-8"),
+                Some(MarkupKind::Markdown),
+            ),
+            (
+                "untitled",
+                Some("text/x-markdown"),
+                Some(MarkupKind::Markdown),
+            ),
+            (
+                "untitled",
+                Some("text/html; charset=utf-8"),
+                Some(MarkupKind::Html),
+            ),
+            (
+                "untitled",
+                Some("application/xhtml+xml"),
+                Some(MarkupKind::Html),
+            ),
             ("main.rs", Some("text/x-rust"), None),
             ("data.json", Some("application/json"), None),
         ];
@@ -170,7 +182,11 @@ mod tests {
                 mime_type: mime.map(str::to_string),
                 ..Default::default()
             };
-            assert_eq!(MarkupKind::detect(&item), expected, "case {name} / {mime:?}");
+            assert_eq!(
+                MarkupKind::detect(&item),
+                expected,
+                "case {name} / {mime:?}"
+            );
             assert_eq!(item.markup_kind(), expected);
             if expected.is_some() {
                 assert!(
@@ -335,11 +351,26 @@ fn main() {
         let plain = lines_to_plain(&lines);
 
         // Non-visual noise must be completely absent
-        assert!(!plain.contains("alert(1)"), "script must be stripped: {plain}");
-        assert!(!plain.contains("color: red"), "style must be stripped: {plain}");
-        assert!(!plain.contains("hidden noscript"), "noscript must be stripped");
-        assert!(!plain.contains("svg noise"), "svg inner XML/text must be stripped");
-        assert!(!plain.contains("canvas noise"), "canvas fallback text must be stripped");
+        assert!(
+            !plain.contains("alert(1)"),
+            "script must be stripped: {plain}"
+        );
+        assert!(
+            !plain.contains("color: red"),
+            "style must be stripped: {plain}"
+        );
+        assert!(
+            !plain.contains("hidden noscript"),
+            "noscript must be stripped"
+        );
+        assert!(
+            !plain.contains("svg noise"),
+            "svg inner XML/text must be stripped"
+        );
+        assert!(
+            !plain.contains("canvas noise"),
+            "canvas fallback text must be stripped"
+        );
         assert!(
             plain.contains("[◇ Vector Graphic"),
             "svg must render clean graphic chip: {plain}"
@@ -348,7 +379,10 @@ fn main() {
             plain.contains("[▣"),
             "canvas must render clean chip: {plain}"
         );
-        assert!(!plain.contains("template noise"), "template must be stripped");
+        assert!(
+            !plain.contains("template noise"),
+            "template must be stripped"
+        );
 
         // Entities decoded cleanly
         assert!(plain.contains("Summary & Metrics"), "{plain}");

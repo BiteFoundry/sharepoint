@@ -89,11 +89,7 @@ impl HtmlPreviewOverlay {
         Self::from_session(title_str, session, item_id)
     }
 
-    pub fn new_markdown(
-        title: impl Into<String>,
-        raw_md: String,
-        item_id: Option<String>,
-    ) -> Self {
+    pub fn new_markdown(title: impl Into<String>, raw_md: String, item_id: Option<String>) -> Self {
         let title_str = title.into();
         let session = HtmlViewSession::new_markdown(Some(title_str.clone()), raw_md);
         Self::from_session(title_str, session, item_id)
@@ -151,7 +147,8 @@ impl HtmlPreviewOverlay {
         if theme.no_color {
             return HtmlTheme::no_color();
         }
-        let is_light = matches!(theme.bg_elevated, Color::Rgb(r, g, b) if r > 180 && g > 180 && b > 180);
+        let is_light =
+            matches!(theme.bg_elevated, Color::Rgb(r, g, b) if r > 180 && g > 180 && b > 180);
         let focus_fg = if theme.ansi16_only {
             Color::Black
         } else if is_light {
@@ -186,10 +183,8 @@ impl HtmlPreviewOverlay {
                     return OverlayOutcome::Dispatch(Action::OpenUrl(url));
                 }
                 HtmlEffect::FormSubmitted { action, fields } => {
-                    let pairs: Vec<String> = fields
-                        .iter()
-                        .map(|(k, v)| format!("{k}={v}"))
-                        .collect();
+                    let pairs: Vec<String> =
+                        fields.iter().map(|(k, v)| format!("{k}={v}")).collect();
                     let target = if action.trim().is_empty() {
                         "(current document)"
                     } else {
@@ -376,8 +371,7 @@ impl HtmlPreviewOverlay {
             }
             Action::MouseScroll { delta, .. } => {
                 if *delta < 0 {
-                    self.session.scroll_y =
-                        self.session.scroll_y.saturating_sub((-*delta) as u16);
+                    self.session.scroll_y = self.session.scroll_y.saturating_sub((-*delta) as u16);
                 } else {
                     let next = self.session.scroll_y.saturating_add(*delta as u16);
                     self.session.scroll_y =
@@ -463,7 +457,12 @@ impl HtmlPreviewOverlay {
                 Paragraph::new(Span::styled(close_pill, pill_style)),
                 Rect::new(x, rect.y, close_w, 1),
             );
-            hitmap.add_line(x, rect.y, close_w, HitTarget::Button(ButtonId::ConfirmCancel));
+            hitmap.add_line(
+                x,
+                rect.y,
+                close_w,
+                HitTarget::Button(ButtonId::ConfirmCancel),
+            );
             cursor_right = x.saturating_sub(1);
         }
         if show_serve {
@@ -512,7 +511,14 @@ impl HtmlPreviewOverlay {
         let prev_scroll_y = self.session.scroll_y;
         let raw_mode = self.session.raw_mode;
 
-        let (total_lines, control_count, max_scroll_y, clamped_scroll_y, mut visible_lines, graphics) = {
+        let (
+            total_lines,
+            control_count,
+            max_scroll_y,
+            clamped_scroll_y,
+            mut visible_lines,
+            graphics,
+        ) = {
             let rendered = self
                 .session
                 .render(avail_w.max(12), &html_theme, ui.show_link_urls);
@@ -632,8 +638,7 @@ impl HtmlPreviewOverlay {
                             let kitty_id = img_preview::KITTY_PREVIEW_IMAGE_ID
                                 .saturating_add(1)
                                 .saturating_add((g.node_id.0 as u32) % 10_000);
-                            let old_tag =
-                                format!(",i={},", img_preview::KITTY_PREVIEW_IMAGE_ID);
+                            let old_tag = format!(",i={},", img_preview::KITTY_PREVIEW_IMAGE_ID);
                             let new_tag = format!(",i={kitty_id},");
                             if let Some(pos) = payload.find(&old_tag) {
                                 payload.replace_range(pos..pos + old_tag.len(), &new_tag);
@@ -681,9 +686,8 @@ impl HtmlPreviewOverlay {
 
         if show_scrollbar {
             let sb_area = Rect::new(inner.right().saturating_sub(1), inner.y, 1, content_h);
-            let mut sb_state =
-                ScrollbarState::new(self.max_scroll_y.saturating_add(1) as usize)
-                    .position(self.session.scroll_y as usize);
+            let mut sb_state = ScrollbarState::new(self.max_scroll_y.saturating_add(1) as usize)
+                .position(self.session.scroll_y as usize);
             let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .thumb_style(Style::default().fg(theme.accent))
                 .track_style(theme.muted_style());
@@ -755,7 +759,15 @@ mod tests {
         let (nudge_tx, _nudge_rx) = mpsc::unbounded_channel::<SyncCommand>();
         let sync_ctrl = SyncController::from_channels(focus_tx, nudge_tx);
         let (ui_tx, _ui_rx) = mpsc::unbounded_channel::<UiMsg>();
-        let app = AppState::new(cfg.clone(), Persona::SharePoint, auth, graph, storage, sync_ctrl, ui_tx);
+        let app = AppState::new(
+            cfg.clone(),
+            Persona::SharePoint,
+            auth,
+            graph,
+            storage,
+            sync_ctrl,
+            ui_tx,
+        );
         let ui = UiState::from_config(&cfg);
         (app, ui)
     }
@@ -785,8 +797,12 @@ mod tests {
             </body></html>
         "#;
         let (app, mut ui) = test_app_and_ui();
-        let mut overlay = HtmlPreviewOverlay::new("dashboard.html", html.to_string(), Some("h1".into()));
-        assert!(overlay.session.js_active, "inline onclick must activate QuickJS");
+        let mut overlay =
+            HtmlPreviewOverlay::new("dashboard.html", html.to_string(), Some("h1".into()));
+        assert!(
+            overlay.session.js_active,
+            "inline onclick must activate QuickJS"
+        );
 
         let mut terminal = Terminal::new(TestBackend::new(100, 26)).unwrap();
         let mut hitmap = HitMap::new();
@@ -798,15 +814,22 @@ mod tests {
         let screen0 = buffer_text(&terminal);
         assert!(screen0.contains("Initial"), "{screen0}");
         assert!(!screen0.contains("Clicked!"), "{screen0}");
-        assert!(hitmap.region_of(HitTarget::Button(ButtonId::ServeHtml)).is_some());
-        assert!(hitmap.region_of(HitTarget::Button(ButtonId::PreviewRenderToggle)).is_some());
-        assert!(hitmap.region_of(HitTarget::Button(ButtonId::ConfirmCancel)).is_some());
+        assert!(hitmap
+            .region_of(HitTarget::Button(ButtonId::ServeHtml))
+            .is_some());
+        assert!(hitmap
+            .region_of(HitTarget::Button(ButtonId::PreviewRenderToggle))
+            .is_some());
+        assert!(hitmap
+            .region_of(HitTarget::Button(ButtonId::ConfirmCancel))
+            .is_some());
 
         // Find exact coordinates of the `<button>` and click it via `handle_click_at`
         let html_theme = HtmlPreviewOverlay::html_theme(&ui.theme);
-        let rendered0 = overlay
-            .session
-            .render(overlay.viewport.width, &html_theme, ui.show_link_urls);
+        let rendered0 =
+            overlay
+                .session
+                .render(overlay.viewport.width, &html_theme, ui.show_link_urls);
         let btn = rendered0
             .controls
             .iter()
@@ -825,7 +848,10 @@ mod tests {
             })
             .unwrap();
         let screen1 = buffer_text(&terminal);
-        assert!(screen1.contains("Clicked!"), "onclick handler must update DOM:\n{screen1}");
+        assert!(
+            screen1.contains("Clicked!"),
+            "onclick handler must update DOM:\n{screen1}"
+        );
 
         // Tab to `<details>` and activate with Space -> reveals hidden detail
         assert_eq!(overlay.handle(&Action::Tab, &ui), OverlayOutcome::Handled);
@@ -837,7 +863,10 @@ mod tests {
             })
             .unwrap();
         let screen2 = buffer_text(&terminal);
-        assert!(screen2.contains("Hidden Detail"), "details must expand:\n{screen2}");
+        assert!(
+            screen2.contains("Hidden Detail"),
+            "details must expand:\n{screen2}"
+        );
 
         // Tab to text input, activate, type '!', finish editing
         overlay.handle(&Action::Tab, &ui);
@@ -857,7 +886,10 @@ mod tests {
             })
             .unwrap();
         let raw_screen = buffer_text(&terminal);
-        assert!(raw_screen.contains("<button"), "raw mode must show HTML tags:\n{raw_screen}");
+        assert!(
+            raw_screen.contains("<button"),
+            "raw mode must show HTML tags:\n{raw_screen}"
+        );
         overlay.handle(&Action::Input('m'), &ui);
         assert!(!overlay.session.raw_mode);
 
@@ -883,7 +915,10 @@ mod tests {
 
         let (app, mut ui) = test_app_and_ui();
         let mut overlay = HtmlPreviewOverlay::new("long.html", body, None);
-        assert!(!overlay.session.js_active, "static HTML must keep QuickJS at 0 MB idle");
+        assert!(
+            !overlay.session.js_active,
+            "static HTML must keep QuickJS at 0 MB idle"
+        );
 
         let mut terminal = Terminal::new(TestBackend::new(80, 18)).unwrap();
         let mut hitmap = HitMap::new();
@@ -961,9 +996,10 @@ mod tests {
             .unwrap();
 
         let html_theme = HtmlPreviewOverlay::html_theme(&ui.theme);
-        let rendered = overlay
-            .session
-            .render(overlay.viewport.width, &html_theme, ui.show_link_urls);
+        let rendered =
+            overlay
+                .session
+                .render(overlay.viewport.width, &html_theme, ui.show_link_urls);
         assert_eq!(rendered.graphics.len(), 1, "expected 1 inline SVG graphic");
         let g = &rendered.graphics[0];
         assert!(g.line_count >= 3, "reserved slot must have >= 3 rows");
@@ -1048,9 +1084,8 @@ mod tests {
                 overlay.draw(frame, frame.area(), &app, &mut ui, &mut hitmap);
                 if let Some(pg) = ui.pending_pixel_graphics.first() {
                     let buf = frame.buffer_mut();
-                    all_cells_skipped = (pg.rect.y..pg.rect.bottom()).all(|y| {
-                        (pg.rect.x..pg.rect.right()).all(|x| buf[(x, y)].skip)
-                    });
+                    all_cells_skipped = (pg.rect.y..pg.rect.bottom())
+                        .all(|y| (pg.rect.x..pg.rect.right()).all(|x| buf[(x, y)].skip));
                 }
             })
             .unwrap();
@@ -1073,9 +1108,10 @@ mod tests {
 
         // Clicking button below the pixel graphic still hits exact coordinates
         let html_theme = HtmlPreviewOverlay::html_theme(&ui.theme);
-        let rendered = overlay
-            .session
-            .render(overlay.viewport.width, &html_theme, ui.show_link_urls);
+        let rendered =
+            overlay
+                .session
+                .render(overlay.viewport.width, &html_theme, ui.show_link_urls);
         let btn = rendered
             .controls
             .iter()
@@ -1118,8 +1154,14 @@ mod tests {
             })
             .unwrap();
         let rendered_screen = buffer_text(&terminal);
-        assert!(rendered_screen.contains("MD: README.md"), "{rendered_screen}");
-        assert!(rendered_screen.contains("Release Notes"), "{rendered_screen}");
+        assert!(
+            rendered_screen.contains("MD: README.md"),
+            "{rendered_screen}"
+        );
+        assert!(
+            rendered_screen.contains("Release Notes"),
+            "{rendered_screen}"
+        );
         assert!(!rendered_screen.contains("**bold**"), "{rendered_screen}");
 
         // `m` toggles to Raw Markdown

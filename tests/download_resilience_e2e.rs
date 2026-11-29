@@ -48,7 +48,9 @@ fn slow_chunk(i: usize) -> Bytes {
 }
 
 fn slow_payload() -> Vec<u8> {
-    (0..SLOW_CHUNKS).flat_map(|i| slow_chunk(i).to_vec()).collect()
+    (0..SLOW_CHUNKS)
+        .flat_map(|i| slow_chunk(i).to_vec())
+        .collect()
 }
 
 /// A body whose first chunk is sent at once and every later one after `gap`.
@@ -78,7 +80,9 @@ async fn start_mock() -> (Mock, tokio::task::JoinHandle<()>) {
         .route(
             "/v1.0/drives/{drive_id}/items/{item_id}/content",
             get(
-                |State(m): State<Mock>, Path((_drive, item)): Path<(String, String)>, headers: HeaderMap| async move {
+                |State(m): State<Mock>,
+                 Path((_drive, item)): Path<(String, String)>,
+                 headers: HeaderMap| async move {
                     m.requests.lock().await.push(format!("content/{item}"));
                     if headers.get(header::AUTHORIZATION).is_none() {
                         return (StatusCode::UNAUTHORIZED, "missing bearer").into_response();
@@ -138,13 +142,15 @@ async fn start_mock() -> (Mock, tokio::task::JoinHandle<()>) {
         // Pre-authenticated download URLs.
         .route(
             "/preauth/{kind}",
-            get(|State(m): State<Mock>, Path(kind): Path<String>| async move {
-                m.requests.lock().await.push(format!("preauth/{kind}"));
-                match kind.as_str() {
-                    "expired" => (StatusCode::FORBIDDEN, "expired").into_response(),
-                    _ => "preauth-body".into_response(),
-                }
-            }),
+            get(
+                |State(m): State<Mock>, Path(kind): Path<String>| async move {
+                    m.requests.lock().await.push(format!("preauth/{kind}"));
+                    match kind.as_str() {
+                        "expired" => (StatusCode::FORBIDDEN, "expired").into_response(),
+                        _ => "preauth-body".into_response(),
+                    }
+                },
+            ),
         )
         .with_state(mock.clone());
     let server = tokio::spawn(async move {
@@ -225,7 +231,11 @@ async fn slow_streamed_download_outlives_old_total_timeout() {
 #[tokio::test]
 async fn stalled_stream_fails_and_removes_partial_file() {
     let (mock, server) = start_mock().await;
-    let graph = graph_for(&mock, Duration::from_millis(300), Duration::from_millis(300));
+    let graph = graph_for(
+        &mock,
+        Duration::from_millis(300),
+        Duration::from_millis(300),
+    );
     let dest = tempdir().unwrap();
 
     let started = Instant::now();
@@ -239,10 +249,18 @@ async fn stalled_stream_fails_and_removes_partial_file() {
         started.elapsed()
     );
     assert!(format!("{err:#}").contains("download"), "{err:#}");
-    assert_eq!(dir_entries(dest.path()), 0, "the partial file must be removed");
+    assert_eq!(
+        dir_entries(dest.path()),
+        0,
+        "the partial file must be removed"
+    );
     // A stalled body is not retried: the stream had already started.
     let reqs = mock.requests.lock().await.clone();
-    assert_eq!(reqs.iter().filter(|r| *r == "blob/stall").count(), 1, "{reqs:?}");
+    assert_eq!(
+        reqs.iter().filter(|r| *r == "blob/stall").count(),
+        1,
+        "{reqs:?}"
+    );
     server.abort();
 }
 
@@ -266,7 +284,11 @@ async fn unresponsive_hop_fails_at_header_deadline() {
     assert_eq!(dir_entries(dest.path()), 0);
     // One retry before giving up, no more.
     let reqs = mock.requests.lock().await.clone();
-    assert_eq!(reqs.iter().filter(|r| *r == "blob/mute").count(), 2, "{reqs:?}");
+    assert_eq!(
+        reqs.iter().filter(|r| *r == "blob/mute").count(),
+        2,
+        "{reqs:?}"
+    );
     server.abort();
 }
 
@@ -275,23 +297,46 @@ async fn preauth_transport_error_falls_back_to_content() {
     let (mock, server) = start_mock().await;
     let graph = graph_for(&mock, Duration::from_secs(5), Duration::from_secs(5));
     let dest = tempdir().unwrap();
-    let dead_url = format!("http://127.0.0.1:{}/download?tempauth=x", closed_port().await);
+    let dead_url = format!(
+        "http://127.0.0.1:{}/download?tempauth=x",
+        closed_port().await
+    );
 
     let file = graph
-        .download_item_to_file("drv", "plain", Some("doc.txt"), None, Some(&dead_url), dest.path())
+        .download_item_to_file(
+            "drv",
+            "plain",
+            Some("doc.txt"),
+            None,
+            Some(&dead_url),
+            dest.path(),
+        )
         .await
         .expect("an unreachable pre-authenticated URL must fall back to /content");
     assert_eq!(std::fs::read(&file.path).unwrap(), b"plain-body");
     let reqs = mock.requests.lock().await.clone();
-    assert_eq!(reqs, vec!["content/plain".to_string(), "blob/plain".to_string()]);
+    assert_eq!(
+        reqs,
+        vec!["content/plain".to_string(), "blob/plain".to_string()]
+    );
 
     // When /content fails as well, the error names both failures and keeps its status.
     let err = graph
-        .download_item_to_file("drv", "missing", Some("doc.txt"), None, Some(&dead_url), dest.path())
+        .download_item_to_file(
+            "drv",
+            "missing",
+            Some("doc.txt"),
+            None,
+            Some(&dead_url),
+            dest.path(),
+        )
         .await
         .unwrap_err();
     let msg = format!("{err:#}");
-    assert!(msg.contains("pre-authenticated download URL had failed first"), "{msg}");
+    assert!(
+        msg.contains("pre-authenticated download URL had failed first"),
+        "{msg}"
+    );
     assert!(msg.contains("404"), "{msg}");
     server.abort();
 }
@@ -305,7 +350,14 @@ async fn preauth_expired_status_still_falls_back() {
     // A working pre-authenticated URL is used directly: /content is never asked.
     let ok_url = format!("{}/preauth/ok", mock.origin);
     let file = graph
-        .download_item_to_file("drv", "plain", Some("a.txt"), None, Some(&ok_url), dest.path())
+        .download_item_to_file(
+            "drv",
+            "plain",
+            Some("a.txt"),
+            None,
+            Some(&ok_url),
+            dest.path(),
+        )
         .await
         .unwrap();
     assert_eq!(std::fs::read(&file.path).unwrap(), b"preauth-body");
@@ -314,7 +366,14 @@ async fn preauth_expired_status_still_falls_back() {
 
     let expired_url = format!("{}/preauth/expired", mock.origin);
     let file = graph
-        .download_item_to_file("drv", "plain", Some("b.txt"), None, Some(&expired_url), dest.path())
+        .download_item_to_file(
+            "drv",
+            "plain",
+            Some("b.txt"),
+            None,
+            Some(&expired_url),
+            dest.path(),
+        )
         .await
         .unwrap();
     assert_eq!(std::fs::read(&file.path).unwrap(), b"plain-body");
@@ -340,7 +399,11 @@ async fn redirect_hop_retries_on_429_with_retry_after() {
         .await
         .expect("a throttled redirect hop must be retried");
     assert_eq!(std::fs::read(&file.path).unwrap(), b"after-throttle");
-    assert_eq!(mock.throttle_hits.load(Ordering::SeqCst), 2, "exactly one retry");
+    assert_eq!(
+        mock.throttle_hits.load(Ordering::SeqCst),
+        2,
+        "exactly one retry"
+    );
     assert_eq!(dir_entries(dest.path()), 1);
     server.abort();
 }

@@ -233,7 +233,6 @@ fn compact_drive_item(item: &DriveItem) -> Value {
     })
 }
 
-
 pub(super) fn print_tree_nodes(nodes: &[TreeNode], prefix: &str) {
     let mut lines = Vec::new();
     tree_lines(nodes, prefix, &mut lines);
@@ -260,7 +259,9 @@ pub(super) fn tree_lines(nodes: &[TreeNode], prefix: &str, out: &mut Vec<String>
             let next_prefix = format!("{prefix}{}", if is_last { "    " } else { "│   " });
             tree_lines(&node.children, &next_prefix, out);
             if node.has_more == Some(true) {
-                out.push(format!("{next_prefix}… more items not shown (200 per folder)"));
+                out.push(format!(
+                    "{next_prefix}… more items not shown (200 per folder)"
+                ));
             }
         }
     }
@@ -289,7 +290,10 @@ pub(super) fn render_image_to_stdout(
     Ok(())
 }
 
-pub(super) fn print_daemon_status(status: &crate::daemon::DaemonStatus, as_json: bool) -> Result<()> {
+pub(super) fn print_daemon_status(
+    status: &crate::daemon::DaemonStatus,
+    as_json: bool,
+) -> Result<()> {
     if as_json {
         println!("{}", serde_json::to_string_pretty(status)?);
     } else if status.running {
@@ -330,16 +334,9 @@ pub fn is_forbidden_error(err: &anyhow::Error) -> bool {
         || lower.contains("insufficient")
 }
 
-pub async fn wrap_graph_permission_error(
-    graph: &GraphClient,
-    err: anyhow::Error,
-) -> anyhow::Error {
+pub async fn wrap_graph_permission_error(graph: &GraphClient, err: anyhow::Error) -> anyhow::Error {
     let raw = format!("{err:#}");
-    let tok = graph
-        .auth()
-        .current_tokens()
-        .await
-        .map(|t| t.access_token);
+    let tok = graph.auth().current_tokens().await.map(|t| t.access_token);
     if let Some(explained) = explain_graph_permission_error(&raw, tok.as_deref()) {
         return anyhow::anyhow!("{explained}\nCause: {raw}");
     }

@@ -575,8 +575,7 @@ fn normalize_hyphen_option_arg(
         if text == target_flag {
             if let Some(next) = args.get(i + 1) {
                 if next.to_str().is_some_and(is_hyphen_literal_value) {
-                    let mut combined =
-                        OsString::with_capacity(target_flag.len() + 1 + next.len());
+                    let mut combined = OsString::with_capacity(target_flag.len() + 1 + next.len());
                     combined.push(target_flag);
                     combined.push("=");
                     combined.push(next);
@@ -592,10 +591,7 @@ fn normalize_hyphen_option_arg(
     out
 }
 
-fn normalize_single_hyphen_positional(
-    args: Vec<OsString>,
-    value_flags: &[&str],
-) -> Vec<OsString> {
+fn normalize_single_hyphen_positional(args: Vec<OsString>, value_flags: &[&str]) -> Vec<OsString> {
     let mut out = Vec::with_capacity(args.len() + 1);
     out.push(args[0].clone());
     out.push(args[1].clone());
@@ -698,7 +694,10 @@ pub(super) fn args_has_json_flag(args: &[OsString]) -> bool {
     false
 }
 
-pub fn parse_cli_from<I, T>(args: I, bin_name: &'static str) -> std::result::Result<Cli, clap::Error>
+pub fn parse_cli_from<I, T>(
+    args: I,
+    bin_name: &'static str,
+) -> std::result::Result<Cli, clap::Error>
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
@@ -710,4 +709,3 @@ where
         .try_get_matches_from(normalized)?;
     Cli::from_arg_matches_mut(&mut matches)
 }
-

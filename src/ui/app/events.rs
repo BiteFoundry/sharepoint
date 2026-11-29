@@ -113,7 +113,9 @@ impl AppState {
                     }
                     VirtualListKind::SharedWithMe => {
                         self.shared_status = Some(status);
-                        if unavailable && matches!(self.active_source, ActiveViewSource::SharedWithMe) {
+                        if unavailable
+                            && matches!(self.active_source, ActiveViewSource::SharedWithMe)
+                        {
                             self.current_items.clear();
                             self.active_selected_id = None;
                             ui.list_scroll.selected_idx = None;
@@ -142,5 +144,4 @@ impl AppState {
             }
         }
     }
-
 }

@@ -59,11 +59,7 @@ pub struct LayoutPlan {
 
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-pub fn compute_layout(
-    area: Rect,
-    show_nav_rail: bool,
-    narrow_pane: NarrowPane,
-) -> LayoutPlan {
+pub fn compute_layout(area: Rect, show_nav_rail: bool, narrow_pane: NarrowPane) -> LayoutPlan {
     if area.width < 10 || area.height < 4 {
         return LayoutPlan {
             status: Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
@@ -421,7 +417,11 @@ fn draw_compact_bar(frame: &mut Frame, area: Rect, ui: &UiState, hitmap: &mut Hi
     let pills = [
         (NarrowPane::Sidebar, " [1] Tree ", ButtonId::NarrowSidebar),
         (NarrowPane::Files, " [2] Files ", ButtonId::NarrowFiles),
-        (NarrowPane::Inspector, " [3] Info ", ButtonId::NarrowInspector),
+        (
+            NarrowPane::Inspector,
+            " [3] Info ",
+            ButtonId::NarrowInspector,
+        ),
     ];
     let mut x = area.x;
     for (pane, label, btn) in pills {
@@ -432,7 +432,10 @@ fn draw_compact_bar(frame: &mut Frame, area: Rect, ui: &UiState, hitmap: &mut Hi
         };
         let w = label.len() as u16;
         if x + w <= area.right() {
-            frame.render_widget(Paragraph::new(Span::styled(label, style)), Rect::new(x, area.y, w, 1));
+            frame.render_widget(
+                Paragraph::new(Span::styled(label, style)),
+                Rect::new(x, area.y, w, 1),
+            );
             hitmap.add_line(x, area.y, w, HitTarget::Button(btn));
         }
         x = x.saturating_add(w + 1);

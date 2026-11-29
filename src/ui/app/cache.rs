@@ -77,8 +77,13 @@ impl AppState {
         self.clear_inspector_preview(ui);
         if let Some(item) = active {
             let rev_key = Self::item_revision_key(&item);
-            let drive_item_prefix = format!("{}:{}:", item.effective_drive_id(), item.effective_item_id());
-            self.item_versions.retain(|k, _| !k.starts_with(&drive_item_prefix));
+            let drive_item_prefix = format!(
+                "{}:{}:",
+                item.effective_drive_id(),
+                item.effective_item_id()
+            );
+            self.item_versions
+                .retain(|k, _| !k.starts_with(&drive_item_prefix));
             self.raw_image_bytes
                 .retain(|(k, _)| !k.starts_with(&drive_item_prefix));
             self.rendered_images.retain(|k, _| {
@@ -162,7 +167,6 @@ impl AppState {
         })
     }
 
-
     pub fn inline_image_cache_key(&self, item: &DriveItem) -> String {
         format!("inline:{}", Self::item_revision_key(item))
     }
@@ -186,7 +190,6 @@ impl AppState {
         )
     }
 
-
     pub(crate) fn cache_raw_image(&mut self, cache_key: String, bytes: Arc<[u8]>) {
         if bytes.len() > img_preview::MAX_IMAGE_CACHE_BYTES {
             return;
@@ -196,10 +199,12 @@ impl AppState {
         while self.raw_image_bytes.len() >= MAX_RAW_IMAGE_ENTRIES
             || total_bytes + bytes.len() > img_preview::MAX_IMAGE_CACHE_BYTES
         {
-            let (_, evicted) = self.raw_image_bytes.pop_front().expect("cache has entries to evict");
+            let (_, evicted) = self
+                .raw_image_bytes
+                .pop_front()
+                .expect("cache has entries to evict");
             total_bytes -= evicted.len();
         }
         self.raw_image_bytes.push_back((cache_key, bytes));
     }
-
 }

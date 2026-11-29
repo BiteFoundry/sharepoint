@@ -17,26 +17,54 @@ fn compact_and_version_limit_require_their_output_options() {
     assert!(Cli::try_parse_from(["sharepoint", "ls", "--compact"]).is_err());
     assert!(Cli::try_parse_from(["sharepoint", "info", "file", "--versions-limit", "2"]).is_err());
     let parsed = Cli::try_parse_from([
-        "onedrive", "info", "file", "--json", "--compact", "--versions", "--versions-limit", "2",
-    ]).unwrap();
-    assert!(matches!(parsed.command, Some(Command::Info {
-        json: true, compact: true, versions: true, versions_limit: Some(2), ..
-    })));
+        "onedrive",
+        "info",
+        "file",
+        "--json",
+        "--compact",
+        "--versions",
+        "--versions-limit",
+        "2",
+    ])
+    .unwrap();
+    assert!(matches!(
+        parsed.command,
+        Some(Command::Info {
+            json: true,
+            compact: true,
+            versions: true,
+            versions_limit: Some(2),
+            ..
+        })
+    ));
 }
 
 #[test]
 fn parses_all_sharepoint_onedrive_cli_subcommands() {
     let c1 = Cli::try_parse_from(["sharepoint", "sites", "--json"]).unwrap();
-    assert!(matches!(c1.command, Some(Command::Sites { json: true, .. })));
+    assert!(matches!(
+        c1.command,
+        Some(Command::Sites { json: true, .. })
+    ));
 
     let c2 = Cli::try_parse_from(["onedrive", "ls", "/Documents", "--json"]).unwrap();
     assert!(matches!(c2.command, Some(Command::Ls { json: true, .. })));
 
     let c3 = Cli::try_parse_from(["sp", "download", "item-1", "--dir", "/tmp", "--json"]).unwrap();
-    assert!(matches!(c3.command, Some(Command::Download { json: true, .. })));
+    assert!(matches!(
+        c3.command,
+        Some(Command::Download { json: true, .. })
+    ));
 
     let c4 = Cli::try_parse_from(["od", "rm", "item-1", "--yes", "--json"]).unwrap();
-    assert!(matches!(c4.command, Some(Command::Rm { yes: true, json: true, .. })));
+    assert!(matches!(
+        c4.command,
+        Some(Command::Rm {
+            yes: true,
+            json: true,
+            ..
+        })
+    ));
 
     let c5 = Cli::try_parse_from(["sharepoint", "serve"]).unwrap();
     assert!(matches!(
@@ -52,8 +80,8 @@ fn parses_all_sharepoint_onedrive_cli_subcommands() {
 fn parses_hyphen_filenames_search_and_negative_json_for_both_launchers() {
     for bin in ["sharepoint", "bitefoundry-onedrive"] {
         for sample in ["-report.md", "- 목록 항목", "- first\n- second"] {
-            let mv = parse_cli_from([bin, "mv", "item-1", "--name", sample, "--json"], bin)
-                .unwrap();
+            let mv =
+                parse_cli_from([bin, "mv", "item-1", "--name", sample, "--json"], bin).unwrap();
             assert!(matches!(
                 mv.command,
                 Some(Command::Mv {
@@ -112,8 +140,8 @@ fn parses_hyphen_filenames_search_and_negative_json_for_both_launchers() {
                 }) if query == sample
             ));
 
-            let inf = parse_cli_from([bin, "info", sample, "--drive", "d1", "--json"], bin)
-                .unwrap();
+            let inf =
+                parse_cli_from([bin, "info", sample, "--drive", "d1", "--json"], bin).unwrap();
             assert!(matches!(
                 inf.command,
                 Some(Command::Info {
@@ -123,8 +151,8 @@ fn parses_hyphen_filenames_search_and_negative_json_for_both_launchers() {
                 }) if item_or_path == sample
             ));
 
-            let ct = parse_cli_from([bin, "cat", sample, "--max-bytes", "64", "--json"], bin)
-                .unwrap();
+            let ct =
+                parse_cli_from([bin, "cat", sample, "--max-bytes", "64", "--json"], bin).unwrap();
             assert!(matches!(
                 ct.command,
                 Some(Command::Cat {
@@ -135,8 +163,7 @@ fn parses_hyphen_filenames_search_and_negative_json_for_both_launchers() {
                 }) if item_or_path == sample
             ));
 
-            let dl = parse_cli_from([bin, "dl", sample, "--dir", "out", "--json"], bin)
-                .unwrap();
+            let dl = parse_cli_from([bin, "dl", sample, "--dir", "out", "--json"], bin).unwrap();
             assert!(matches!(
                 dl.command,
                 Some(Command::Download {
@@ -201,8 +228,7 @@ fn preserves_equals_positional_separator_known_flags_missing_values_and_help() {
             mv.command,
             Some(Command::Mv { ref name, json: false, .. }) if name.as_deref() == Some(literal)
         ));
-        let up =
-            parse_cli_from(["sharepoint", "upload", "test.txt", &eq], "sharepoint").unwrap();
+        let up = parse_cli_from(["sharepoint", "upload", "test.txt", &eq], "sharepoint").unwrap();
         assert!(matches!(
             up.command,
             Some(Command::Upload { ref name, json: false, .. }) if name.as_deref() == Some(literal)
@@ -210,15 +236,20 @@ fn preserves_equals_positional_separator_known_flags_missing_values_and_help() {
     }
 
     // Positional "--" accepts explicit flag-looking text.
-    for literal in ["-report.md", "- 목록 항목", "--json", "--dry-run", "--help", "-h"] {
-        let mk =
-            parse_cli_from(["sharepoint", "mkdir", "--", literal], "sharepoint").unwrap();
+    for literal in [
+        "-report.md",
+        "- 목록 항목",
+        "--json",
+        "--dry-run",
+        "--help",
+        "-h",
+    ] {
+        let mk = parse_cli_from(["sharepoint", "mkdir", "--", literal], "sharepoint").unwrap();
         assert!(matches!(
             mk.command,
             Some(Command::Mkdir { ref name, json: false, .. }) if name == literal
         ));
-        let sr =
-            parse_cli_from(["sharepoint", "search", "--", literal], "sharepoint").unwrap();
+        let sr = parse_cli_from(["sharepoint", "search", "--", literal], "sharepoint").unwrap();
         assert!(matches!(
             sr.command,
             Some(Command::Search { ref query, json: false, .. }) if query == literal
@@ -235,7 +266,14 @@ fn preserves_equals_positional_separator_known_flags_missing_values_and_help() {
         vec!["sharepoint", "mv", "id", "--parent", "-archive"],
         vec!["sharepoint", "upload", "test.txt", "--name"],
         vec!["sharepoint", "upload", "test.txt", "--name", "--json"],
-        vec!["sharepoint", "upload", "test.txt", "--name", "--conflict", "replace"],
+        vec![
+            "sharepoint",
+            "upload",
+            "test.txt",
+            "--name",
+            "--conflict",
+            "replace",
+        ],
         vec!["sharepoint", "upload", "test.txt", "--name", "--dry-run"],
         vec!["sharepoint", "upload", "test.txt", "--conflict", "-bad"],
         vec!["sharepoint", "mkdir", "--json"],
@@ -291,7 +329,14 @@ fn preserves_equals_positional_separator_known_flags_missing_values_and_help() {
         vec!["sharepoint", "mv", "id", "--name", "-report.md", "--help"],
         vec!["sharepoint", "upload", "--help"],
         vec!["sharepoint", "upload", "-h"],
-        vec!["sharepoint", "upload", "test.txt", "--name", "-report.md", "--help"],
+        vec![
+            "sharepoint",
+            "upload",
+            "test.txt",
+            "--name",
+            "-report.md",
+            "--help",
+        ],
         vec!["sharepoint", "mkdir", "--help"],
         vec!["sharepoint", "mkdir", "-h"],
         vec!["sharepoint", "mkdir", "-report.md", "--help"],
@@ -609,7 +654,11 @@ async fn build_tree_descends_shortcuts_with_effective_ids_and_marks_depth_cut_fo
     .expect("build_tree must not hang")
     .expect("a shortcut folder must be listed through its remote drive and item ids");
     assert!(!truncated);
-    assert_eq!(wrong_calls.load(Ordering::SeqCst), 0, "the shortcut's local id was listed");
+    assert_eq!(
+        wrong_calls.load(Ordering::SeqCst),
+        0,
+        "the shortcut's local id was listed"
+    );
 
     assert_eq!(nodes.len(), 1);
     let share = &nodes[0];
@@ -626,11 +675,7 @@ async fn build_tree_descends_shortcuts_with_effective_ids_and_marks_depth_cut_fo
     tree_lines(&nodes, "", &mut lines);
     assert_eq!(
         lines,
-        [
-            "└── Team Share/",
-            "    ├── Deep/ …",
-            "    └── plan.md",
-        ],
+        ["└── Team Share/", "    ├── Deep/ …", "    └── plan.md",],
         "a folder cut by --depth that still holds items ends in …"
     );
 

@@ -1,19 +1,19 @@
 //! Explicit site drive resolution, move-to-root, and resolve_item error classification tests.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use crate::server::{make_graph_and_storage, onedrive_alias_exe};
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, put};
 use axum::response::IntoResponse;
+use axum::routing::{get, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use sharepoint_cli::mcp;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
-use sharepoint_cli::mcp;
-use crate::server::{make_graph_and_storage, onedrive_alias_exe};
 
 #[tokio::test]
 async fn regression_sharepoint_sp_03_explicit_site_resolves_site_drives_named_personal_or_my() {
@@ -191,11 +191,22 @@ async fn regression_sharepoint_sp_03_explicit_site_resolves_site_drives_named_pe
         "--json".into(),
     ])
     .await;
-    assert!(ls_personal.status.success(), "ls Personal failed: {}", String::from_utf8_lossy(&ls_personal.stderr));
+    assert!(
+        ls_personal.status.success(),
+        "ls Personal failed: {}",
+        String::from_utf8_lossy(&ls_personal.stderr)
+    );
     let ls_personal_json: Value = serde_json::from_slice(&ls_personal.stdout).unwrap();
     assert_eq!(ls_personal_json["drive"]["id"], "drv-eng-personal");
-    assert_eq!(ls_personal_json["items"][0]["name"], "site-personal-handbook.md");
-    assert_eq!(st.me_drive_calls.load(Ordering::SeqCst), 0, "must not query /me/drive when --site is given");
+    assert_eq!(
+        ls_personal_json["items"][0]["name"],
+        "site-personal-handbook.md"
+    );
+    assert_eq!(
+        st.me_drive_calls.load(Ordering::SeqCst),
+        0,
+        "must not query /me/drive when --site is given"
+    );
 
     // 2. --site "Acme Engineering" --drive My -> site library drv-eng-my, 0 /me/drive calls
     let ls_my = run_cli(vec![
@@ -257,7 +268,10 @@ async fn regression_sharepoint_sp_03_explicit_site_resolves_site_drives_named_pe
         "--json".into(),
     ])
     .await;
-    assert!(!ls_missing.status.success(), "non-existent library inside --site must fail");
+    assert!(
+        !ls_missing.status.success(),
+        "non-existent library inside --site must fail"
+    );
     assert_eq!(st.me_drive_calls.load(Ordering::SeqCst), 0);
 
     // 5. Regression control: exact drive ID and unique prefix "Pers" inside site continue working
@@ -271,7 +285,10 @@ async fn regression_sharepoint_sp_03_explicit_site_resolves_site_drives_named_pe
     ])
     .await;
     assert!(ls_id.status.success());
-    assert_eq!(serde_json::from_slice::<Value>(&ls_id.stdout).unwrap()["drive"]["id"], "drv-eng-personal");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ls_id.stdout).unwrap()["drive"]["id"],
+        "drv-eng-personal"
+    );
 
     let ls_prefix = run_cli(vec![
         "ls".into(),
@@ -283,18 +300,39 @@ async fn regression_sharepoint_sp_03_explicit_site_resolves_site_drives_named_pe
     ])
     .await;
     assert!(ls_prefix.status.success());
-    assert_eq!(serde_json::from_slice::<Value>(&ls_prefix.stdout).unwrap()["drive"]["id"], "drv-eng-personal");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ls_prefix.stdout).unwrap()["drive"]["id"],
+        "drv-eng-personal"
+    );
     assert_eq!(st.me_drive_calls.load(Ordering::SeqCst), 0);
 
     // 6. Regression control: without --site, me / onedrive aliases still resolve personal OneDrive
-    let ls_me = run_cli(vec!["ls".into(), "--drive".into(), "me".into(), "--json".into()]).await;
+    let ls_me = run_cli(vec![
+        "ls".into(),
+        "--drive".into(),
+        "me".into(),
+        "--json".into(),
+    ])
+    .await;
     assert!(ls_me.status.success());
-    assert_eq!(serde_json::from_slice::<Value>(&ls_me.stdout).unwrap()["drive"]["id"], "drv-me");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ls_me.stdout).unwrap()["drive"]["id"],
+        "drv-me"
+    );
     assert_eq!(st.me_drive_calls.load(Ordering::SeqCst), 1);
 
-    let ls_od = run_cli(vec!["ls".into(), "--drive".into(), "onedrive".into(), "--json".into()]).await;
+    let ls_od = run_cli(vec![
+        "ls".into(),
+        "--drive".into(),
+        "onedrive".into(),
+        "--json".into(),
+    ])
+    .await;
     assert!(ls_od.status.success());
-    assert_eq!(serde_json::from_slice::<Value>(&ls_od.stdout).unwrap()["drive"]["id"], "drv-me");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ls_od.stdout).unwrap()["drive"]["id"],
+        "drv-me"
+    );
 
     // 7. bitefoundry-onedrive entrypoint also resolves explicit --site library without touching /me/drive
     let me_calls_before_od = st.me_drive_calls.load(Ordering::SeqCst);
@@ -320,7 +358,14 @@ async fn regression_sharepoint_sp_03_explicit_site_resolves_site_drives_named_pe
         .env("SHAREPOINT_CONFIG_DIR", od_profile.path().join("config"))
         .env("SHAREPOINT_DATA_DIR", od_profile.path().join("data"))
         .env("NO_PROXY", "127.0.0.1,localhost")
-        .args(["ls", "--site", "Acme Engineering", "--drive", "Personal", "--json"])
+        .args([
+            "ls",
+            "--site",
+            "Acme Engineering",
+            "--drive",
+            "Personal",
+            "--json",
+        ])
         .output()
         .await
         .unwrap();
@@ -536,8 +581,7 @@ async fn regression_sharepoint_sp_04_move_to_root_resolves_actual_root_id_in_cli
         .await
         .unwrap();
     assert_eq!(
-        mcp_resp["result"]["isError"],
-        false,
+        mcp_resp["result"]["isError"], false,
         "MCP move_or_rename_item root failed: {mcp_resp}"
     );
     assert_eq!(st.root_get_count.load(Ordering::SeqCst), 2);
@@ -622,10 +666,7 @@ async fn regression_sharepoint_sp_04_move_to_root_resolves_actual_root_id_in_cli
     assert!(cli_rename.status.success());
     assert_eq!(
         st.patches.lock().await.last(),
-        Some(&(
-            "item-ctrl-2".to_string(),
-            json!({ "name": "renamed.md" })
-        ))
+        Some(&("item-ctrl-2".to_string(), json!({ "name": "renamed.md" })))
     );
     assert_eq!(
         st.root_get_count.load(Ordering::SeqCst),
@@ -636,9 +677,9 @@ async fn regression_sharepoint_sp_04_move_to_root_resolves_actual_root_id_in_cli
     server.abort();
 }
 
-
 #[tokio::test]
-async fn regression_sharepoint_sp_06_resolve_item_distinguishes_auth_server_errors_from_not_found() {
+async fn regression_sharepoint_sp_06_resolve_item_distinguishes_auth_server_errors_from_not_found()
+{
     use tokio::process::Command;
 
     #[derive(Clone)]
@@ -892,4 +933,3 @@ async fn regression_sharepoint_sp_06_resolve_item_distinguishes_auth_server_erro
 
     server.abort();
 }
-

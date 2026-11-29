@@ -78,13 +78,13 @@ impl QuickInputOverlay {
                     QuickInputKind::NewFolder => {
                         OverlayOutcome::CloseAndDispatch(Action::CreateFolder { name: trimmed })
                     }
-                    QuickInputKind::RenameItem => OverlayOutcome::CloseAndDispatch(
-                        Action::RenameItem {
+                    QuickInputKind::RenameItem => {
+                        OverlayOutcome::CloseAndDispatch(Action::RenameItem {
                             drive_id: self.target_drive_id.clone().unwrap_or_default(),
                             item_id: self.target_item_id.clone().unwrap_or_default(),
                             new_name: trimmed,
-                        },
-                    ),
+                        })
+                    }
                 }
             }
             Action::CloseOverlay => OverlayOutcome::Close,

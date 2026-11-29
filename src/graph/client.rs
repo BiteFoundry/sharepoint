@@ -476,9 +476,7 @@ impl GraphClient {
         while let Some(chunk_res) = stream.next().await {
             let chunk = chunk_res.context("Failed to read Graph binary stream chunk")?;
             if out.len().saturating_add(chunk.len()) > max_bytes {
-                bail!(
-                    "Response body exceeded in-memory limit ({max_bytes} bytes) for {url}"
-                );
+                bail!("Response body exceeded in-memory limit ({max_bytes} bytes) for {url}");
             }
             out.extend_from_slice(&chunk);
         }
@@ -617,7 +615,10 @@ impl GraphClient {
             if !status.is_success() {
                 let err_body = resp.text().await.unwrap_or_default();
                 let detail = format_graph_error(status, &err_body);
-                bail!("{}{method} {url}): {detail}", crate::graph::GRAPH_API_ERROR_PREFIX);
+                bail!(
+                    "{}{method} {url}): {detail}",
+                    crate::graph::GRAPH_API_ERROR_PREFIX
+                );
             }
 
             return Ok(resp);
@@ -635,10 +636,7 @@ struct RetryRequest<'a> {
     allow_gone: bool,
 }
 
-pub(crate) fn parse_retry_after_secs(
-    headers: &reqwest::header::HeaderMap,
-    attempt: usize,
-) -> u64 {
+pub(crate) fn parse_retry_after_secs(headers: &reqwest::header::HeaderMap, attempt: usize) -> u64 {
     if let Some(raw) = headers.get(reqwest::header::RETRY_AFTER) {
         if let Ok(s) = raw.to_str() {
             if let Ok(secs) = s.trim().parse::<u64>() {

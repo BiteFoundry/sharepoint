@@ -55,7 +55,8 @@ impl AppState {
         }
 
         self.inflight_previews.insert(tkey.clone());
-        self.inflight_text_revisions.insert(tkey.clone(), rev.clone());
+        self.inflight_text_revisions
+            .insert(tkey.clone(), rev.clone());
         if notify_html_overlay {
             self.pending_html_overlay_fetches.insert(tkey.clone());
         }
@@ -275,7 +276,10 @@ impl AppState {
                     active_limit: None,
                 });
                 tokio::spawn(async move {
-                    match graph.fetch_virtual_list(VirtualListKind::SharedWithMe, 50).await {
+                    match graph
+                        .fetch_virtual_list(VirtualListKind::SharedWithMe, 50)
+                        .await
+                    {
                         Ok(fetch) => {
                             if fetch.status.is_available() {
                                 let items_for_db = fetch.items.clone();
@@ -333,12 +337,13 @@ impl AppState {
             }
         }
 
-        self.sync_ctrl.request(crate::sync::SyncCommand::SyncFolder {
-            drive_id,
-            parent_id,
-            reuse_startup_root,
-            limit: self.requested_folder_limit(),
-        });
+        self.sync_ctrl
+            .request(crate::sync::SyncCommand::SyncFolder {
+                drive_id,
+                parent_id,
+                reuse_startup_root,
+                limit: self.requested_folder_limit(),
+            });
     }
 
     pub fn ensure_inspector_loaded(&mut self, ui: &UiState) {
@@ -388,8 +393,18 @@ impl AppState {
         } else if item.is_image() && ui.inline_images {
             let cache_key = self.inline_image_cache_key(&item);
             if !self.rendered_images.contains_key(&cache_key) {
-                let cols = ui.inspector_scroll.area.width.saturating_sub(4).clamp(24, 72);
-                let rows = ui.inspector_scroll.area.height.saturating_sub(12).clamp(8, 22);
+                let cols = ui
+                    .inspector_scroll
+                    .area
+                    .width
+                    .saturating_sub(4)
+                    .clamp(24, 72);
+                let rows = ui
+                    .inspector_scroll
+                    .area
+                    .height
+                    .saturating_sub(12)
+                    .clamp(8, 22);
                 let bg_rgb = img_preview::color_to_rgb(
                     ui.theme.bg_canvas,
                     img_preview::color_to_rgb(ui.theme.bg_elevated, (18, 20, 26)),
@@ -426,7 +441,11 @@ impl AppState {
             caps,
         };
         let raw_cache_key = Self::item_revision_key(item);
-        if let Some((_, bytes)) = self.raw_image_bytes.iter().find(|(key, _)| key == &raw_cache_key) {
+        if let Some((_, bytes)) = self
+            .raw_image_bytes
+            .iter()
+            .find(|(key, _)| key == &raw_cache_key)
+        {
             let kind = sniff_content_kind(item.mime_type.as_deref(), Some(&item.name), Some(bytes));
             self.spawn_image_decodes(item.clone(), Arc::clone(bytes), kind, vec![decode]);
             return;
@@ -462,7 +481,6 @@ impl AppState {
         });
     }
 
-
     pub(super) fn spawn_image_decodes(
         &self,
         item: DriveItem,
@@ -495,10 +513,15 @@ impl AppState {
                         img_preview::decode_and_render_for_protocol(&bytes, fit, bg_rgb, caps)
                             .map_err(|err| format!("{err:#}"))
                     }
-                    _ => Err(format!("Unsupported image response ({kind:?}); refusing raster decode")),
+                    _ => Err(format!(
+                        "Unsupported image response ({kind:?}); refusing raster decode"
+                    )),
                 };
                 let msg = match result {
-                    Ok(rendered) => UiMsg::ImageDecoded { cache_key, rendered },
+                    Ok(rendered) => UiMsg::ImageDecoded {
+                        cache_key,
+                        rendered,
+                    },
                     Err(error) => UiMsg::PreviewFailed {
                         drive_id: drive_id.clone(),
                         item_id: item.id.clone(),
@@ -585,5 +608,4 @@ impl AppState {
             }
         });
     }
-
 }

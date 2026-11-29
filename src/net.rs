@@ -55,7 +55,11 @@ pub fn extra_ca_paths(lookup: impl Fn(&str) -> Option<String>) -> Vec<ExtraCaPat
         }
         let path = PathBuf::from(value);
         if seen.insert(path.clone()) {
-            paths.push(ExtraCaPath { var, path, required });
+            paths.push(ExtraCaPath {
+                var,
+                path,
+                required,
+            });
         }
     }
     paths
@@ -178,7 +182,9 @@ fn is_unknown_issuer(err: &anyhow::Error) -> bool {
     fn matches_rustls(e: &(dyn std::error::Error + 'static)) -> bool {
         matches!(
             e.downcast_ref::<rustls::Error>(),
-            Some(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer))
+            Some(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer
+            ))
         )
     }
     err.chain().any(|cause| {
@@ -207,13 +213,19 @@ mod tests {
     const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/test-ca.pem");
 
     fn lookup(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-        let map: HashMap<String, String> =
-            vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let map: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         move |key| map.get(key).cloned()
     }
 
     fn entry(var: &'static str, path: &str, required: bool) -> ExtraCaPath {
-        ExtraCaPath { var, path: PathBuf::from(path), required }
+        ExtraCaPath {
+            var,
+            path: PathBuf::from(path),
+            required,
+        }
     }
 
     #[test]
@@ -243,7 +255,9 @@ mod tests {
         assert_eq!(cas.certs.len(), 2);
         assert!(cas.warnings.is_empty());
         let builder = with_extra_roots(reqwest::Client::builder(), &cas.certs).unwrap();
-        builder.build().expect("a client trusting the bundle builds");
+        builder
+            .build()
+            .expect("a client trusting the bundle builds");
     }
 
     #[test]
@@ -275,7 +289,10 @@ mod tests {
         for var in ["SHAREPOINT_EXTRA_CA_PEM", "ONEDRIVE_EXTRA_CA_PEM"] {
             let paths = extra_ca_paths(lookup(&[(var, "/no/such/ca.pem")]));
             let err = load_extra_ca_certs(&paths).unwrap_err().to_string();
-            assert!(err.contains(var) && err.contains("/no/such/ca.pem"), "{err}");
+            assert!(
+                err.contains(var) && err.contains("/no/such/ca.pem"),
+                "{err}"
+            );
         }
     }
 
@@ -288,7 +305,11 @@ mod tests {
         let cas = load_extra_ca_certs(&paths).unwrap();
         assert_eq!(cas.certs.len(), 2, "the readable bundle still loads");
         assert_eq!(cas.warnings.len(), 1);
-        assert!(cas.warnings[0].contains("SSL_CERT_FILE=/no/such/ssl.pem"), "{:?}", cas.warnings);
+        assert!(
+            cas.warnings[0].contains("SSL_CERT_FILE=/no/such/ssl.pem"),
+            "{:?}",
+            cas.warnings
+        );
     }
 
     #[test]
@@ -300,8 +321,14 @@ mod tests {
         let annotated = annotate_tls_error(err);
         let text = format!("{annotated:#}");
         assert!(text.contains("SHAREPOINT_EXTRA_CA_PEM"), "{text}");
-        assert!(text.contains("Graph HTTP request failed"), "the original message stays: {text}");
-        assert!(annotated.downcast_ref::<rustls::Error>().is_some(), "the chain is kept");
+        assert!(
+            text.contains("Graph HTTP request failed"),
+            "the original message stays: {text}"
+        );
+        assert!(
+            annotated.downcast_ref::<rustls::Error>().is_some(),
+            "the chain is kept"
+        );
 
         // The shape hyper-rustls produces: the TLS error inside an io::Error.
         let io = std::io::Error::new(

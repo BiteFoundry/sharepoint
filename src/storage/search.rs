@@ -137,7 +137,10 @@ fn run_like_search(
     ));
 
     let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), map_drive_item_row)?;
+    let rows = stmt.query_map(
+        rusqlite::params_from_iter(values.iter()),
+        map_drive_item_row,
+    )?;
     let items: Vec<DriveItem> = rows.collect::<rusqlite::Result<Vec<_>>>()?;
 
     Ok(items.into_iter().map(into_search_hit).collect())
@@ -253,7 +256,9 @@ mod tests {
         }
 
         // Korean short token in parent_path + token in filename both match; single-word excluded
-        let ko_hits = storage.search_items("기획 보고서", Some("drv-a"), 20).unwrap();
+        let ko_hits = storage
+            .search_items("기획 보고서", Some("drv-a"), 20)
+            .unwrap();
         let ko_ids: Vec<&str> = ko_hits.iter().map(|h| h.item.id.as_str()).collect();
         assert_eq!(
             ko_ids,
@@ -271,7 +276,9 @@ mod tests {
         );
 
         // Limit & drive scope respected
-        let limited = storage.search_items("기획 보고서", Some("drv-a"), 1).unwrap();
+        let limited = storage
+            .search_items("기획 보고서", Some("drv-a"), 1)
+            .unwrap();
         assert_eq!(limited.len(), 1);
         assert_eq!(limited[0].item.id, "item-ko-path");
 
@@ -282,7 +289,9 @@ mod tests {
         let single_short = storage.search_items("기획", Some("drv-a"), 20).unwrap();
         assert_eq!(single_short.len(), 3);
 
-        let all_long = storage.search_items("2026 report", Some("drv-a"), 20).unwrap();
+        let all_long = storage
+            .search_items("2026 report", Some("drv-a"), 20)
+            .unwrap();
         let long_ids: Vec<&str> = all_long.iter().map(|h| h.item.id.as_str()).collect();
         assert_eq!(long_ids, vec!["item-q4-report", "item-report-only"]);
     }

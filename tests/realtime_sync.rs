@@ -151,7 +151,10 @@ async fn spawn_sized_folder_graph() -> (String, tokio::task::JoinHandle<()>) {
 fn last_folder_event(rx: &mut mpsc::UnboundedReceiver<CoreEvent>) -> (usize, bool) {
     let mut last = None;
     while let Ok(ev) = rx.try_recv() {
-        if let CoreEvent::FolderItemsUpdated { items, truncated, .. } = ev {
+        if let CoreEvent::FolderItemsUpdated {
+            items, truncated, ..
+        } = ev
+        {
             last = Some((items.len(), truncated));
         }
     }
@@ -167,19 +170,48 @@ async fn folder_items_updated_reports_truncation() {
     let mut rt = DriveSyncRuntime::default();
 
     // 250 files on the server: the first load shows 200 and says there are more.
-    bootstrap_drive_with_delta(&graph, &storage, &tx, &mut rt, "drv-250", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    bootstrap_drive_with_delta(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-250",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert_eq!(last_folder_event(&mut rx), (200, true));
     // The cache holds exactly one page, so the row count alone would say "complete".
-    assert_eq!(storage.list_folder_children("drv-250", None, None, 1000).unwrap().len(), 200);
+    assert_eq!(
+        storage
+            .list_folder_children("drv-250", None, None, 1000)
+            .unwrap()
+            .len(),
+        200
+    );
 
     // A delta-driven refresh reads the cache and must keep the mark.
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-250", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-250",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert_eq!(last_folder_event(&mut rx), (200, true));
-    assert_eq!(storage.get_drive_item("drv-250", "item-001").unwrap().unwrap().size, 99);
+    assert_eq!(
+        storage
+            .get_drive_item("drv-250", "item-001")
+            .unwrap()
+            .unwrap()
+            .size,
+        99
+    );
 
     // A truncated listing never prunes: a cached row beyond the first page survives it.
     storage
@@ -192,16 +224,35 @@ async fn folder_items_updated_reports_truncation() {
         }])
         .unwrap();
     rt.delta_unsupported_drives.insert("drv-250".to_string());
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-250", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-250",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert_eq!(last_folder_event(&mut rx), (200, true));
-    assert!(storage.get_drive_item("drv-250", "item-240").unwrap().is_some());
+    assert!(storage
+        .get_drive_item("drv-250", "item-240")
+        .unwrap()
+        .is_some());
 
     // Exactly 200 files: everything is shown and nothing is marked.
-    bootstrap_drive_with_delta(&graph, &storage, &tx, &mut rt, "drv-200", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    bootstrap_drive_with_delta(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-200",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert_eq!(last_folder_event(&mut rx), (200, false));
 
     server.abort();
@@ -215,9 +266,17 @@ async fn raised_folder_limit_lists_the_whole_folder_and_replaces_the_cache() {
     let (tx, mut rx) = mpsc::unbounded_channel::<CoreEvent>();
     let mut rt = DriveSyncRuntime::default();
 
-    bootstrap_drive_with_delta(&graph, &storage, &tx, &mut rt, "drv-250", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    bootstrap_drive_with_delta(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-250",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert_eq!(last_folder_event(&mut rx), (200, true));
 
     // A cached row the server no longer has: only a complete listing may drop it.
@@ -231,26 +290,60 @@ async fn raised_folder_limit_lists_the_whole_folder_and_replaces_the_cache() {
         }])
         .unwrap();
     rt.delta_unsupported_drives.insert("drv-250".to_string());
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-250", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-250",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert_eq!(last_folder_event(&mut rx), (200, true));
-    assert!(storage.get_drive_item("drv-250", "item-stale").unwrap().is_some());
+    assert!(storage
+        .get_drive_item("drv-250", "item-stale")
+        .unwrap()
+        .is_some());
 
     // One more page asked for: 250 rows, nothing left on the server, cache made exact.
     sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-250", None, 400)
         .await
         .unwrap();
     assert_eq!(last_folder_event(&mut rx), (250, false));
-    assert!(storage.get_drive_item("drv-250", "item-stale").unwrap().is_none());
-    assert_eq!(storage.list_folder_children("drv-250", None, None, 1000).unwrap().len(), 250);
+    assert!(storage
+        .get_drive_item("drv-250", "item-stale")
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        storage
+            .list_folder_children("drv-250", None, None, 1000)
+            .unwrap()
+            .len(),
+        250
+    );
 
     // Back at one page the folder is cut short again, with all 250 rows still cached.
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-250", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-250",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert_eq!(last_folder_event(&mut rx), (200, true));
-    assert_eq!(storage.list_folder_children("drv-250", None, None, 1000).unwrap().len(), 250);
+    assert_eq!(
+        storage
+            .list_folder_children("drv-250", None, None, 1000)
+            .unwrap()
+            .len(),
+        250
+    );
 
     server.abort();
 }
@@ -268,7 +361,10 @@ async fn sync_engine_honours_the_folder_limit_from_command_and_focus() {
                 .await
                 .unwrap_or_else(|_| panic!("no folder event matching {wanted:?}"))
                 .expect("engine alive");
-            if let CoreEvent::FolderItemsUpdated { items, truncated, .. } = ev {
+            if let CoreEvent::FolderItemsUpdated {
+                items, truncated, ..
+            } = ev
+            {
                 let got = (items.len(), truncated);
                 if wanted.is_none_or(|w| w == got) {
                     return got;
@@ -464,22 +560,45 @@ async fn bootstrap_gap_and_multipage_delta_cursor_atomicity_and_idempotent_retry
     let mut rt = DriveSyncRuntime::default();
 
     // 1. Bootstrap with gap closure: edit during initial load must be reflected AND cursor persisted at t1
-    bootstrap_drive_with_delta(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
+    bootstrap_drive_with_delta(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
+    let doc = storage
+        .get_drive_item("drv-1", "item-doc")
+        .unwrap()
         .unwrap();
-    let doc = storage.get_drive_item("drv-1", "item-doc").unwrap().unwrap();
     assert_eq!(doc.c_tag.as_deref(), Some("\"ctag-v2-gap\""));
     assert_eq!(doc.size, 22);
     let cursor_t1 = storage
         .get_sync_cursor(&drive_cursor_scope_key("drv-1"))
         .unwrap()
         .unwrap();
-    assert!(cursor_t1.delta_link.as_deref().unwrap().ends_with("token=t1"));
+    assert!(cursor_t1
+        .delta_link
+        .as_deref()
+        .unwrap()
+        .ends_with("token=t1"));
 
     // 2. Multi-page delta where Page 2 fails on attempt 1 -> cursor MUST NOT advance!
-    let err = sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
-        .expect_err("page 2 transient 500 must surface error");
+    let err = sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .expect_err("page 2 transient 500 must surface error");
     assert!(format!("{err:#}").contains("500"));
     let cursor_after_fail = storage
         .get_sync_cursor(&drive_cursor_scope_key("drv-1"))
@@ -491,18 +610,32 @@ async fn bootstrap_gap_and_multipage_delta_cursor_atomicity_and_idempotent_retry
     );
 
     // 3. Retry replays from t1 idempotently on same IDs and advances cursor to t2 after page 2 commits
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert_eq!(st.page2_attempts.load(Ordering::SeqCst), 2);
     let cursor_t2 = storage
         .get_sync_cursor(&drive_cursor_scope_key("drv-1"))
         .unwrap()
         .unwrap();
-    assert!(cursor_t2.delta_link.as_deref().unwrap().ends_with("token=t2"));
+    assert!(cursor_t2
+        .delta_link
+        .as_deref()
+        .unwrap()
+        .ends_with("token=t2"));
 
     // Verify root children: doc-renamed.md + Sub (gone.txt deleted; nested.txt stayed in /Sub, NOT leaked to root!)
-    let root_items = storage.list_folder_children("drv-1", None, None, 50).unwrap();
+    let root_items = storage
+        .list_folder_children("drv-1", None, None, 50)
+        .unwrap();
     let root_names: Vec<&str> = root_items.iter().map(|i| i.name.as_str()).collect();
     assert!(root_names.contains(&"doc-renamed.md"), "{root_names:?}");
     assert!(root_names.contains(&"Sub"), "{root_names:?}");
@@ -665,11 +798,25 @@ async fn delta_410_gone_with_location_and_without_location_reconciles_root_delet
         .unwrap();
 
     // Case A: 410 Gone WITH Location header prunes root-old and installs root-fresh
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
-    assert!(storage.get_drive_item("drv-1", "root-old").unwrap().is_none());
-    assert!(storage.get_drive_item("drv-1", "root-fresh").unwrap().is_some());
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
+    assert!(storage
+        .get_drive_item("drv-1", "root-old")
+        .unwrap()
+        .is_none());
+    assert!(storage
+        .get_drive_item("drv-1", "root-fresh")
+        .unwrap()
+        .is_some());
     assert!(storage
         .get_sync_cursor(&drive_cursor_scope_key("drv-1"))
         .unwrap()
@@ -690,18 +837,32 @@ async fn delta_410_gone_with_location_and_without_location_reconciles_root_delet
         })
         .unwrap();
 
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", Some("fld-sub"), FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        Some("fld-sub"),
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert!(
-        storage.get_drive_item("drv-1", "root-fresh").unwrap().is_none(),
+        storage
+            .get_drive_item("drv-1", "root-fresh")
+            .unwrap()
+            .is_none(),
         "stale root item must be pruned on 410 fallback even while focused in subfolder"
     );
     assert!(storage
         .get_drive_item("drv-1", "root-after-fallback")
         .unwrap()
         .is_some());
-    assert!(storage.get_drive_item("drv-1", "sub-live").unwrap().is_some());
+    assert!(storage
+        .get_drive_item("drv-1", "sub-live")
+        .unwrap()
+        .is_some());
     assert!(storage
         .get_sync_cursor(&drive_cursor_scope_key("drv-1"))
         .unwrap()
@@ -915,14 +1076,19 @@ async fn direct_socketio_push_delta_fallback_reconnect_and_focus_gained() {
             "parentReference": { "driveId": "drv-me", "id": "root" }
         }));
     }
-    let _ = push_tx.send(r#"42/zbaehwg/callback,["notification",{"subscriptionId":"sub-live-1"}]"#.to_string());
+    let _ = push_tx.send(
+        r#"42/zbaehwg/callback,["notification",{"subscriptionId":"sub-live-1"}]"#.to_string(),
+    );
 
     let mut pushed_ms = None;
     while t_push.elapsed() < Duration::from_secs(3) {
         if let Ok(Some(CoreEvent::FolderItemsUpdated { items, .. })) =
             tokio::time::timeout(Duration::from_millis(200), ev_rx.recv()).await
         {
-            if items.iter().any(|i| i.name == "doc-pushed.md" && i.size == 33) {
+            if items
+                .iter()
+                .any(|i| i.name == "doc-pushed.md" && i.size == 33)
+            {
                 pushed_ms = Some(t_push.elapsed().as_millis());
                 break;
             }
@@ -958,7 +1124,10 @@ async fn direct_socketio_push_delta_fallback_reconnect_and_focus_gained() {
             }
         }
     }
-    assert!(saw_focus, "FocusGained must trigger immediate delta catch-up");
+    assert!(
+        saw_focus,
+        "FocusGained must trigger immediate delta catch-up"
+    );
 
     // 5. Simulate proxy block / disconnect -> automatic delta polling fallback catches up!
     st.socket_enabled.store(false, Ordering::SeqCst);
@@ -986,7 +1155,10 @@ async fn direct_socketio_push_delta_fallback_reconnect_and_focus_gained() {
             }
         }
     }
-    assert!(saw_fallback, "disconnect/proxy block must fall back to active delta polling");
+    assert!(
+        saw_fallback,
+        "disconnect/proxy block must fall back to active delta polling"
+    );
 
     // 6. Re-enable Socket.IO -> FocusGained wakes reconnect and catches up queued edit from saved cursor!
     let accepts_before = ws_accept_count.load(Ordering::SeqCst);
@@ -1162,13 +1334,20 @@ fn stored_cursor(storage: &Storage) -> String {
 /// file inside a folder no listing ever opened.
 fn paged_delta(count: usize) -> impl Fn(&str, &str) -> axum::response::Response {
     move |token, base| {
-        let Some(n) = token.strip_prefix('p').and_then(|n| n.parse::<usize>().ok()) else {
+        let Some(n) = token
+            .strip_prefix('p')
+            .and_then(|n| n.parse::<usize>().ok())
+        else {
             return (StatusCode::BAD_REQUEST, "unexpected token").into_response();
         };
         if n == 0 || n > count {
             return (StatusCode::BAD_REQUEST, "unexpected page").into_response();
         }
-        let parent = if n == 64 { "fld-never-opened" } else { "real-root" };
+        let parent = if n == 64 {
+            "fld-never-opened"
+        } else {
+            "real-root"
+        };
         let mut body = json!({ "value": [delta_file(&format!("item-{n}"), parent)] });
         if n < count {
             body["@odata.nextLink"] = json!(delta_url(base, &format!("p{}", n + 1)));
@@ -1190,19 +1369,45 @@ async fn delta_overflow_resumes_from_next_link_without_reseed() {
     seed_cursor(&storage, delta_url(&base, "p1"));
 
     // One sync call works off a bounded number of pages and parks the cursor at the next one.
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     let after_first = graph_state.requests();
-    assert_eq!(after_first.len(), 60, "three passes of 20 pages: {after_first:?}");
+    assert_eq!(
+        after_first.len(),
+        60,
+        "three passes of 20 pages: {after_first:?}"
+    );
     assert_eq!(stored_cursor(&storage), delta_url(&base, "p61"));
-    assert!(storage.get_drive_item("drv-1", "item-60").unwrap().is_some());
-    assert!(storage.get_drive_item("drv-1", "item-61").unwrap().is_none());
+    assert!(storage
+        .get_drive_item("drv-1", "item-60")
+        .unwrap()
+        .is_some());
+    assert!(storage
+        .get_drive_item("drv-1", "item-61")
+        .unwrap()
+        .is_none());
 
     // The next call continues at page 61 and finishes the feed.
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert_eq!(stored_cursor(&storage), delta_url(&base, "caught-up"));
     let requests = graph_state.requests();
     assert_eq!(requests.len(), 65, "no page is fetched twice: {requests:?}");
@@ -1213,7 +1418,10 @@ async fn delta_overflow_resumes_from_next_link_without_reseed() {
     );
     for n in 1..=65 {
         assert!(
-            storage.get_drive_item("drv-1", &format!("item-{n}")).unwrap().is_some(),
+            storage
+                .get_drive_item("drv-1", &format!("item-{n}"))
+                .unwrap()
+                .is_some(),
             "item-{n} from delta page {n} is cached"
         );
     }
@@ -1234,17 +1442,33 @@ async fn delta_more_pending_does_not_delay_next_pass() {
     seed_cursor(&storage, delta_url(&base, "p1"));
     rt.last_delta_at.insert("drv-1".into(), Instant::now());
 
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert!(
         !rt.last_delta_at.contains_key("drv-1"),
         "a drive still behind must be due again at once"
     );
 
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
     assert!(
         rt.last_delta_at.contains_key("drv-1"),
         "a caught-up drive waits for its interval again"
@@ -1258,10 +1482,17 @@ async fn resync_tier1_handles_more_than_20_pages() {
     let delta = |token: &str, base: &str| {
         if token == "expired" {
             let loc = delta_url(base, "r1");
-            return (StatusCode::GONE, [(header::LOCATION, loc)], Json(json!({"error": {"code": "resyncRequired"}})))
+            return (
+                StatusCode::GONE,
+                [(header::LOCATION, loc)],
+                Json(json!({"error": {"code": "resyncRequired"}})),
+            )
                 .into_response();
         }
-        let Some(n) = token.strip_prefix('r').and_then(|n| n.parse::<usize>().ok()) else {
+        let Some(n) = token
+            .strip_prefix('r')
+            .and_then(|n| n.parse::<usize>().ok())
+        else {
             return (StatusCode::BAD_REQUEST, "unexpected token").into_response();
         };
         let mut value = vec![delta_file(&format!("resync-{n}"), "real-root")];
@@ -1282,24 +1513,42 @@ async fn resync_tier1_handles_more_than_20_pages() {
     let storage = Storage::open_in_memory().unwrap();
     let (tx, _rx) = mpsc::unbounded_channel::<CoreEvent>();
     let mut rt = DriveSyncRuntime::default();
-    storage.upsert_drive_items(&[cached_item("stale-root-item", "real-root", "")]).unwrap();
+    storage
+        .upsert_drive_items(&[cached_item("stale-root-item", "real-root", "")])
+        .unwrap();
     seed_cursor(&storage, delta_url(&base, "expired"));
 
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(stored_cursor(&storage), delta_url(&base, "after-resync"));
     assert!(
-        storage.get_drive_item("drv-1", "stale-root-item").unwrap().is_none(),
+        storage
+            .get_drive_item("drv-1", "stale-root-item")
+            .unwrap()
+            .is_none(),
         "the authoritative replace prunes rows the resync did not return"
     );
     for n in 1..=30 {
-        assert!(storage.get_drive_item("drv-1", &format!("resync-{n}")).unwrap().is_some());
+        assert!(storage
+            .get_drive_item("drv-1", &format!("resync-{n}"))
+            .unwrap()
+            .is_some());
     }
     let requests = graph_state.requests();
     assert!(
-        !requests.iter().any(|r| r == "delta:latest" || r.starts_with("children:")),
+        !requests
+            .iter()
+            .any(|r| r == "delta:latest" || r.starts_with("children:")),
         "30 resync pages must not fall through to the partial fallback: {requests:?}"
     );
 
@@ -1309,13 +1558,22 @@ async fn resync_tier1_handles_more_than_20_pages() {
 #[tokio::test]
 async fn resync_tier2_reconciles_active_folder_ancestors() {
     let delta = |token: &str, base: &str| match token {
-        "expired" => (StatusCode::GONE, Json(json!({"error": {"code": "syncStateNotFound"}}))).into_response(),
-        "latest" => Json(json!({ "value": [], "@odata.deltaLink": delta_url(base, "fresh") })).into_response(),
-        "fresh" => Json(json!({ "value": [], "@odata.deltaLink": delta_url(base, "fresh-done") })).into_response(),
+        "expired" => (
+            StatusCode::GONE,
+            Json(json!({"error": {"code": "syncStateNotFound"}})),
+        )
+            .into_response(),
+        "latest" => Json(json!({ "value": [], "@odata.deltaLink": delta_url(base, "fresh") }))
+            .into_response(),
+        "fresh" => Json(json!({ "value": [], "@odata.deltaLink": delta_url(base, "fresh-done") }))
+            .into_response(),
         _ => (StatusCode::BAD_REQUEST, "unexpected token").into_response(),
     };
     let mut children = HashMap::new();
-    children.insert("root".to_string(), json!([delta_folder("lvl-1", "real-root")]));
+    children.insert(
+        "root".to_string(),
+        json!([delta_folder("lvl-1", "real-root")]),
+    );
     children.insert("lvl-1".to_string(), json!([delta_folder("lvl-2", "lvl-1")]));
     children.insert("lvl-2".to_string(), json!([delta_folder("lvl-3", "lvl-2")]));
     children.insert("lvl-3".to_string(), json!([delta_file("leaf", "lvl-3")]));
@@ -1337,9 +1595,17 @@ async fn resync_tier2_reconciles_active_folder_ancestors() {
         .unwrap();
     seed_cursor(&storage, delta_url(&base, "expired"));
 
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", Some("lvl-3"), FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        Some("lvl-3"),
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
 
     let requests = graph_state.requests();
     for folder in ["root", "lvl-1", "lvl-2", "lvl-3"] {
@@ -1348,11 +1614,20 @@ async fn resync_tier2_reconciles_active_folder_ancestors() {
             "{folder} is re-listed: {requests:?}"
         );
     }
-    assert!(storage.get_drive_item("drv-1", "gone-from-lvl-1").unwrap().is_none());
-    assert!(storage.get_drive_item("drv-1", "gone-from-lvl-2").unwrap().is_none());
+    assert!(storage
+        .get_drive_item("drv-1", "gone-from-lvl-1")
+        .unwrap()
+        .is_none());
+    assert!(storage
+        .get_drive_item("drv-1", "gone-from-lvl-2")
+        .unwrap()
+        .is_none());
     assert!(storage.get_drive_item("drv-1", "leaf").unwrap().is_some());
     assert!(
-        storage.get_drive_item("drv-1", "other-folder-child").unwrap().is_some(),
+        storage
+            .get_drive_item("drv-1", "other-folder-child")
+            .unwrap()
+            .is_some(),
         "folders the fallback could not check keep their cached rows"
     );
     assert_eq!(stored_cursor(&storage), delta_url(&base, "fresh-done"));
@@ -1362,14 +1637,19 @@ async fn resync_tier2_reconciles_active_folder_ancestors() {
     while let Ok(evt) = rx.try_recv() {
         match evt {
             CoreEvent::SyncStateChanged { summary, .. } => summaries.push(summary),
-            CoreEvent::FolderItemsUpdated { parent_id, items, .. } => {
+            CoreEvent::FolderItemsUpdated {
+                parent_id, items, ..
+            } => {
                 opened_folder_shown |=
                     parent_id.as_deref() == Some("lvl-3") && items.iter().any(|i| i.id == "leaf");
             }
             _ => {}
         }
     }
-    assert!(opened_folder_shown, "the open folder is refreshed on screen");
+    assert!(
+        opened_folder_shown,
+        "the open folder is refreshed on screen"
+    );
     assert!(
         summaries.iter().any(|s| s == PARTIAL_RESYNC_SUMMARY),
         "the partial resync is reported: {summaries:?}"
@@ -1382,15 +1662,24 @@ async fn resync_tier2_reconciles_active_folder_ancestors() {
 async fn stale_next_link_cursor_falls_back_to_resync() {
     let delta = |token: &str, base: &str| match token {
         // A nextLink parked by an earlier pull that Graph has since expired.
-        "p21" => (StatusCode::GONE, Json(json!({"error": {"code": "resyncRequired"}}))).into_response(),
-        "latest" => Json(json!({ "value": [], "@odata.deltaLink": delta_url(base, "fresh") })).into_response(),
+        "p21" => (
+            StatusCode::GONE,
+            Json(json!({"error": {"code": "resyncRequired"}})),
+        )
+            .into_response(),
+        "latest" => Json(json!({ "value": [], "@odata.deltaLink": delta_url(base, "fresh") }))
+            .into_response(),
         "fresh" | "fresh-again" => {
-            Json(json!({ "value": [], "@odata.deltaLink": delta_url(base, "fresh-again") })).into_response()
+            Json(json!({ "value": [], "@odata.deltaLink": delta_url(base, "fresh-again") }))
+                .into_response()
         }
         _ => (StatusCode::BAD_REQUEST, "unexpected token").into_response(),
     };
     let mut children = HashMap::new();
-    children.insert("root".to_string(), json!([delta_file("root-live", "real-root")]));
+    children.insert(
+        "root".to_string(),
+        json!([delta_file("root-live", "real-root")]),
+    );
     let (graph_state, server) = spawn_cap_graph(delta, children).await;
     let base = graph_state.base_url.clone();
     let graph = build_graph_client(base.clone());
@@ -1399,18 +1688,40 @@ async fn stale_next_link_cursor_falls_back_to_resync() {
     let mut rt = DriveSyncRuntime::default();
     seed_cursor(&storage, delta_url(&base, "p21"));
 
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
-        .expect("an expired nextLink cursor resyncs instead of failing");
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .expect("an expired nextLink cursor resyncs instead of failing");
     assert_eq!(stored_cursor(&storage), delta_url(&base, "fresh-again"));
-    assert!(storage.get_drive_item("drv-1", "root-live").unwrap().is_some());
+    assert!(storage
+        .get_drive_item("drv-1", "root-live")
+        .unwrap()
+        .is_some());
 
     // The following pass reads the fresh cursor; nothing loops back to the expired link.
     let before = graph_state.requests().len();
-    sync_drive_delta_once(&graph, &storage, &tx, &mut rt, "drv-1", None, FOLDER_PAGE_SIZE)
-        .await
-        .unwrap();
-    assert_eq!(graph_state.requests()[before..], ["delta:fresh-again".to_string()]);
+    sync_drive_delta_once(
+        &graph,
+        &storage,
+        &tx,
+        &mut rt,
+        "drv-1",
+        None,
+        FOLDER_PAGE_SIZE,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        graph_state.requests()[before..],
+        ["delta:fresh-again".to_string()]
+    );
 
     server.abort();
 }

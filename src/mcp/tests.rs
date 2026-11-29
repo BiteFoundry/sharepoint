@@ -80,7 +80,10 @@ fn tool_catalog_is_stable_and_heavy_tools_carry_cost_notes() {
     for (tool, note) in [
         ("list_drives", "one Graph request per site"),
         ("list_drives", "offline: true"),
-        ("search_files", "remote: false searches only the local cache"),
+        (
+            "search_files",
+            "remote: false searches only the local cache",
+        ),
         ("download_file", "Transfers the whole file"),
         ("list_versions", "pages through the full history"),
         ("read_text_file", "256 KiB"),
@@ -162,12 +165,30 @@ fn every_tool_has_valid_annotations_and_strict_input_schema() {
             .find(|t| t["name"] == name)
             .unwrap_or_else(|| panic!("missing tool {name}"))
     };
-    assert_eq!(by_name("delete_item")["annotations"]["destructiveHint"], json!(true));
-    assert_eq!(by_name("delete_item")["annotations"]["readOnlyHint"], json!(false));
-    assert_eq!(by_name("download_file")["annotations"]["readOnlyHint"], json!(false));
-    assert_eq!(by_name("upload_file")["annotations"]["readOnlyHint"], json!(false));
-    assert_eq!(by_name("whoami")["annotations"]["readOnlyHint"], json!(true));
-    assert_eq!(by_name("whoami")["annotations"]["openWorldHint"], json!(false));
+    assert_eq!(
+        by_name("delete_item")["annotations"]["destructiveHint"],
+        json!(true)
+    );
+    assert_eq!(
+        by_name("delete_item")["annotations"]["readOnlyHint"],
+        json!(false)
+    );
+    assert_eq!(
+        by_name("download_file")["annotations"]["readOnlyHint"],
+        json!(false)
+    );
+    assert_eq!(
+        by_name("upload_file")["annotations"]["readOnlyHint"],
+        json!(false)
+    );
+    assert_eq!(
+        by_name("whoami")["annotations"]["readOnlyHint"],
+        json!(true)
+    );
+    assert_eq!(
+        by_name("whoami")["annotations"]["openWorldHint"],
+        json!(false)
+    );
 }
 
 #[tokio::test]
@@ -205,9 +226,7 @@ async fn mcp_protocol_framing_and_error_codes() {
     assert_eq!(parse_err["error"]["code"], PARSE_ERROR);
 
     // Non-object JSON (-32600)
-    let invalid_req = handle_rpc_line(&cfg, &graph, &storage, "[]")
-        .await
-        .unwrap();
+    let invalid_req = handle_rpc_line(&cfg, &graph, &storage, "[]").await.unwrap();
     assert_eq!(invalid_req["error"]["code"], INVALID_REQUEST);
 
     // Notification emits no response

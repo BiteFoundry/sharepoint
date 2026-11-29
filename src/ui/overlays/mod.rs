@@ -308,8 +308,14 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 4] = [
             ("j / k · ↑ / ↓", "Move selection / scroll inspector"),
             ("Enter", "Open folder / toggle site / inspect file"),
             ("→ / l", "Open folder · sidebar: expand site or section"),
-            ("Backspace / ←", "Parent folder (back to Shared / Recent at the top)"),
-            ("← / h (sidebar)", "Collapse site or section / go to parent row"),
+            (
+                "Backspace / ←",
+                "Parent folder (back to Shared / Recent at the top)",
+            ),
+            (
+                "← / h (sidebar)",
+                "Collapse site or section / go to parent row",
+            ),
             ("Space / PgDn / PgUp", "Page the focused list or inspector"),
             ("S", "Cycle sort (Name / Modified / Size / Type)"),
             ("L", "Load 200 more items when a folder is cut short"),
@@ -414,11 +420,17 @@ impl HelpOverlay {
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
                 .split(inner);
-            let raw_max = crate::ui::wrapped_line_count(&left_lines, initial_cols[0].width)
-                .max(crate::ui::wrapped_line_count(&right_lines, initial_cols[1].width));
+            let raw_max = crate::ui::wrapped_line_count(&left_lines, initial_cols[0].width).max(
+                crate::ui::wrapped_line_count(&right_lines, initial_cols[1].width),
+            );
             let show_sb = raw_max > inner.height as usize && inner.width > 4;
             let content_area = if show_sb {
-                Rect::new(inner.x, inner.y, inner.width.saturating_sub(1), inner.height)
+                Rect::new(
+                    inner.x,
+                    inner.y,
+                    inner.width.saturating_sub(1),
+                    inner.height,
+                )
             } else {
                 inner
             };
@@ -426,8 +438,9 @@ impl HelpOverlay {
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
                 .split(content_area);
-            let total_rows = crate::ui::wrapped_line_count(&left_lines, columns[0].width)
-                .max(crate::ui::wrapped_line_count(&right_lines, columns[1].width));
+            let total_rows = crate::ui::wrapped_line_count(&left_lines, columns[0].width).max(
+                crate::ui::wrapped_line_count(&right_lines, columns[1].width),
+            );
             self.max_scroll_y = total_rows
                 .saturating_sub(inner.height as usize)
                 .min(u16::MAX as usize) as u16;
@@ -461,7 +474,12 @@ impl HelpOverlay {
             let raw_rows = crate::ui::wrapped_line_count(&all_lines, inner.width);
             let show_sb = raw_rows > inner.height as usize && inner.width > 2;
             let content_area = if show_sb {
-                Rect::new(inner.x, inner.y, inner.width.saturating_sub(1), inner.height)
+                Rect::new(
+                    inner.x,
+                    inner.y,
+                    inner.width.saturating_sub(1),
+                    inner.height,
+                )
             } else {
                 inner
             };

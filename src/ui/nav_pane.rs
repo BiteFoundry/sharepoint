@@ -131,13 +131,7 @@ pub fn build_nav_rows(app: &AppState, ui: &UiState) -> Vec<NavRow> {
     rows
 }
 
-pub fn draw(
-    frame: &mut Frame,
-    area: Rect,
-    app: &AppState,
-    ui: &UiState,
-    hitmap: &mut HitMap,
-) {
+pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap: &mut HitMap) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -172,13 +166,7 @@ pub fn draw(
     let selected = ui.nav_selected.min(rows.len().saturating_sub(1));
     let skip = selected.saturating_sub(list_h.saturating_sub(1));
 
-    for (vis_idx, (row_idx, row)) in rows
-        .iter()
-        .enumerate()
-        .skip(skip)
-        .take(list_h)
-        .enumerate()
-    {
+    for (vis_idx, (row_idx, row)) in rows.iter().enumerate().skip(skip).take(list_h).enumerate() {
         let y = area.y + 1 + vis_idx as u16;
         let is_selected = focused && row_idx == selected;
         let is_active = is_row_active(row, app);
@@ -196,7 +184,11 @@ pub fn draw(
             }
             NavRow::OneDriveMyFiles => ("   ● ".to_string(), "My Files".to_string(), sidebar_style),
             NavRow::OneDriveRecent => ("   ◷ ".to_string(), "Recent".to_string(), sidebar_style),
-            NavRow::OneDriveShared => ("   ⇄ ".to_string(), "Shared with Me".to_string(), sidebar_style),
+            NavRow::OneDriveShared => (
+                "   ⇄ ".to_string(),
+                "Shared with Me".to_string(),
+                sidebar_style,
+            ),
             NavRow::SharePointSite {
                 label,
                 is_followed,
@@ -214,9 +206,7 @@ pub fn draw(
             NavRow::SharePointLibrary { label, .. } => {
                 ("     ▸ ".to_string(), label.clone(), sidebar_style)
             }
-            NavRow::PinnedItem { label, .. } => {
-                ("   ★ ".to_string(), label.clone(), sidebar_style)
-            }
+            NavRow::PinnedItem { label, .. } => ("   ★ ".to_string(), label.clone(), sidebar_style),
         };
 
         let style = if is_selected {

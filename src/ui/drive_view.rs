@@ -86,7 +86,10 @@ pub fn draw_list(
     // the pills stay where they are; the path gives way before the note does.
     let hint = truncation_hint_for_budget(app, &breadcrumb, bc_budget);
     let hint_w = unicode_width::UnicodeWidthStr::width(hint.as_str());
-    let bc_text = format!(" {}", truncate_width(&breadcrumb, bc_budget.saturating_sub(hint_w)));
+    let bc_text = format!(
+        " {}",
+        truncate_width(&breadcrumb, bc_budget.saturating_sub(hint_w))
+    );
     let bc_w = (unicode_width::UnicodeWidthStr::width(bc_text.as_str()) + hint_w) as u16;
     let pad = area.width.saturating_sub(bc_w + pills_total) as usize;
 
@@ -111,7 +114,12 @@ pub fn draw_list(
     );
 
     let mut pill_x = area.x + area.width.saturating_sub(pills_total);
-    hitmap.add_line(pill_x, area.y, sort_w, HitTarget::Button(ButtonId::SortToggle));
+    hitmap.add_line(
+        pill_x,
+        area.y,
+        sort_w,
+        HitTarget::Button(ButtonId::SortToggle),
+    );
     pill_x = pill_x.saturating_add(sort_w + 1);
     if show_density {
         hitmap.add_line(
@@ -123,7 +131,12 @@ pub fn draw_list(
         pill_x = pill_x.saturating_add(density_w + 1);
     }
     if show_refresh {
-        hitmap.add_line(pill_x, area.y, refresh_w, HitTarget::Button(ButtonId::Refresh));
+        hitmap.add_line(
+            pill_x,
+            area.y,
+            refresh_w,
+            HitTarget::Button(ButtonId::Refresh),
+        );
     }
     if !app.folder_stack.is_empty() {
         hitmap.add_line(area.x, area.y, 12.min(area.width), HitTarget::BreadcrumbUp);
@@ -243,7 +256,11 @@ pub fn draw_list(
         .selected_idx
         .unwrap_or(0)
         .min(items.len().saturating_sub(1));
-    let row_height: usize = if ui.density == DensityMode::Cozy { 2 } else { 1 };
+    let row_height: usize = if ui.density == DensityMode::Cozy {
+        2
+    } else {
+        1
+    };
     let visible_items = list_visible_items(area, ui.density);
     let skip = selected.saturating_sub(visible_items.saturating_sub(1));
 
@@ -364,8 +381,16 @@ pub fn draw_inspector(
     let title = format!(" [{}] {} ", item.type_badge(), item.name);
     let mut right_pills: Vec<(&str, Style, ButtonId)> = Vec::new();
     if markup_kind == Some(MarkupKind::Html) {
-        right_pills.push(("[⚡ Interactive (v)]", theme.reaction_style(true), ButtonId::HtmlPreview));
-        right_pills.push(("[🌐 Serve (o)]", theme.reaction_style(false), ButtonId::ServeHtml));
+        right_pills.push((
+            "[⚡ Interactive (v)]",
+            theme.reaction_style(true),
+            ButtonId::HtmlPreview,
+        ));
+        right_pills.push((
+            "[🌐 Serve (o)]",
+            theme.reaction_style(false),
+            ButtonId::ServeHtml,
+        ));
         let mode_label = if ui.render_markup {
             "[m: Rendered]"
         } else {
@@ -390,7 +415,11 @@ pub fn draw_inspector(
         };
         right_pills.push((mode_label, mode_style, ButtonId::PreviewRenderToggle));
     } else if item.is_image() {
-        right_pills.push(("[v: HD Preview]", theme.reaction_style(true), ButtonId::ImagePreview));
+        right_pills.push((
+            "[v: HD Preview]",
+            theme.reaction_style(true),
+            ButtonId::ImagePreview,
+        ));
     }
 
     // Select as many right pills as fit cleanly alongside the title
@@ -406,7 +435,11 @@ pub fn draw_inspector(
     }
 
     if !chosen_pills.is_empty() {
-        let trailing_space: u16 = if markup_kind == Some(MarkupKind::Markdown) { 0 } else { 1 };
+        let trailing_space: u16 = if markup_kind == Some(MarkupKind::Markdown) {
+            0
+        } else {
+            1
+        };
         let total_right = used_pills_w.saturating_add(trailing_space);
         let title_budget = (area.width as usize).saturating_sub(total_right as usize + 1);
         let trunc_title = truncate_width(&title, title_budget);
@@ -578,7 +611,13 @@ pub fn draw_inspector(
     }
 
     let mut inline_image_chip: Option<(usize, u16, usize)> = None;
-    let mut deferred_pixel_graphic: Option<(String, usize, u16, u16, crate::img_preview::TerminalImageProtocol)> = None;
+    let mut deferred_pixel_graphic: Option<(
+        String,
+        usize,
+        u16,
+        u16,
+        crate::img_preview::TerminalImageProtocol,
+    )> = None;
     let mut halfblock_lines: Option<&[Line<'static>]> = None;
     let mut use_markup_cache = false;
 
@@ -642,10 +681,7 @@ pub fn draw_inspector(
                 theme.no_color,
                 ui.show_link_urls,
             );
-            let cache_hit = ui
-                .markup_cache
-                .as_ref()
-                .is_some_and(|c| c.key == cache_key);
+            let cache_hit = ui.markup_cache.as_ref().is_some_and(|c| c.key == cache_key);
             if !cache_hit {
                 let mut body_lines: Vec<Line<'static>> = Vec::new();
                 if let Some(kind) = markup_kind {
@@ -773,7 +809,8 @@ pub fn draw_inspector(
 
     let view_top = ui.inspector_scroll.offset;
     let view_bot = view_top.saturating_add(avail_h).min(visual_lines);
-    let mut visible_lines: Vec<Line<'static>> = Vec::with_capacity(view_bot.saturating_sub(view_top));
+    let mut visible_lines: Vec<Line<'static>> =
+        Vec::with_capacity(view_bot.saturating_sub(view_top));
     if view_top < prefix_len {
         let p_end = view_bot.min(prefix_len);
         visible_lines.extend(
@@ -882,14 +919,14 @@ fn build_file_row_line(
         None
     };
 
-    let chosen_meta: Option<(&str, usize, usize)> = if let Some((budget, trail)) = fit_meta(&full_meta)
-    {
-        Some((full_meta.as_str(), budget, trail))
-    } else if total_w >= 40 {
-        fit_meta(&size_str).map(|(budget, trail)| (size_str.as_str(), budget, trail))
-    } else {
-        None
-    };
+    let chosen_meta: Option<(&str, usize, usize)> =
+        if let Some((budget, trail)) = fit_meta(&full_meta) {
+            Some((full_meta.as_str(), budget, trail))
+        } else if total_w >= 40 {
+            fit_meta(&size_str).map(|(budget, trail)| (size_str.as_str(), budget, trail))
+        } else {
+            None
+        };
 
     if let Some((meta, name_budget, trailing_w)) = chosen_meta {
         let trunc_name = truncate_width(&name_display, name_budget);
@@ -978,7 +1015,15 @@ mod tests {
         let sync_ctrl = SyncController::from_channels(focus_tx, nudge_tx);
         let (ui_tx, ui_rx) = mpsc::unbounded_channel::<UiMsg>();
         let ui = UiState::from_config(&cfg);
-        let app = AppState::new(cfg, Persona::SharePoint, auth, graph, storage, sync_ctrl, ui_tx);
+        let app = AppState::new(
+            cfg,
+            Persona::SharePoint,
+            auth,
+            graph,
+            storage,
+            sync_ctrl,
+            ui_tx,
+        );
         (app, ui, ui_rx)
     }
 
@@ -1055,13 +1100,24 @@ mod tests {
             assert!(marked.contains(" · "), "width {width}: {marked}");
             assert!(marked.contains("200"), "width {width}: {marked}");
             assert!(marked.contains("SharePoint"), "width {width}: {marked}");
-            assert_eq!(column_of(&marked, "[Sort:"), Some(pills_at), "width {width}: {marked}");
+            assert_eq!(
+                column_of(&marked, "[Sort:"),
+                Some(pills_at),
+                "width {width}: {marked}"
+            );
 
             // A path that fills the header gives way to the short note; the pills stay put.
-            app.folder_stack = vec![("f1".into(), "A folder name long enough to fill any header".repeat(3))];
+            app.folder_stack = vec![(
+                "f1".into(),
+                "A folder name long enough to fill any header".repeat(3),
+            )];
             let deep = render_list_header(&app, &mut ui, width);
             assert!(deep.contains(" · 200+"), "width {width}: {deep}");
-            assert_eq!(column_of(&deep, "[Sort:"), Some(pills_at), "width {width}: {deep}");
+            assert_eq!(
+                column_of(&deep, "[Sort:"),
+                Some(pills_at),
+                "width {width}: {deep}"
+            );
         }
 
         app.folder_stack.clear();
@@ -1110,9 +1166,18 @@ mod tests {
         // 1. Rendered mode: pill `[m: Rendered]`, HitMap button registered, Markdown rendered
         let mut hitmap = HitMap::new();
         let rendered_screen = render_inspector_to_string(&app, &mut ui, &mut hitmap, 80, 24);
-        assert!(rendered_screen.contains("[m: Rendered]"), "{rendered_screen}");
-        assert!(rendered_screen.contains("Markdown Preview (Rendered"), "{rendered_screen}");
-        assert!(rendered_screen.contains("▌ Launch Plan"), "{rendered_screen}");
+        assert!(
+            rendered_screen.contains("[m: Rendered]"),
+            "{rendered_screen}"
+        );
+        assert!(
+            rendered_screen.contains("Markdown Preview (Rendered"),
+            "{rendered_screen}"
+        );
+        assert!(
+            rendered_screen.contains("▌ Launch Plan"),
+            "{rendered_screen}"
+        );
         assert!(
             !rendered_screen.contains("# Launch Plan"),
             "rendered view should not show raw markdown heading hashes:\n{rendered_screen}"
@@ -1140,11 +1205,9 @@ mod tests {
         assert!(raw_screen.contains("[m: Raw]"), "{raw_screen}");
         assert!(raw_screen.contains("Markdown Source (Raw"), "{raw_screen}");
         assert!(raw_screen.contains("# Launch Plan"), "{raw_screen}");
-        assert!(
-            hitmap_raw
-                .region_of(HitTarget::Button(ButtonId::PreviewRenderToggle))
-                .is_some()
-        );
+        assert!(hitmap_raw
+            .region_of(HitTarget::Button(ButtonId::PreviewRenderToggle))
+            .is_some());
 
         // 3. Pressing `m` (`TogglePreviewRenderMode`) toggles back to Rendered
         dispatch(Action::TogglePreviewRenderMode, &mut app, &mut ui);
@@ -1202,7 +1265,10 @@ mod tests {
         let mut hitmap = HitMap::new();
         let html_screen = render_inspector_to_string(&app, &mut ui, &mut hitmap, 80, 24);
         assert!(html_screen.contains("[m: Rendered]"), "{html_screen}");
-        assert!(html_screen.contains("HTML Preview (Rendered"), "{html_screen}");
+        assert!(
+            html_screen.contains("HTML Preview (Rendered"),
+            "{html_screen}"
+        );
         assert!(html_screen.contains("Q4 & Review"), "{html_screen}");
         assert!(!html_screen.contains("evil()"), "{html_screen}");
         assert!(hitmap
@@ -1219,7 +1285,11 @@ mod tests {
         };
         app.current_items = vec![rs_item.clone()];
         app.active_selected_id = Some(rs_item.id.clone());
-        app.set_text_preview(rs_item.effective_drive_id(), &rs_item.id, "fn main() {}\n".into());
+        app.set_text_preview(
+            rs_item.effective_drive_id(),
+            &rs_item.id,
+            "fn main() {}\n".into(),
+        );
 
         let mut rs_hitmap = HitMap::new();
         let rs_screen = render_inspector_to_string(&app, &mut ui, &mut rs_hitmap, 80, 24);
@@ -1258,8 +1328,14 @@ mod tests {
 
         let mut hitmap = HitMap::new();
         let screen = render_inspector_to_string(&app, &mut ui, &mut hitmap, 100, 24);
-        assert!(screen.contains("⚡") && screen.contains("Interactive (v)]"), "{screen}");
-        assert!(screen.contains("🌐") && screen.contains("Serve (o)]"), "{screen}");
+        assert!(
+            screen.contains("⚡") && screen.contains("Interactive (v)]"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("🌐") && screen.contains("Serve (o)]"),
+            "{screen}"
+        );
         assert!(screen.contains("[m: Rendered]"), "{screen}");
         let interactive_rect = hitmap
             .region_of(HitTarget::Button(ButtonId::HtmlPreview))
@@ -1333,7 +1409,9 @@ mod tests {
         app.active_selected_id = Some(fake_png.id.clone());
         app.cache_raw_image(
             AppState::item_revision_key(&fake_png),
-            std::sync::Arc::from(b"<!DOCTYPE html><html><body><h1>Sign In</h1></body></html>".as_slice()),
+            std::sync::Arc::from(
+                b"<!DOCTYPE html><html><body><h1>Sign In</h1></body></html>".as_slice(),
+            ),
         );
         let key = app.modal_image_cache_key(&fake_png, 40, 20, 100, ui.graphics_caps);
         app.request_image_decode(
@@ -1451,63 +1529,190 @@ mod tests {
         }
 
         // Click Search -> opens Search overlay
-        let r = ui.hitmap.region_of(HitTarget::Button(ButtonId::Search)).unwrap();
-        dispatch(Action::Click { column: r.x + 1, row: r.y }, &mut app, &mut ui);
-        assert!(matches!(ui.overlays.last(), Some(crate::ui::overlays::Overlay::Search(_))));
+        let r = ui
+            .hitmap
+            .region_of(HitTarget::Button(ButtonId::Search))
+            .unwrap();
+        dispatch(
+            Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(crate::ui::overlays::Overlay::Search(_))
+        ));
         ui.pop_overlay();
 
         // Click CommandPalette -> opens CommandPalette overlay
-        let r = ui.hitmap.region_of(HitTarget::Button(ButtonId::CommandPalette)).unwrap();
-        dispatch(Action::Click { column: r.x + 1, row: r.y }, &mut app, &mut ui);
-        assert!(matches!(ui.overlays.last(), Some(crate::ui::overlays::Overlay::CommandPalette(_))));
+        let r = ui
+            .hitmap
+            .region_of(HitTarget::Button(ButtonId::CommandPalette))
+            .unwrap();
+        dispatch(
+            Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(crate::ui::overlays::Overlay::CommandPalette(_))
+        ));
         ui.pop_overlay();
 
         // Click NewFolder -> opens QuickInput overlay
-        let r = ui.hitmap.region_of(HitTarget::Button(ButtonId::NewFolder)).unwrap();
-        dispatch(Action::Click { column: r.x + 1, row: r.y }, &mut app, &mut ui);
-        assert!(matches!(ui.overlays.last(), Some(crate::ui::overlays::Overlay::QuickInput(_))));
+        let r = ui
+            .hitmap
+            .region_of(HitTarget::Button(ButtonId::NewFolder))
+            .unwrap();
+        dispatch(
+            Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(crate::ui::overlays::Overlay::QuickInput(_))
+        ));
         ui.pop_overlay();
 
         // Click RenameItem -> opens QuickInput overlay
-        let r = ui.hitmap.region_of(HitTarget::Button(ButtonId::RenameItem)).unwrap();
-        dispatch(Action::Click { column: r.x + 1, row: r.y }, &mut app, &mut ui);
-        assert!(matches!(ui.overlays.last(), Some(crate::ui::overlays::Overlay::QuickInput(_))));
+        let r = ui
+            .hitmap
+            .region_of(HitTarget::Button(ButtonId::RenameItem))
+            .unwrap();
+        dispatch(
+            Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(crate::ui::overlays::Overlay::QuickInput(_))
+        ));
         ui.pop_overlay();
 
         // Click DeleteItem -> opens Confirm overlay
-        let r = ui.hitmap.region_of(HitTarget::Button(ButtonId::DeleteItem)).unwrap();
-        dispatch(Action::Click { column: r.x + 1, row: r.y }, &mut app, &mut ui);
-        assert!(matches!(ui.overlays.last(), Some(crate::ui::overlays::Overlay::Confirm(_))));
+        let r = ui
+            .hitmap
+            .region_of(HitTarget::Button(ButtonId::DeleteItem))
+            .unwrap();
+        dispatch(
+            Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(crate::ui::overlays::Overlay::Confirm(_))
+        ));
         ui.pop_overlay();
 
         // Click UploadFile -> opens FilePicker overlay
-        let r = ui.hitmap.region_of(HitTarget::Button(ButtonId::UploadFile)).unwrap();
-        dispatch(Action::Click { column: r.x + 1, row: r.y }, &mut app, &mut ui);
-        assert!(matches!(ui.overlays.last(), Some(crate::ui::overlays::Overlay::FilePicker(_))));
+        let r = ui
+            .hitmap
+            .region_of(HitTarget::Button(ButtonId::UploadFile))
+            .unwrap();
+        dispatch(
+            Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(crate::ui::overlays::Overlay::FilePicker(_))
+        ));
         ui.pop_overlay();
 
         // Click LinksModal -> opens Links overlay
-        let r = ui.hitmap.region_of(HitTarget::Button(ButtonId::LinksModal)).unwrap();
-        dispatch(Action::Click { column: r.x + 1, row: r.y }, &mut app, &mut ui);
-        assert!(matches!(ui.overlays.last(), Some(crate::ui::overlays::Overlay::Links(_))));
+        let r = ui
+            .hitmap
+            .region_of(HitTarget::Button(ButtonId::LinksModal))
+            .unwrap();
+        dispatch(
+            Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(crate::ui::overlays::Overlay::Links(_))
+        ));
         ui.pop_overlay();
 
         // Click ImagePreview -> opens ImagePreview overlay
-        let r = ui.hitmap.region_of(HitTarget::Button(ButtonId::ImagePreview)).unwrap();
-        dispatch(Action::Click { column: r.x + 1, row: r.y }, &mut app, &mut ui);
-        assert!(matches!(ui.overlays.last(), Some(crate::ui::overlays::Overlay::ImagePreview(_))));
+        let r = ui
+            .hitmap
+            .region_of(HitTarget::Button(ButtonId::ImagePreview))
+            .unwrap();
+        dispatch(
+            Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(crate::ui::overlays::Overlay::ImagePreview(_))
+        ));
         ui.pop_overlay();
 
         // Click DensityToggle -> toggles density mode
         let prev_density = ui.density;
-        let r = ui.hitmap.region_of(HitTarget::Button(ButtonId::DensityToggle)).unwrap();
-        dispatch(Action::Click { column: r.x + 1, row: r.y }, &mut app, &mut ui);
+        let r = ui
+            .hitmap
+            .region_of(HitTarget::Button(ButtonId::DensityToggle))
+            .unwrap();
+        dispatch(
+            Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            &mut app,
+            &mut ui,
+        );
         assert_ne!(ui.density, prev_density);
 
         // Click Settings -> opens Settings overlay
-        let r = ui.hitmap.region_of(HitTarget::Button(ButtonId::Settings)).unwrap();
-        dispatch(Action::Click { column: r.x + 1, row: r.y }, &mut app, &mut ui);
-        assert!(matches!(ui.overlays.last(), Some(crate::ui::overlays::Overlay::Settings(_))));
+        let r = ui
+            .hitmap
+            .region_of(HitTarget::Button(ButtonId::Settings))
+            .unwrap();
+        dispatch(
+            Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(crate::ui::overlays::Overlay::Settings(_))
+        ));
         ui.pop_overlay();
     }
 
@@ -1560,7 +1765,10 @@ $$
         assert!(plain.contains("code"), "{plain}");
         assert!(plain.contains("Line2"), "{plain}");
 
-        assert!(!plain.contains("---"), "raw frontmatter --- leaked:\n{plain}");
+        assert!(
+            !plain.contains("---"),
+            "raw frontmatter --- leaked:\n{plain}"
+        );
         assert!(!plain.contains("<br"), "raw <br> leaked:\n{plain}");
         assert!(!plain.contains("<a href"), "raw <a href> leaked:\n{plain}");
         assert!(!plain.contains("$$"), "raw $$ leaked:\n{plain}");
@@ -1620,17 +1828,21 @@ $$
         assert!(screen.contains("│ +b"), "{screen}");
         assert!(screen.contains("Line2"), "{screen}");
         assert!(screen.contains("Footnote explanation body."), "{screen}");
-        assert!(!screen.contains("---"), "inspector leaked raw ---:\n{screen}");
-        assert!(!screen.contains("<br"), "inspector leaked raw <br>:\n{screen}");
-        assert!(!screen.contains("<a href"), "inspector leaked raw <a href>:\n{screen}");
+        assert!(
+            !screen.contains("---"),
+            "inspector leaked raw ---:\n{screen}"
+        );
+        assert!(
+            !screen.contains("<br"),
+            "inspector leaked raw <br>:\n{screen}"
+        );
+        assert!(
+            !screen.contains("<a href"),
+            "inspector leaked raw <a href>:\n{screen}"
+        );
     }
 
-    fn render_list_to_string(
-        app: &AppState,
-        ui: &mut UiState,
-        width: u16,
-        height: u16,
-    ) -> String {
+    fn render_list_to_string(app: &AppState, ui: &mut UiState, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
         let mut hitmap = HitMap::new();
         terminal
@@ -1801,9 +2013,7 @@ $$
         assert!(txt_norm.contains("line-500"), "{txt_screen}");
         assert!(!txt_norm.contains("line-501"), "{txt_screen}");
         assert!(
-            txt_norm.contains(
-                "… (100 more lines omitted — press 'o' or download for full file)"
-            ),
+            txt_norm.contains("… (100 more lines omitted — press 'o' or download for full file)"),
             "expected explicit omission banner for 600-line plain text:\n{txt_screen}"
         );
 
@@ -1817,11 +2027,7 @@ $$
         };
         app.current_items = vec![md_item.clone()];
         app.active_selected_id = Some(md_item.id.clone());
-        app.set_text_preview(
-            md_item.effective_drive_id(),
-            &md_item.id,
-            content_600,
-        );
+        app.set_text_preview(md_item.effective_drive_id(), &md_item.id, content_600);
         ui.render_markup = false;
         ui.inspector_scroll.offset = usize::MAX;
 
@@ -1831,9 +2037,7 @@ $$
         assert!(md_norm.contains("line-500"), "{md_screen}");
         assert!(!md_norm.contains("line-501"), "{md_screen}");
         assert!(
-            md_norm.contains(
-                "… (100 more lines omitted — press 'o' or download for full file)"
-            ),
+            md_norm.contains("… (100 more lines omitted — press 'o' or download for full file)"),
             "expected explicit omission banner for 600-line raw markdown:\n{md_screen}"
         );
 
@@ -1851,11 +2055,7 @@ $$
         };
         app.current_items = vec![exact_item.clone()];
         app.active_selected_id = Some(exact_item.id.clone());
-        app.set_text_preview(
-            exact_item.effective_drive_id(),
-            &exact_item.id,
-            content_500,
-        );
+        app.set_text_preview(exact_item.effective_drive_id(), &exact_item.id, content_500);
         ui.inspector_scroll.offset = usize::MAX;
 
         let mut exact_hitmap = HitMap::new();

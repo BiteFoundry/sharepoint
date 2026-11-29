@@ -67,7 +67,8 @@ fn parse_tail(tail: &str) -> Option<(String, String, bool)> {
     if let Some(name) = rest.strip_suffix(":/content") {
         Some((parent, name.to_string(), true))
     } else {
-        rest.strip_suffix(':').map(|name| (parent, name.to_string(), false))
+        rest.strip_suffix(':')
+            .map(|name| (parent, name.to_string(), false))
     }
 }
 
@@ -150,7 +151,9 @@ async fn start(mock: Mock) -> (GraphClient, tokio::task::JoinHandle<()>) {
         auth_mode: "access_token".to_string(),
     };
     let auth = AuthManager::from_tokens(cfg.clone(), tokens);
-    let graph = GraphClient::new(cfg, auth).unwrap().with_my_user_id("user-1");
+    let graph = GraphClient::new(cfg, auth)
+        .unwrap()
+        .with_my_user_id("user-1");
     (graph, server)
 }
 
@@ -173,7 +176,12 @@ fn with_conflict(behavior: ConflictBehavior) -> UploadOptions {
 #[tokio::test]
 async fn zero_byte_rename_does_not_overwrite_existing_file() {
     let mock = Mock {
-        files: Arc::new(Mutex::new(vec![file("item-orig", "root", "notes.txt", b"KEEP")])),
+        files: Arc::new(Mutex::new(vec![file(
+            "item-orig",
+            "root",
+            "notes.txt",
+            b"KEEP",
+        )])),
         ..Default::default()
     };
     let (graph, server) = start(mock.clone()).await;
@@ -202,7 +210,10 @@ async fn zero_byte_rename_does_not_overwrite_existing_file() {
     assert_eq!(files[1].name, "notes 1.txt");
     assert!(files[1].content.is_empty());
     let puts = mock.puts.lock().await.clone();
-    assert_eq!(puts, vec!["/v1.0/drives/drv/root:/notes%201.txt:/content".to_string()]);
+    assert_eq!(
+        puts,
+        vec!["/v1.0/drives/drv/root:/notes%201.txt:/content".to_string()]
+    );
     server.abort();
 }
 
@@ -258,7 +269,10 @@ async fn zero_byte_rename_skips_taken_candidates_in_a_folder() {
     let files = mock.files.lock().await.clone();
     assert_eq!(files[0].content, b"A");
     assert_eq!(files[1].content, b"B");
-    assert_eq!(files[2].content, b"other folder", "a same-named file elsewhere is untouched");
+    assert_eq!(
+        files[2].content, b"other folder",
+        "a same-named file elsewhere is untouched"
+    );
     assert_eq!(files.len(), 4);
     assert_eq!(files[3].parent, "folder-1");
     assert_eq!(mock.puts.lock().await.len(), 1);
@@ -270,7 +284,12 @@ async fn zero_byte_rename_errors_when_server_returns_existing_item() {
     // A server that answers the upload with the pre-existing item: that is not a rename
     // and must not be reported as one.
     let mock = Mock {
-        files: Arc::new(Mutex::new(vec![file("item-orig", "root", "notes.txt", b"KEEP")])),
+        files: Arc::new(Mutex::new(vec![file(
+            "item-orig",
+            "root",
+            "notes.txt",
+            b"KEEP",
+        )])),
         always_return_first: true,
         ..Default::default()
     };
@@ -296,7 +315,12 @@ async fn zero_byte_rename_errors_when_server_returns_existing_item() {
 #[tokio::test]
 async fn zero_byte_fail_still_rejected_up_front() {
     let mock = Mock {
-        files: Arc::new(Mutex::new(vec![file("item-orig", "root", "notes.txt", b"KEEP")])),
+        files: Arc::new(Mutex::new(vec![file(
+            "item-orig",
+            "root",
+            "notes.txt",
+            b"KEEP",
+        )])),
         ..Default::default()
     };
     let (graph, server) = start(mock.clone()).await;
@@ -313,7 +337,10 @@ async fn zero_byte_fail_still_rejected_up_front() {
         .await
         .unwrap_err();
     assert!(format!("{err:#}").contains("412"), "{err:#}");
-    assert!(mock.puts.lock().await.is_empty(), "fail must not upload anything");
+    assert!(
+        mock.puts.lock().await.is_empty(),
+        "fail must not upload anything"
+    );
     assert_eq!(mock.files.lock().await[0].content, b"KEEP");
 
     // On a free name `fail` uploads normally.
@@ -335,17 +362,28 @@ async fn zero_byte_fail_still_rejected_up_front() {
 #[tokio::test]
 async fn zero_byte_replace_url_unchanged() {
     let mock = Mock {
-        files: Arc::new(Mutex::new(vec![file("item-orig", "root", "notes.txt", b"OLD")])),
+        files: Arc::new(Mutex::new(vec![file(
+            "item-orig",
+            "root",
+            "notes.txt",
+            b"OLD",
+        )])),
         ..Default::default()
     };
     let (graph, server) = start(mock.clone()).await;
 
-    for options in [with_conflict(ConflictBehavior::Replace), UploadOptions::default()] {
+    for options in [
+        with_conflict(ConflictBehavior::Replace),
+        UploadOptions::default(),
+    ] {
         let replaced = graph
             .upload_bytes_with_options("drv", None, "notes.txt", Vec::new(), None, &options)
             .await
             .unwrap();
-        assert_eq!(replaced.id, "item-orig", "replace keeps targeting the existing file");
+        assert_eq!(
+            replaced.id, "item-orig",
+            "replace keeps targeting the existing file"
+        );
     }
     let puts = mock.puts.lock().await.clone();
     assert_eq!(

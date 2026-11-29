@@ -30,9 +30,7 @@ use sharepoint_cli::{
     config::{AppConfig, DensityMode, Persona, ThemePreset},
     graph::GraphClient,
     img_preview::{TerminalGraphicsCaps, TerminalImageProtocol},
-    models::{
-        DriveInfo, DriveItem, DriveItemVersion, PinnedTarget, SharePointSite, UserProfile,
-    },
+    models::{DriveInfo, DriveItem, DriveItemVersion, PinnedTarget, SharePointSite, UserProfile},
     storage::Storage,
     sync::{FocusTarget, SyncCommand, SyncController},
     ui::{
@@ -207,7 +205,12 @@ fn buffer_to_rows(buf: &Buffer) -> Value {
                 cur_text.push(ch);
             } else {
                 if let Some((fg, bg, flags)) = cur_style.take() {
-                    runs.push(json!([cur_text, color_to_json(fg), color_to_json(bg), flags]));
+                    runs.push(json!([
+                        cur_text,
+                        color_to_json(fg),
+                        color_to_json(bg),
+                        flags
+                    ]));
                     cur_text.clear();
                 }
                 cur_text.push(ch);
@@ -215,7 +218,12 @@ fn buffer_to_rows(buf: &Buffer) -> Value {
             }
         }
         if let Some((fg, bg, flags)) = cur_style {
-            runs.push(json!([cur_text, color_to_json(fg), color_to_json(bg), flags]));
+            runs.push(json!([
+                cur_text,
+                color_to_json(fg),
+                color_to_json(bg),
+                flags
+            ]));
         }
         rows.push(Value::Array(runs));
     }
@@ -359,7 +367,10 @@ fn projects_sub_items() -> Vec<DriveItem> {
             size: 3_640,
             is_folder: false,
             mime_type: Some("application/x-yaml".to_string()),
-            web_url: Some("https://acme.example/onedrive/Projects/Platform-v4/deploy-pipeline.yaml".to_string()),
+            web_url: Some(
+                "https://acme.example/onedrive/Projects/Platform-v4/deploy-pipeline.yaml"
+                    .to_string(),
+            ),
             last_modified_at: Some("2026-11-19T16:22:00Z".to_string()),
             last_modified_by: Some("Alex Chen".to_string()),
             shared_scope: Some("Organization (edit)".to_string()),
@@ -374,7 +385,9 @@ fn projects_sub_items() -> Vec<DriveItem> {
             size: 5_120,
             is_folder: false,
             mime_type: Some("text/markdown".to_string()),
-            web_url: Some("https://acme.example/onedrive/Projects/Platform-v4/README.md".to_string()),
+            web_url: Some(
+                "https://acme.example/onedrive/Projects/Platform-v4/README.md".to_string(),
+            ),
             last_modified_at: Some("2026-11-18T17:40:00Z".to_string()),
             last_modified_by: Some("Maya Patel".to_string()),
             ..Default::default()
@@ -388,7 +401,10 @@ fn projects_sub_items() -> Vec<DriveItem> {
             size: 14_920,
             is_folder: false,
             mime_type: Some("application/json".to_string()),
-            web_url: Some("https://acme.example/onedrive/Projects/Platform-v4/wal-benchmarks.json".to_string()),
+            web_url: Some(
+                "https://acme.example/onedrive/Projects/Platform-v4/wal-benchmarks.json"
+                    .to_string(),
+            ),
             last_modified_at: Some("2026-11-17T10:15:00Z".to_string()),
             last_modified_by: Some("Alex Chen".to_string()),
             ..Default::default()
@@ -435,7 +451,9 @@ fn sharepoint_eng_docs_items() -> Vec<DriveItem> {
             size: 8_640,
             is_folder: false,
             mime_type: Some("text/markdown".to_string()),
-            web_url: Some("https://acme.example/sites/engineering/Docs/api-gateway-rfc.md".to_string()),
+            web_url: Some(
+                "https://acme.example/sites/engineering/Docs/api-gateway-rfc.md".to_string(),
+            ),
             last_modified_at: Some("2026-11-19T16:35:00Z".to_string()),
             last_modified_by: Some("Maya Patel".to_string()),
             shared_scope: Some("Organization (edit)".to_string()),
@@ -450,7 +468,9 @@ fn sharepoint_eng_docs_items() -> Vec<DriveItem> {
             size: 1_840_200,
             is_folder: false,
             mime_type: Some("application/pdf".to_string()),
-            web_url: Some("https://acme.example/sites/engineering/Docs/security-audit-q4.pdf".to_string()),
+            web_url: Some(
+                "https://acme.example/sites/engineering/Docs/security-audit-q4.pdf".to_string(),
+            ),
             last_modified_at: Some("2026-11-17T13:10:00Z".to_string()),
             last_modified_by: Some("Samira Ortiz".to_string()),
             ..Default::default()
@@ -464,7 +484,9 @@ fn sharepoint_eng_docs_items() -> Vec<DriveItem> {
             size: 326_400,
             is_folder: false,
             mime_type: Some("image/png".to_string()),
-            web_url: Some("https://acme.example/sites/engineering/Docs/slo-dashboard.png".to_string()),
+            web_url: Some(
+                "https://acme.example/sites/engineering/Docs/slo-dashboard.png".to_string(),
+            ),
             last_modified_at: Some("2026-11-16T08:40:00Z".to_string()),
             last_modified_by: Some("Jordan Lee".to_string()),
             ..Default::default()
@@ -478,7 +500,9 @@ fn sharepoint_eng_docs_items() -> Vec<DriveItem> {
             size: 4_110,
             is_folder: false,
             mime_type: Some("application/toml".to_string()),
-            web_url: Some("https://acme.example/sites/engineering/Docs/terraform-modules.toml".to_string()),
+            web_url: Some(
+                "https://acme.example/sites/engineering/Docs/terraform-modules.toml".to_string(),
+            ),
             last_modified_at: Some("2026-11-14T16:05:00Z".to_string()),
             last_modified_by: Some("Alex Chen".to_string()),
             ..Default::default()
@@ -866,7 +890,8 @@ fn main() -> Result<()> {
     ui.overlays.clear();
 
     // Frame 5: Open Upload / File Picker overlay (Ctrl+F)
-    ui.overlays.push(Overlay::FilePicker(Box::new(build_demo_file_picker())));
+    ui.overlays
+        .push(Overlay::FilePicker(Box::new(build_demo_file_picker())));
     frames.push(capture_frame(
         &mut terminal,
         &mut app,
@@ -907,7 +932,8 @@ fn main() -> Result<()> {
     ui.overlays.clear();
 
     // Frame 8: Open Settings overlay (Ctrl+,)
-    ui.overlays.push(Overlay::Settings(SettingsState { selected: 3 }));
+    ui.overlays
+        .push(Overlay::Settings(SettingsState { selected: 3 }));
     frames.push(capture_frame(
         &mut terminal,
         &mut app,

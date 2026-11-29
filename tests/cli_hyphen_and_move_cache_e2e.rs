@@ -1,9 +1,4 @@
-use std::{
-    collections::HashMap,
-    path::Path,
-    process::Output,
-    sync::Arc,
-};
+use std::{collections::HashMap, path::Path, process::Output, sync::Arc};
 
 use axum::{
     body::Bytes,
@@ -194,7 +189,11 @@ struct MockApp {
 
 async fn start_mock_server(
     initial: MockDriveState,
-) -> (String, Arc<Mutex<MockDriveState>>, tokio::task::JoinHandle<()>) {
+) -> (
+    String,
+    Arc<Mutex<MockDriveState>>,
+    tokio::task::JoinHandle<()>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let base_url = format!("http://{addr}/v1.0");
@@ -765,9 +764,10 @@ async fn cli_hyphen_filenames_search_and_lists_negative_number_on_both_binaries(
 
     let od_exe = {
         let src = Path::new(env!("CARGO_BIN_EXE_sharepoint"));
-        let dst = tmp
-            .path()
-            .join(format!("bitefoundry-onedrive{}", std::env::consts::EXE_SUFFIX));
+        let dst = tmp.path().join(format!(
+            "bitefoundry-onedrive{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         if std::fs::hard_link(src, &dst).is_err() {
             std::fs::copy(src, &dst).unwrap();
         }
@@ -775,7 +775,11 @@ async fn cli_hyphen_filenames_search_and_lists_negative_number_on_both_binaries(
     };
 
     let binaries = [
-        ("sharepoint", Path::new(env!("CARGO_BIN_EXE_sharepoint")), DRIVE_SP),
+        (
+            "sharepoint",
+            Path::new(env!("CARGO_BIN_EXE_sharepoint")),
+            DRIVE_SP,
+        ),
         ("bitefoundry-onedrive", od_exe.as_path(), DRIVE_ME),
     ];
 
@@ -811,7 +815,10 @@ async fn cli_hyphen_filenames_search_and_lists_negative_number_on_both_binaries(
 
         // 1b. WI-7: mkdir -draft-notes -> info -draft-notes -> rm -draft-notes --yes
         let mk_draft = cli.run_json(&["mkdir", "-draft-notes", "--json"]).await;
-        assert_eq!(mk_draft["name"], "-draft-notes", "{label}: mkdir -draft-notes");
+        assert_eq!(
+            mk_draft["name"], "-draft-notes",
+            "{label}: mkdir -draft-notes"
+        );
         let info_draft = cli.run_json(&["info", "-draft-notes", "--json"]).await;
         assert_eq!(
             info_draft["item"]["id"], mk_draft["id"],
@@ -903,7 +910,14 @@ async fn cli_hyphen_filenames_search_and_lists_negative_number_on_both_binaries(
         );
 
         let remote_hits = cli
-            .run_json(&["search", "-report.md", "--drive", expected_drive, "--remote", "--json"])
+            .run_json(&[
+                "search",
+                "-report.md",
+                "--drive",
+                expected_drive,
+                "--remote",
+                "--json",
+            ])
             .await;
         assert!(
             remote_hits
@@ -991,9 +1005,7 @@ async fn cli_hyphen_filenames_search_and_lists_negative_number_on_both_binaries(
             .run_json(&["mv", "item-eq-target", "--name=--dry-run", "--json"])
             .await;
         assert_eq!(mv_eq["name"], "--dry-run");
-        let mk_sep = cli
-            .run_json(&["mkdir", "--json", "--", "--dry-run"])
-            .await;
+        let mk_sep = cli.run_json(&["mkdir", "--json", "--", "--dry-run"]).await;
         assert_eq!(mk_sep["name"], "--dry-run");
 
         // 8. Missing values, real flags, unknown long flags, and --help perform 0 Graph requests.
@@ -1059,10 +1071,12 @@ async fn cli_hyphen_filenames_search_and_lists_negative_number_on_both_binaries(
 
         // 9. WI-7: mv with neither --name nor --parent fails with exit 1 and 0 Graph requests.
         let reqs_before_noop_mv = state.lock().await.requests.len();
-        let noop_mv = cli
-            .run(&["mv", "item-rename-target", "--json"])
-            .await;
-        assert_eq!(noop_mv.status.code(), Some(1), "{label}: mv without --name/--parent must exit 1");
+        let noop_mv = cli.run(&["mv", "item-rename-target", "--json"]).await;
+        assert_eq!(
+            noop_mv.status.code(),
+            Some(1),
+            "{label}: mv without --name/--parent must exit 1"
+        );
         assert!(
             String::from_utf8_lossy(&noop_mv.stderr)
                 .contains("Must specify at least a new name or a destination parent folder ID."),
@@ -1204,7 +1218,9 @@ async fn cli_folder_rename_and_parent_move_preserve_child_ids_and_offline_reads(
     assert_eq!(deep_info["item"]["id"], "item-archive-deep");
     assert_eq!(deep_info["item"]["parent_path"], "/Renamed/Nested");
 
-    let renamed_ls = cli.run_json(&["ls", "/Renamed", "--offline", "--json"]).await;
+    let renamed_ls = cli
+        .run_json(&["ls", "/Renamed", "--offline", "--json"])
+        .await;
     let renamed_ids: Vec<&str> = renamed_ls["items"]
         .as_array()
         .unwrap()
@@ -1223,9 +1239,14 @@ async fn cli_folder_rename_and_parent_move_preserve_child_ids_and_offline_reads(
     let old_info = cli
         .run_json_or_err(&["info", "/Archive/plan.md", "--offline", "--json"])
         .await;
-    assert!(old_info.is_err(), "old path /Archive/plan.md must not resolve offline");
+    assert!(
+        old_info.is_err(),
+        "old path /Archive/plan.md must not resolve offline"
+    );
 
-    let old_ls = cli.run_json(&["ls", "/Archive", "--offline", "--json"]).await;
+    let old_ls = cli
+        .run_json(&["ls", "/Archive", "--offline", "--json"])
+        .await;
     assert!(
         old_ls["items"].as_array().unwrap().is_empty(),
         "old folder /Archive must have 0 offline children"
@@ -1271,7 +1292,9 @@ async fn cli_folder_rename_and_parent_move_preserve_child_ids_and_offline_reads(
     assert_eq!(box_note_info["item"]["id"], "item-box-note");
     assert_eq!(box_note_info["item"]["parent_path"], "/NewArea/Box");
 
-    let new_area_ls = cli.run_json(&["ls", "/NewArea", "--offline", "--json"]).await;
+    let new_area_ls = cli
+        .run_json(&["ls", "/NewArea", "--offline", "--json"])
+        .await;
     assert_eq!(new_area_ls["items"].as_array().unwrap().len(), 1);
     assert_eq!(new_area_ls["items"][0]["id"], "fld-box");
 
@@ -1281,7 +1304,9 @@ async fn cli_folder_rename_and_parent_move_preserve_child_ids_and_offline_reads(
     assert_eq!(new_box_ls["items"].as_array().unwrap().len(), 1);
     assert_eq!(new_box_ls["items"][0]["id"], "item-box-note");
 
-    let old_area_ls = cli.run_json(&["ls", "/OldArea", "--offline", "--json"]).await;
+    let old_area_ls = cli
+        .run_json(&["ls", "/OldArea", "--offline", "--json"])
+        .await;
     assert!(
         old_area_ls["items"].as_array().unwrap().is_empty(),
         "old parent /OldArea must no longer list moved folder Box"
@@ -1364,7 +1389,9 @@ async fn cli_folder_rename_and_parent_move_preserve_child_ids_and_offline_reads(
         !root_ids.contains(&"fld-archive"),
         "moved folder /Renamed must no longer appear in root offline listing: {root_ids:?}"
     );
-    let old_renamed_ls = cli.run_json(&["ls", "/Renamed", "--offline", "--json"]).await;
+    let old_renamed_ls = cli
+        .run_json(&["ls", "/Renamed", "--offline", "--json"])
+        .await;
     assert!(old_renamed_ls["items"].as_array().unwrap().is_empty());
 
     assert_eq!(
@@ -1499,7 +1526,9 @@ async fn regression_sharepoint_sp_13_nested_folder_batch_and_uncached_http_renam
                 .is_none(),
             "parent_first={parent_first}: old path /Alpha/Beta/deep.md must not exist"
         );
-        let fts_hits = storage.search_items("Beta-New", Some(DRIVE_ME), 20).unwrap();
+        let fts_hits = storage
+            .search_items("Beta-New", Some(DRIVE_ME), 20)
+            .unwrap();
         assert!(
             fts_hits.iter().any(|h| h.item.id == "item-deep"),
             "parent_first={parent_first}: FTS search for Beta-New must include deep.md"

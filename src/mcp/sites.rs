@@ -49,7 +49,16 @@ pub(super) async fn list_sites(
     let offline = args.bool("offline");
     let sites = map_graph_err(
         graph,
-        cli::fetch_sites(graph, storage, search.as_deref(), limit, false, offline, false).await,
+        cli::fetch_sites(
+            graph,
+            storage,
+            search.as_deref(),
+            limit,
+            false,
+            offline,
+            false,
+        )
+        .await,
     )
     .await?;
     Ok(json!({ "sites": sites }))

@@ -551,7 +551,10 @@ pub fn build_router_with(
         .route("/shared", get(handle_shared))
         .route("/search", get(handle_search))
         .route("/download", post(handle_download))
-        .layer(middleware::from_fn_with_state(state.clone(), auth_middleware));
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth_middleware,
+        ));
 
     // Layer order (outermost first): Host guard -> CORS -> routes (`/v1` adds the key
     // check). The Host guard therefore covers `/health`, `/openapi.yaml` and preflights,
@@ -636,7 +639,11 @@ pub async fn run(
     };
     eprintln!(
         "  auth: {auth_line}; local paths (local_path / dir): {}",
-        if allow_local_paths { "enabled" } else { "disabled" }
+        if allow_local_paths {
+            "enabled"
+        } else {
+            "disabled"
+        }
     );
     if let (Some(key), true) = (api_key.as_deref(), generated_key) {
         eprintln!("  No --api-key given: generated a random key for this run (shown once).");
@@ -672,11 +679,7 @@ async fn host_guard_middleware(
     }
 }
 
-async fn auth_middleware(
-    State(state): State<Arc<AppState>>,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn auth_middleware(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
     if let Some(expected) = state.api_key.as_deref() {
         let provided = req
             .headers()
@@ -685,8 +688,11 @@ async fn auth_middleware(
             .and_then(|v| v.strip_prefix("Bearer "))
             .map(str::trim);
         if provided != Some(expected) {
-            return ApiError::new(StatusCode::UNAUTHORIZED, "Invalid or missing Bearer API key")
-                .into_response();
+            return ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "Invalid or missing Bearer API key",
+            )
+            .into_response();
         }
     }
     next.run(req).await
@@ -807,7 +813,8 @@ async fn handle_get_item(
         q.offline,
     )
     .await?;
-    let item = resolver::resolve_item(&state.graph, &state.storage, &drive.id, &id, q.offline).await?;
+    let item =
+        resolver::resolve_item(&state.graph, &state.storage, &drive.id, &id, q.offline).await?;
     Ok(Json(json!({ "item": item })))
 }
 
@@ -836,7 +843,9 @@ async fn handle_item_children(
         false,
     )
     .await?;
-    Ok(Json(json!({ "drive_id": drive.id, "parent_id": id, "items": items })))
+    Ok(Json(
+        json!({ "drive_id": drive.id, "parent_id": id, "items": items }),
+    ))
 }
 
 async fn handle_item_content(
@@ -893,7 +902,9 @@ async fn handle_item_versions(
     )
     .await?;
     let versions = state.graph.list_item_versions(&drive.id, &id).await?;
-    Ok(Json(json!({ "drive_id": drive.id, "item_id": id, "versions": versions })))
+    Ok(Json(
+        json!({ "drive_id": drive.id, "item_id": id, "versions": versions }),
+    ))
 }
 
 async fn handle_create_folder(
@@ -931,7 +942,10 @@ async fn handle_upload(
 ) -> Result<Json<Value>, ApiError> {
     // Checked before anything is resolved: a refused request makes no Graph call.
     if !state.allow_local_paths
-        && body.local_path.as_deref().is_some_and(|p| !p.trim().is_empty())
+        && body
+            .local_path
+            .as_deref()
+            .is_some_and(|p| !p.trim().is_empty())
     {
         return Err(ApiError::forbidden(LOCAL_PATH_UPLOAD_DISABLED));
     }
@@ -947,11 +961,18 @@ async fn handle_upload(
     )
     .await?;
     let explicit_conflict = match body.conflict_behavior.as_deref() {
-        Some(raw) => Some(ConflictBehavior::parse_str(raw).map_err(|e| ApiError::bad_request(e.to_string()))?),
+        Some(raw) => Some(
+            ConflictBehavior::parse_str(raw).map_err(|e| ApiError::bad_request(e.to_string()))?,
+        ),
         None => None,
     };
 
-    let uploaded = if let Some(lp) = body.local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let uploaded = if let Some(lp) = body
+        .local_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let path = PathBuf::from(lp);
         let storage_for_opts = state.storage.clone();
         let drive_id_for_opts = drive.id.clone();
@@ -973,7 +994,12 @@ async fn handle_upload(
         })
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        if let Some(id) = body.item_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(id) = body
+            .item_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             if if_match.is_none() && opts.target_item_id.as_deref() != Some(id) {
                 opts.if_match = None;
                 opts.expected_c_tag = None;
@@ -993,7 +1019,12 @@ async fn handle_upload(
         let storage_for_base = state.storage.clone();
         let item_for_base = item.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            cli::refresh_download_baseline_after_upload(&storage_for_base, &path, &item_for_base, &opts);
+            cli::refresh_download_baseline_after_upload(
+                &storage_for_base,
+                &path,
+                &item_for_base,
+                &opts,
+            );
         })
         .await;
         item
@@ -1014,7 +1045,14 @@ async fn handle_upload(
         };
         state
             .graph
-            .upload_bytes_with_options(&drive.id, body.parent_id.as_deref(), name, bytes, None, &opts)
+            .upload_bytes_with_options(
+                &drive.id,
+                body.parent_id.as_deref(),
+                name,
+                bytes,
+                None,
+                &opts,
+            )
             .await?
     } else if let Some(text) = body.content_text {
         let name = body
@@ -1103,7 +1141,9 @@ async fn handle_delete_item(
         let _ = storage.delete_drive_item(&did, &iid);
     })
     .await;
-    Ok(Json(json!({ "ok": true, "deleted": true, "drive_id": drive.id, "item_id": id })))
+    Ok(Json(
+        json!({ "ok": true, "deleted": true, "drive_id": drive.id, "item_id": id }),
+    ))
 }
 
 async fn handle_share_item(
@@ -1239,7 +1279,8 @@ async fn handle_download(
         false,
     )
     .await?;
-    let item = resolver::resolve_item(&state.graph, &state.storage, &drive.id, target, false).await?;
+    let item =
+        resolver::resolve_item(&state.graph, &state.storage, &drive.id, target, false).await?;
     let dest_dir = cli::normalize_download_dir(&state.config, body.dir.as_deref());
     let downloaded = state
         .graph
@@ -1323,23 +1364,41 @@ mod tests {
             normalize_cors_origin("https://app.example.com:8443/").unwrap(),
             "https://app.example.com:8443"
         );
-        for bad in ["*", "app.example.com", "ftp://app.example.com", "https://app.example.com/x", "https://u:p@app.example.com"] {
+        for bad in [
+            "*",
+            "app.example.com",
+            "ftp://app.example.com",
+            "https://app.example.com/x",
+            "https://u:p@app.example.com",
+        ] {
             assert!(normalize_cors_origin(bad).is_err(), "must reject {bad:?}");
         }
 
         let allowed = vec![normalize_cors_origin("https://app.example.com").unwrap()];
         assert!(matches_extra_origin("https://app.example.com", &allowed));
         assert!(matches_extra_origin("https://APP.example.com", &allowed));
-        assert!(!matches_extra_origin("https://app.example.com.evil.com", &allowed));
+        assert!(!matches_extra_origin(
+            "https://app.example.com.evil.com",
+            &allowed
+        ));
         assert!(!matches_extra_origin("http://app.example.com", &allowed));
-        assert!(!matches_extra_origin("https://app.example.com:444", &allowed));
-        assert!(!matches_extra_origin("https://app.example.com@evil.com", &allowed));
+        assert!(!matches_extra_origin(
+            "https://app.example.com:444",
+            &allowed
+        ));
+        assert!(!matches_extra_origin(
+            "https://app.example.com@evil.com",
+            &allowed
+        ));
         assert!(!matches_extra_origin("https://app.example.com", &[]));
     }
 
     #[test]
     fn host_header_parsing_and_allow_list() {
-        assert_eq!(host_without_port("127.0.0.1:8790").as_deref(), Some("127.0.0.1"));
+        assert_eq!(
+            host_without_port("127.0.0.1:8790").as_deref(),
+            Some("127.0.0.1")
+        );
         assert_eq!(host_without_port("LocalHost").as_deref(), Some("localhost"));
         assert_eq!(host_without_port("[::1]:8790").as_deref(), Some("::1"));
         assert_eq!(host_without_port("[::1]").as_deref(), Some("::1"));
@@ -1350,7 +1409,13 @@ mod tests {
         assert_eq!(host_without_port("user@localhost"), None);
 
         let none: Vec<String> = Vec::new();
-        for ok in ["localhost", "localhost:8790", "127.0.0.1:8790", "[::1]:8790", "LOCALHOST:1"] {
+        for ok in [
+            "localhost",
+            "localhost:8790",
+            "127.0.0.1:8790",
+            "[::1]:8790",
+            "LOCALHOST:1",
+        ] {
             assert!(is_allowed_host(ok, &none), "must accept {ok:?}");
         }
         for bad in [
@@ -1364,7 +1429,10 @@ mod tests {
         ] {
             assert!(!is_allowed_host(bad, &none), "must reject {bad:?}");
         }
-        let extra = allowed_hosts_for("127.0.0.1".parse().unwrap(), &["Files.Corp.Example:443".to_string()]);
+        let extra = allowed_hosts_for(
+            "127.0.0.1".parse().unwrap(),
+            &["Files.Corp.Example:443".to_string()],
+        );
         assert_eq!(extra, vec!["files.corp.example".to_string()]);
         assert!(is_allowed_host("files.corp.example:8790", &extra));
         assert!(!is_allowed_host("attacker.example", &extra));
@@ -1588,7 +1656,8 @@ mod tests {
 
     #[tokio::test]
     async fn http_health_and_openapi_return_200_with_expected_contract() {
-        let srv = spawn_test_server(Storage::open_in_memory().unwrap(), RouterPolicy::default()).await;
+        let srv =
+            spawn_test_server(Storage::open_in_memory().unwrap(), RouterPolicy::default()).await;
         let client = reqwest::Client::new();
 
         let health_resp = client
@@ -1678,7 +1747,10 @@ mod tests {
         let client = reqwest::Client::new();
 
         let resp = client
-            .get(format!("{}/v1/sites?offline=true&search=Engineering", srv.base_url))
+            .get(format!(
+                "{}/v1/sites?offline=true&search=Engineering",
+                srv.base_url
+            ))
             .send()
             .await
             .unwrap();
@@ -1705,7 +1777,10 @@ mod tests {
         assert_eq!(all_body["drives"].as_array().unwrap().len(), 2);
 
         let scoped_resp = client
-            .get(format!("{}/v1/drives?offline=true&site=site-eng", srv.base_url))
+            .get(format!(
+                "{}/v1/drives?offline=true&site=site-eng",
+                srv.base_url
+            ))
             .send()
             .await
             .unwrap();
@@ -1722,7 +1797,10 @@ mod tests {
         let client = reqwest::Client::new();
 
         let resp = client
-            .get(format!("{}/v1/search?q=Architecture&remote=false", srv.base_url))
+            .get(format!(
+                "{}/v1/search?q=Architecture&remote=false",
+                srv.base_url
+            ))
             .send()
             .await
             .unwrap();
@@ -1766,7 +1844,8 @@ mod tests {
 
     #[tokio::test]
     async fn http_foreign_host_returns_403_and_foreign_origin_is_not_granted_cors() {
-        let srv = spawn_test_server(Storage::open_in_memory().unwrap(), RouterPolicy::default()).await;
+        let srv =
+            spawn_test_server(Storage::open_in_memory().unwrap(), RouterPolicy::default()).await;
         let client = reqwest::Client::new();
         let port = srv.base_url.rsplit(':').next().unwrap();
 
@@ -1778,7 +1857,10 @@ mod tests {
             .unwrap();
         assert_eq!(bad_host.status(), StatusCode::FORBIDDEN);
         let body: Value = bad_host.json().await.unwrap();
-        assert!(body["error"].as_str().unwrap().contains("Host header not allowed"));
+        assert!(body["error"]
+            .as_str()
+            .unwrap()
+            .contains("Host header not allowed"));
 
         let foreign_origin = client
             .get(format!("{}/health", srv.base_url))
@@ -1787,7 +1869,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(foreign_origin.status(), StatusCode::OK);
-        assert!(foreign_origin.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+        assert!(foreign_origin
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none());
 
         let local_origin = client
             .get(format!("{}/health", srv.base_url))
@@ -1807,7 +1892,8 @@ mod tests {
 
     #[tokio::test]
     async fn http_unknown_routes_return_404() {
-        let srv = spawn_test_server(Storage::open_in_memory().unwrap(), RouterPolicy::default()).await;
+        let srv =
+            spawn_test_server(Storage::open_in_memory().unwrap(), RouterPolicy::default()).await;
         let client = reqwest::Client::new();
 
         for path in ["/does-not-exist", "/v1/does-not-exist"] {

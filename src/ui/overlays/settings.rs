@@ -39,7 +39,10 @@ impl SettingsState {
             ("Left sidebar", toggle(ui.show_nav_rail)),
             ("Inline image previews", toggle(ui.inline_images)),
             ("Rendered MD/HTML preview", toggle(ui.render_markup)),
-            ("Image protocol", ui.graphics_caps.protocol.label().to_string()),
+            (
+                "Image protocol",
+                ui.graphics_caps.protocol.label().to_string(),
+            ),
             ("List density", ui.density.label().to_string()),
             ("Color theme", ui.theme_preset.label().to_string()),
             (
@@ -48,7 +51,10 @@ impl SettingsState {
             ),
             ("Keyboard shortcuts", "View help".to_string()),
             ("Graph URL", app.config.graph_base_url.clone()),
-            ("Config file", config::config_file_path().to_string_lossy().to_string()),
+            (
+                "Config file",
+                config::config_file_path().to_string_lossy().to_string(),
+            ),
         ]
     }
 
@@ -120,12 +126,8 @@ impl SettingsState {
         if visible > 0 {
             let active_sel = self.selected.min(rows.len() - 1);
             let skip = active_sel.saturating_sub(visible.saturating_sub(1));
-            for (vis_row, (index, (label, value))) in rows
-                .iter()
-                .enumerate()
-                .skip(skip)
-                .take(visible)
-                .enumerate()
+            for (vis_row, (index, (label, value))) in
+                rows.iter().enumerate().skip(skip).take(visible).enumerate()
             {
                 let y = inner.y + vis_row as u16;
                 let selected = index == active_sel;

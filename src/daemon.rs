@@ -462,8 +462,9 @@ fn write_secret_file_atomic(path: &Path, data: &[u8]) -> Result<()> {
             .with_context(|| format!("Failed to write temporary state file: {}", tmp.display()))?;
         file.sync_all()
             .with_context(|| format!("Failed to sync temporary state file: {}", tmp.display()))?;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
-            .with_context(|| format!("Failed to set permissions on state file: {}", tmp.display()))?;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).with_context(|| {
+            format!("Failed to set permissions on state file: {}", tmp.display())
+        })?;
     }
 
     #[cfg(not(unix))]
@@ -482,13 +483,16 @@ fn write_secret_file_atomic(path: &Path, data: &[u8]) -> Result<()> {
 
     if let Err(err) = fs::rename(&tmp, path) {
         if path.exists() {
-            fs::remove_file(path)
-                .with_context(|| format!("Failed to replace existing state file: {}", path.display()))?;
-            fs::rename(&tmp, path)
-                .with_context(|| format!("Failed to atomically save state file: {}", path.display()))?;
+            fs::remove_file(path).with_context(|| {
+                format!("Failed to replace existing state file: {}", path.display())
+            })?;
+            fs::rename(&tmp, path).with_context(|| {
+                format!("Failed to atomically save state file: {}", path.display())
+            })?;
         } else {
             let _ = fs::remove_file(&tmp);
-            return Err(err).with_context(|| format!("Failed to save state file: {}", path.display()));
+            return Err(err)
+                .with_context(|| format!("Failed to save state file: {}", path.display()));
         }
     }
     Ok(())
@@ -585,7 +589,9 @@ fn select_unix_socket_path_with_xdg(config_dir: &Path, xdg_runtime_dir: Option<&
         }
     }
 
-    PathBuf::from(format!("/tmp/sharepoint-cli-{short_hash}/sharepoint-daemon.sock"))
+    PathBuf::from(format!(
+        "/tmp/sharepoint-cli-{short_hash}/sharepoint-daemon.sock"
+    ))
 }
 
 #[cfg(unix)]
@@ -695,11 +701,10 @@ async fn connect_ipc(transport: &str, endpoint: &str, timeout: Duration) -> Resu
         }
         #[cfg(unix)]
         "unix" => {
-            let stream =
-                tokio::time::timeout(timeout, tokio::net::UnixStream::connect(endpoint))
-                    .await
-                    .context("Unix socket connection timed out")?
-                    .context("Unix socket connection failed")?;
+            let stream = tokio::time::timeout(timeout, tokio::net::UnixStream::connect(endpoint))
+                .await
+                .context("Unix socket connection timed out")?
+                .context("Unix socket connection failed")?;
             Ok(IpcStream::Unix(stream))
         }
         "tcp" => {
@@ -835,11 +840,18 @@ fn is_daemon_alive_fast_at(paths: &DaemonPaths, expected_user_id: Option<&str>) 
     match info.transport.as_str() {
         #[cfg(windows)]
         "pipe" => {
-            if !info.endpoint.starts_with(r"\\.\pipe\sharepoint-cli-daemon-") {
+            if !info
+                .endpoint
+                .starts_with(r"\\.\pipe\sharepoint-cli-daemon-")
+            {
                 cleanup_stale_files(paths, Some(&info));
                 return false;
             }
-            match OpenOptions::new().read(true).write(true).open(&info.endpoint) {
+            match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&info.endpoint)
+            {
                 Ok(_) => true,
                 Err(err) if err.raw_os_error() == Some(231) => true, // ERROR_PIPE_BUSY
                 Err(_) => {
@@ -1151,12 +1163,8 @@ async fn run_daemon_inner(
     enable_signals: bool,
 ) -> Result<()> {
     let (engine_event_tx, engine_event_rx) = mpsc::unbounded_channel::<CoreEvent>();
-    let sync_ctrl = sync::spawn_sync_engine(
-        cfg,
-        graph.clone(),
-        storage.clone(),
-        engine_event_tx.clone(),
-    );
+    let sync_ctrl =
+        sync::spawn_sync_engine(cfg, graph.clone(), storage.clone(), engine_event_tx.clone());
 
     if run_bootstrap {
         let boot_graph = graph;
@@ -1191,8 +1199,7 @@ async fn run_initial_bootstrap(
     match sync::bootstrap_sharepoint(&graph, &storage).await {
         Ok(()) => {
             let st_sites = storage.clone();
-            if let Ok(Ok(sites)) =
-                tokio::task::spawn_blocking(move || st_sites.list_sites()).await
+            if let Ok(Ok(sites)) = tokio::task::spawn_blocking(move || st_sites.list_sites()).await
             {
                 let _ = event_tx.send(CoreEvent::SitesUpdated(sites));
             }
@@ -1726,13 +1733,11 @@ mod tests {
             "focus must be cleared when last TUI client detaches"
         );
 
-        assert!(nudge_daemon_at(
-            &harness.paths,
-            Some(SyncCommand::SyncSites),
-            None,
-        )
-        .await
-        .unwrap());
+        assert!(
+            nudge_daemon_at(&harness.paths, Some(SyncCommand::SyncSites), None,)
+                .await
+                .unwrap()
+        );
         let nudged = tokio::time::timeout(Duration::from_secs(1), harness.nudge_rx.recv())
             .await
             .unwrap()
@@ -1809,7 +1814,12 @@ mod tests {
         .await;
         assert!(dup_res.is_ok());
 
-        assert!(query_daemon_status_at(&harness.paths).await.unwrap().running);
+        assert!(
+            query_daemon_status_at(&harness.paths)
+                .await
+                .unwrap()
+                .running
+        );
 
         assert!(stop_daemon_at(&harness.paths).await.unwrap());
         harness.wait_exit().await.unwrap();
@@ -1867,11 +1877,17 @@ mod tests {
         let valid = b"{\"ok\":true}\n{\"ok\":false}\n";
         let mut valid_reader = BufReader::new(std::io::Cursor::new(valid));
         assert_eq!(
-            read_limited_line(&mut valid_reader).await.unwrap().as_deref(),
+            read_limited_line(&mut valid_reader)
+                .await
+                .unwrap()
+                .as_deref(),
             Some("{\"ok\":true}")
         );
         assert_eq!(
-            read_limited_line(&mut valid_reader).await.unwrap().as_deref(),
+            read_limited_line(&mut valid_reader)
+                .await
+                .unwrap()
+                .as_deref(),
             Some("{\"ok\":false}")
         );
         assert_eq!(read_limited_line(&mut valid_reader).await.unwrap(), None);
@@ -1909,7 +1925,9 @@ mod tests {
         let tmp_sock = select_unix_socket_path_with_xdg(&profile_a, None);
         assert_eq!(
             tmp_sock,
-            PathBuf::from(format!("/tmp/sharepoint-cli-{hash_a}/sharepoint-daemon.sock"))
+            PathBuf::from(format!(
+                "/tmp/sharepoint-cli-{hash_a}/sharepoint-daemon.sock"
+            ))
         );
 
         // Non-canonical equivalent path (trailing `.`) produces the same hash.

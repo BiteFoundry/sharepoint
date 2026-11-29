@@ -17,6 +17,7 @@ use tokio::{
 };
 
 use super::state::MAX_RAW_IMAGE_ENTRIES;
+use super::*;
 use crate::config::ImageProtocolPreference;
 use crate::img_preview;
 use crate::img_preview::TerminalImageProtocol;
@@ -30,7 +31,6 @@ use crate::sync::FOLDER_PAGE_SIZE;
 use crate::sync::MAX_FOLDER_ITEMS;
 use crate::ui::keymap::Keymap;
 use crate::ui::overlays::Overlay;
-use super::*;
 use crate::{
     auth::{AuthManager, StoredTokens},
     config::{AppConfig, Persona},
@@ -73,7 +73,15 @@ fn test_app_and_ui_with_base_url(
     let sync_ctrl = SyncController::from_channels(focus_tx, nudge_tx);
     let (ui_tx, ui_rx) = mpsc::unbounded_channel::<UiMsg>();
     let ui = UiState::from_config(&cfg);
-    let app = AppState::new(cfg, Persona::SharePoint, auth, graph, storage, sync_ctrl, ui_tx);
+    let app = AppState::new(
+        cfg,
+        Persona::SharePoint,
+        auth,
+        graph,
+        storage,
+        sync_ctrl,
+        ui_tx,
+    );
     (app, ui, ui_rx)
 }
 
@@ -111,7 +119,14 @@ async fn folder_truncation_follows_events_and_resets_on_navigation() {
     assert!(app.truncation_hint().is_none());
 
     let page: Vec<DriveItem> = (0..200)
-        .map(|i| make_text_file("d1", &format!("it-{i}"), &format!("f-{i:03}.txt"), "text/plain"))
+        .map(|i| {
+            make_text_file(
+                "d1",
+                &format!("it-{i}"),
+                &format!("f-{i:03}.txt"),
+                "text/plain",
+            )
+        })
         .collect();
     app.apply_core_event(
         CoreEvent::FolderItemsUpdated {
@@ -204,7 +219,11 @@ async fn load_more_raises_limit_and_resets_on_navigation() {
         label: "Docs".into(),
     };
     app.navigate_to_active_folder(&mut ui);
-    assert_eq!(folder_requests(), vec![None], "the first page uses the default limit");
+    assert_eq!(
+        folder_requests(),
+        vec![None],
+        "the first page uses the default limit"
+    );
     assert_eq!(focus_rx.borrow().active_limit, None);
 
     // Nothing is cut short yet: the key does nothing.
@@ -213,7 +232,14 @@ async fn load_more_raises_limit_and_resets_on_navigation() {
     assert!(folder_requests().is_empty());
 
     let page: Vec<DriveItem> = (0..200)
-        .map(|i| make_text_file("d1", &format!("it-{i}"), &format!("f-{i:03}.txt"), "text/plain"))
+        .map(|i| {
+            make_text_file(
+                "d1",
+                &format!("it-{i}"),
+                &format!("f-{i:03}.txt"),
+                "text/plain",
+            )
+        })
         .collect();
     let truncated_page = |items: Vec<DriveItem>| CoreEvent::FolderItemsUpdated {
         drive_id: "d1".into(),
@@ -247,7 +273,10 @@ async fn load_more_raises_limit_and_resets_on_navigation() {
     app.folder_item_limit = MAX_FOLDER_ITEMS - 100;
     let _ = folder_requests();
     dispatch(Action::LoadMoreItems, &mut app, &mut ui);
-    assert_eq!(app.folder_item_limit, MAX_FOLDER_ITEMS, "the limit stops at the ceiling");
+    assert_eq!(
+        app.folder_item_limit, MAX_FOLDER_ITEMS,
+        "the limit stops at the ceiling"
+    );
     assert_eq!(folder_requests(), vec![Some(MAX_FOLDER_ITEMS)]);
     dispatch(Action::LoadMoreItems, &mut app, &mut ui);
     assert_eq!(app.folder_item_limit, MAX_FOLDER_ITEMS);
@@ -279,11 +308,24 @@ async fn ui_pref_updates_never_include_image_protocol() {
     let ui_only = UiState::from_config(&AppConfig::default());
     assert_eq!(
         keys(&ui_pref_updates(&ui_only, false)),
-        ["notify", "show_nav_rail", "inline_images", "density", "theme"]
+        [
+            "notify",
+            "show_nav_rail",
+            "inline_images",
+            "density",
+            "theme"
+        ]
     );
     assert_eq!(
         keys(&ui_pref_updates(&ui_only, true)),
-        ["notify", "show_nav_rail", "inline_images", "density", "theme", "render_markup"]
+        [
+            "notify",
+            "show_nav_rail",
+            "inline_images",
+            "density",
+            "theme",
+            "render_markup"
+        ]
     );
 
     // The same through the real actions, against a config file of our own.
@@ -291,15 +333,12 @@ async fn ui_pref_updates_never_include_image_protocol() {
     let _clean = crate::config::EnvVarGuard::clear_auth_env();
     let dir = tempfile::tempdir().unwrap();
     let dir_str = dir.path().to_string_lossy().into_owned();
-    let _env = crate::config::EnvVarGuard::set(&[(
-        "SHAREPOINT_CONFIG_DIR",
-        Some(dir_str.as_str()),
-    )]);
+    let _env =
+        crate::config::EnvVarGuard::set(&[("SHAREPOINT_CONFIG_DIR", Some(dir_str.as_str()))]);
     let path = crate::config::config_file_path();
     assert!(path.starts_with(dir.path()));
-    let read = || -> toml::Table {
-        toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
-    };
+    let read =
+        || -> toml::Table { toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap() };
 
     let (mut app, mut ui, mut ui_rx) = test_app_and_ui_with_base_url(None);
     ui.graphics_caps.protocol = TerminalImageProtocol::Kitty; // what a probe would find
@@ -384,7 +423,10 @@ async fn hd_overlay_decodes_current_cached_image_and_cycles() {
         image::RgbaImage::from_pixel(width, 4, image::Rgba([80, 90, 100, 255]))
             .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
-        app.cache_raw_image(AppState::item_revision_key(&item), Arc::from(png.into_inner()));
+        app.cache_raw_image(
+            AppState::item_revision_key(&item),
+            Arc::from(png.into_inner()),
+        );
         app.current_items.push(item);
     }
     app.active_selected_id = Some("a.png".into());
@@ -899,8 +941,8 @@ async fn explicit_html_overlay_and_browser_serve_use_requested_file_after_select
 
 #[tokio::test]
 async fn external_edit_same_id_refreshes_tui_text_html_image_and_versions() {
-    use std::io::Cursor;
     use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+    use std::io::Cursor;
 
     fn make_png(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
         let mut out = Vec::new();
@@ -932,7 +974,8 @@ async fn external_edit_same_id_refreshes_tui_text_html_image_and_versions() {
         .route(
             "/v1.0/drives/{drive_id}/items/{item_id}/content",
             get(
-                |State(s): State<RevisionServer>, Path((drive_id, item_id)): Path<(String, String)>| async move {
+                |State(s): State<RevisionServer>,
+                 Path((drive_id, item_id)): Path<(String, String)>| async move {
                     let ver = s.version.load(Ordering::SeqCst);
                     match item_id.as_str() {
                         "item-doc" => {
@@ -1039,7 +1082,10 @@ async fn external_edit_same_id_refreshes_tui_text_html_image_and_versions() {
         }
         app.apply_ui_msg(msg, &mut ui);
     }
-    assert_eq!(app.text_preview_for(&doc_v1), Some("# Doc v1\nBody revision 1\n"));
+    assert_eq!(
+        app.text_preview_for(&doc_v1),
+        Some("# Doc v1\nBody revision 1\n")
+    );
     let screen_v1 = draw_inspector_frame(&app, &mut ui);
     assert!(screen_v1.contains("Doc v1"), "{screen_v1}");
 
@@ -1083,10 +1129,16 @@ async fn external_edit_same_id_refreshes_tui_text_html_image_and_versions() {
         app.apply_ui_msg(msg, &mut ui);
     }
     assert_eq!(st.doc_hits.load(Ordering::SeqCst), 2);
-    assert_eq!(app.text_preview_for(&doc_v2), Some("# Doc v2\nBody revision 2\n"));
+    assert_eq!(
+        app.text_preview_for(&doc_v2),
+        Some("# Doc v2\nBody revision 2\n")
+    );
     let screen_v2 = draw_inspector_frame(&app, &mut ui);
     assert!(screen_v2.contains("Doc v2"), "{screen_v2}");
-    assert!(screen_v2.contains("v2.0"), "inspector must show refreshed v2.0 version:\n{screen_v2}");
+    assert!(
+        screen_v2.contains("v2.0"),
+        "inspector must show refreshed v2.0 version:\n{screen_v2}"
+    );
 
     // 2. HTML file: load v2 (reset to v1 first), open overlay, then bump to v2 -> overlay updates
     st.version.store(1, Ordering::SeqCst);
@@ -1264,7 +1316,8 @@ async fn view_preservation_across_recent_shared_myfiles_sites_update_and_retired
         site_name: Some("Engineering Hub".into()),
         ..Default::default()
     };
-    app.site_drives.insert("site-eng".into(), vec![sp_drive.clone()]);
+    app.site_drives
+        .insert("site-eng".into(), vec![sp_drive.clone()]);
 
     // 1. Even if MyDrive root items arrived first, initial DrivesUpdated switches SharePoint persona once to first library
     app.current_items = vec![DriveItem {
@@ -1438,11 +1491,7 @@ async fn view_preservation_across_recent_shared_myfiles_sites_update_and_retired
         .unwrap();
     let buf = terminal.backend().buffer();
     let screen: String = (0..20)
-        .map(|y| {
-            (0..100)
-                .map(|x| buf[(x, y)].symbol())
-                .collect::<String>()
-        })
+        .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n");
     assert!(screen.contains("Shared with Me unavailable"), "{screen}");
@@ -1605,7 +1654,14 @@ async fn sequence_guards_ignore_stale_search_virtual_list_and_smaller_folder_pol
     };
     app.navigate_to_active_folder(&mut ui);
     let page400: Vec<DriveItem> = (0..400)
-        .map(|i| make_text_file("d1", &format!("f-{i}"), &format!("f-{i:03}.txt"), "text/plain"))
+        .map(|i| {
+            make_text_file(
+                "d1",
+                &format!("f-{i}"),
+                &format!("f-{i:03}.txt"),
+                "text/plain",
+            )
+        })
         .collect();
     app.folder_item_limit = 400;
     app.apply_core_event(
@@ -1620,7 +1676,14 @@ async fn sequence_guards_ignore_stale_search_virtual_list_and_smaller_folder_pol
     assert_eq!(app.current_items.len(), 400);
 
     let stale200: Vec<DriveItem> = (0..200)
-        .map(|i| make_text_file("d1", &format!("f-{i}"), &format!("f-{i:03}.txt"), "text/plain"))
+        .map(|i| {
+            make_text_file(
+                "d1",
+                &format!("f-{i}"),
+                &format!("f-{i:03}.txt"),
+                "text/plain",
+            )
+        })
         .collect();
     app.apply_core_event(
         CoreEvent::FolderItemsUpdated {
@@ -1778,7 +1841,9 @@ async fn refresh_all_avoids_virtual_list_re_fetch_and_recovers_inspector_on_erro
         cmds.push(cmd);
     }
     assert!(cmds.iter().any(|c| matches!(c, SyncCommand::RefreshAll)));
-    assert!(!cmds.iter().any(|c| matches!(c, SyncCommand::SyncFolder { .. })));
+    assert!(!cmds
+        .iter()
+        .any(|c| matches!(c, SyncCommand::SyncFolder { .. })));
 
     // When SyncError arrives, loading_folder clears and inspector fetch is re-requested (not stuck on Loading...).
     let tkey = AppState::text_preview_inflight_key("d1", "rec-doc");
@@ -1872,10 +1937,7 @@ async fn folder_created_and_item_uploaded_render_immediately_without_loading_bla
     );
     assert!(!app.loading_folder);
     assert_eq!(app.active_selected_id.as_deref(), Some("doc-up"));
-    assert_eq!(
-        app.text_preview_for(&uploaded_md),
-        Some("# Local Draft\n")
-    );
+    assert_eq!(app.text_preview_for(&uploaded_md), Some("# Local Draft\n"));
     let screen = draw_inspector_frame(&app, &mut ui);
     assert!(screen.contains("Local Draft"), "{screen}");
 

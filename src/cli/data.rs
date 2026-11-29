@@ -51,9 +51,7 @@ pub async fn fetch_sites(
     offline: bool,
     cached: bool,
 ) -> Result<Vec<SharePointSite>> {
-    let clean_search = search
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != "*");
+    let clean_search = search.map(str::trim).filter(|s| !s.is_empty() && *s != "*");
     if !refresh && (offline || cached) {
         let local = storage.list_sites()?;
         let filtered: Vec<SharePointSite> = if let Some(q) = clean_search {
@@ -117,9 +115,11 @@ pub async fn fetch_drives(
     offline: bool,
     cached: bool,
 ) -> Result<Vec<DriveInfo>> {
-    Ok(discover_drives(graph, storage, site_query, refresh, offline, cached)
-        .await?
-        .drives)
+    Ok(
+        discover_drives(graph, storage, site_query, refresh, offline, cached)
+            .await?
+            .drives,
+    )
 }
 
 pub async fn discover_drives(
@@ -238,11 +238,11 @@ pub async fn fetch_folder_items(
     offline: bool,
     cached: bool,
 ) -> Result<Vec<DriveItem>> {
-    Ok(
-        fetch_folder_listing(graph, storage, drive_id, path_or_id, limit, refresh, offline, cached)
-            .await?
-            .items,
+    Ok(fetch_folder_listing(
+        graph, storage, drive_id, path_or_id, limit, refresh, offline, cached,
     )
+    .await?
+    .items)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -604,7 +604,8 @@ pub async fn search_items_combined(
     }
 
     if results.len() < limit {
-        let local_items = storage.search_items(query, drive_id, limit.saturating_add(seen.len()))?;
+        let local_items =
+            storage.search_items(query, drive_id, limit.saturating_add(seen.len()))?;
         for hit in local_items {
             if results.len() >= limit {
                 break;

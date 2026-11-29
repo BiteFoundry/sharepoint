@@ -115,18 +115,8 @@ pub struct LoginOptions {
 #[derive(Clone, Default)]
 struct ExternalTokenCache {
     env_token: Option<(String, StoredTokens)>,
-    file_token: Option<(
-        PathBuf,
-        Option<std::time::SystemTime>,
-        u64,
-        StoredTokens,
-    )>,
-    shared_file_token: Option<(
-        PathBuf,
-        Option<std::time::SystemTime>,
-        u64,
-        StoredTokens,
-    )>,
+    file_token: Option<(PathBuf, Option<std::time::SystemTime>, u64, StoredTokens)>,
+    shared_file_token: Option<(PathBuf, Option<std::time::SystemTime>, u64, StoredTokens)>,
 }
 
 #[derive(Clone)]
@@ -461,9 +451,11 @@ impl AuthManager {
             None
         };
 
-        let file_tok = self
-            .resolve_legacy_teams_config_dir()
-            .and_then(|dir| load_tokens_from_path(&dir.join("credentials.json")).ok().flatten());
+        let file_tok = self.resolve_legacy_teams_config_dir().and_then(|dir| {
+            load_tokens_from_path(&dir.join("credentials.json"))
+                .ok()
+                .flatten()
+        });
 
         match (keyring_tok, file_tok) {
             (Some(kr), Some(fl)) => {
@@ -527,7 +519,8 @@ impl AuthManager {
             return Some(shared_file);
         }
         if let Some(mut teams_tok) = self.load_legacy_teams_stored_tokens() {
-            if !teams_tok.is_expired_soon(0) && token_has_sharepoint_scopes(&teams_tok.access_token) {
+            if !teams_tok.is_expired_soon(0) && token_has_sharepoint_scopes(&teams_tok.access_token)
+            {
                 teams_tok.auth_mode = "shared_teams_session".to_string();
                 return Some(teams_tok);
             }
@@ -659,7 +652,8 @@ impl AuthManager {
         // or lacks SharePoint/OneDrive scopes, as long as it has a refresh_token we can silently exchange.
         if self.config.share_m365_auth {
             if let Some(teams_tok) = self.load_legacy_teams_stored_tokens() {
-                if !teams_tok.is_expired_soon(90) && token_has_sharepoint_scopes(&teams_tok.access_token)
+                if !teams_tok.is_expired_soon(90)
+                    && token_has_sharepoint_scopes(&teams_tok.access_token)
                 {
                     return Ok(teams_tok.access_token);
                 }
@@ -700,7 +694,11 @@ impl AuthManager {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| anyhow!("Shared Microsoft 365 session has no refresh token. Run 'sharepoint login'."))?;
+            .ok_or_else(|| {
+                anyhow!(
+                    "Shared Microsoft 365 session has no refresh token. Run 'sharepoint login'."
+                )
+            })?;
 
         let token_url = self.token_endpoint(&teams_tok.tenant_id);
         let scope = self.effective_scopes_string();
@@ -920,7 +918,9 @@ impl AuthManager {
                     return Ok(cur.clone());
                 }
             }
-            let refreshed = self.run_external_refresh_cmd(current.as_ref(), false).await?;
+            let refreshed = self
+                .run_external_refresh_cmd(current.as_ref(), false)
+                .await?;
             if refreshed.access_token == failed_access_token {
                 bail!("External token refresh returned the same rejected token.");
             }
@@ -959,7 +959,8 @@ impl AuthManager {
                 }
             }
         }
-        self.refresh_oauth_serialized(Some(failed_access_token), None).await
+        self.refresh_oauth_serialized(Some(failed_access_token), None)
+            .await
     }
 
     async fn run_external_refresh_cmd(
@@ -1238,7 +1239,11 @@ impl AuthManager {
         let status = res.status();
         let body_text = res.text().await.unwrap_or_default();
         if !status.is_success() {
-            bail!("Failed to start Device Code flow ({}): {}", status, body_text);
+            bail!(
+                "Failed to start Device Code flow ({}): {}",
+                status,
+                body_text
+            );
         }
         let dc: DeviceCodeResponse =
             serde_json::from_str(&body_text).context("Failed to parse Device Code response")?;
@@ -1338,7 +1343,9 @@ impl AuthManager {
         let bind_port = preferred_port.unwrap_or(0);
         let listener = TcpListener::bind(("127.0.0.1", bind_port))
             .await
-            .with_context(|| format!("Failed to bind local callback port (127.0.0.1:{bind_port})"))?;
+            .with_context(|| {
+                format!("Failed to bind local callback port (127.0.0.1:{bind_port})")
+            })?;
         let actual_port = listener.local_addr()?.port();
         let redirect_uri = format!("http://localhost:{actual_port}");
         let scope = self.effective_scopes_string();
@@ -1776,9 +1783,7 @@ fn should_open_browser_with_env(
         return true;
     }
     let has_non_empty = |v: Option<&str>| v.map(|s| !s.trim().is_empty()).unwrap_or(false);
-    has_non_empty(display)
-        || has_non_empty(wayland_display)
-        || has_non_empty(wsl_distro_name)
+    has_non_empty(display) || has_non_empty(wayland_display) || has_non_empty(wsl_distro_name)
 }
 
 fn should_open_browser() -> bool {
@@ -1996,10 +2001,7 @@ fn contains_http_403_token(s: &str) -> bool {
 
 /// Converts a raw Graph 403 / insufficient-privileges error into an actionable English explanation with SharePoint/OneDrive scope context.
 pub fn explain_graph_permission_error(err_msg: &str, access_token: Option<&str>) -> Option<String> {
-    let detail = err_msg
-        .split_once("): ")
-        .map(|(_, d)| d)
-        .unwrap_or(err_msg);
+    let detail = err_msg.split_once("): ").map(|(_, d)| d).unwrap_or(err_msg);
     let lower = detail.to_ascii_lowercase();
     let looks_forbidden = contains_http_403_token(&lower)
         || lower.contains("forbidden")
@@ -2335,7 +2337,10 @@ fn read_external_token_file_with_mode(
     parse_external_token_str(&raw, auth_mode, config, &path.display().to_string())
 }
 
-async fn execute_external_refresh_shell(cmd_str: &str, token_file: Option<&Path>) -> Result<String> {
+async fn execute_external_refresh_shell(
+    cmd_str: &str,
+    token_file: Option<&Path>,
+) -> Result<String> {
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt;
@@ -2455,12 +2460,9 @@ async fn accept_pkce_callback(listener: &TcpListener, expected_state: &str) -> R
         let parsed = match Url::parse(&format!("http://localhost{target}")) {
             Ok(u) => u,
             Err(_) => {
-                let _ = write_http_response(
-                    &mut socket,
-                    "400 Bad Request",
-                    "<h1>Invalid request</h1>",
-                )
-                .await;
+                let _ =
+                    write_http_response(&mut socket, "400 Bad Request", "<h1>Invalid request</h1>")
+                        .await;
                 continue;
             }
         };
@@ -2473,10 +2475,7 @@ async fn accept_pkce_callback(listener: &TcpListener, expected_state: &str) -> R
         let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
 
         if let Some(err) = params.get("error") {
-            let desc = params
-                .get("error_description")
-                .cloned()
-                .unwrap_or_default();
+            let desc = params.get("error_description").cloned().unwrap_or_default();
             let html = format!(
                 "<!doctype html><html><body style=\"font-family:sans-serif;padding:2rem\"><h2>Login Failed</h2><p>{}: {}</p></body></html>",
                 html_escape(err),
@@ -3019,8 +3018,10 @@ mod tests {
         let token_path = dir.path().join("access_token");
         let now = chrono::Utc::now().timestamp();
 
-        let soon_jwt =
-            make_test_jwt_with_encoder(&serde_json::json!({ "exp": now + 60, "oid": "u-1" }), false);
+        let soon_jwt = make_test_jwt_with_encoder(
+            &serde_json::json!({ "exp": now + 60, "oid": "u-1" }),
+            false,
+        );
         let fresh_jwt = make_test_jwt_with_encoder(
             &serde_json::json!({ "exp": now + 3600, "oid": "u-1" }),
             false,
@@ -3090,7 +3091,9 @@ mod tests {
         let mgr_file = AuthManager::new(cfg.clone()).unwrap();
         assert!(!mgr_file.is_refreshable().await);
         let msg_file = mgr_file.valid_access_token().await.unwrap_err().to_string();
-        assert!(msg_file.contains("Token expired (exp:") && msg_file.contains("auth_mode=token_file"));
+        assert!(
+            msg_file.contains("Token expired (exp:") && msg_file.contains("auth_mode=token_file")
+        );
 
         let env_tok = env_access_token_from_str(&expired_jwt, &AppConfig::default()).unwrap();
         assert_eq!(env_tok.auth_mode, "env_token");
@@ -3143,8 +3146,14 @@ mod tests {
         assert!(diag_ro.can_read_files);
         assert!(!diag_ro.can_write_files);
         assert!(!diag_ro.can_read_sites);
-        assert!(diag_ro.warnings.iter().any(|w| w.contains("Files.ReadWrite")));
-        assert!(diag_ro.warnings.iter().any(|w| w.contains("Sites.Read.All")));
+        assert!(diag_ro
+            .warnings
+            .iter()
+            .any(|w| w.contains("Files.ReadWrite")));
+        assert!(diag_ro
+            .warnings
+            .iter()
+            .any(|w| w.contains("Sites.Read.All")));
 
         let full_jwt = make_test_jwt_with_encoder(
             &serde_json::json!({
@@ -3308,7 +3317,11 @@ mod tests {
         (dir, teams_dir, sp_cred_path, sp_jwt)
     }
 
-    fn auth_manager_for_sharing(share: bool, sp_cred_path: PathBuf, teams_dir: PathBuf) -> AuthManager {
+    fn auth_manager_for_sharing(
+        share: bool,
+        sp_cred_path: PathBuf,
+        teams_dir: PathBuf,
+    ) -> AuthManager {
         let cfg = AppConfig {
             share_m365_auth: share,
             // Nothing listens here: a refresh that reaches OAuth fails fast instead of
@@ -3343,7 +3356,10 @@ mod tests {
 
         // Control: with the default (sharing on) the same setup hands out the Teams token.
         let enabled = auth_manager_for_sharing(true, sp_cred_path, teams_dir);
-        let tok = enabled.refresh_now().await.expect("shared token when sharing is on");
+        let tok = enabled
+            .refresh_now()
+            .await
+            .expect("shared token when sharing is on");
         assert_eq!(tok.access_token, sp_jwt);
         assert_eq!(tok.auth_mode, "shared_teams_token_file");
     }
@@ -3545,9 +3561,10 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 
-        let server_task = tokio::spawn(async move {
-            accept_pkce_callback(&listener, "expected-state-123").await
-        });
+        let server_task =
+            tokio::spawn(
+                async move { accept_pkce_callback(&listener, "expected-state-123").await },
+            );
 
         let client = reqwest::Client::new();
         let stray1 = client

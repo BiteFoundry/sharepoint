@@ -14,12 +14,14 @@ use crossterm::event::{
     DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
     Event as CrosstermEvent, KeyEventKind,
 };
-use crossterm::{execute, queue};
+use crossterm::event::{
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement, BeginSynchronizedUpdate,
     EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
 };
-use crossterm::event::{KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+use crossterm::{execute, queue};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::Terminal;
@@ -28,9 +30,7 @@ use tokio::sync::mpsc;
 use crate::auth::AuthManager;
 use crate::config::{AppConfig, ImageProtocolPreference, Persona};
 use crate::graph::GraphClient;
-use crate::img_preview::{
-    self, ActivePixelGraphic, TerminalGraphicsCaps, TerminalImageProtocol,
-};
+use crate::img_preview::{self, ActivePixelGraphic, TerminalGraphicsCaps, TerminalImageProtocol};
 use crate::models::CoreEvent;
 use crate::storage::Storage;
 use crate::sync::{self, SyncCommand};
@@ -491,7 +491,12 @@ impl TerminalGuard {
         )?;
         #[cfg(windows)]
         {
-            execute!(stdout, EnterAlternateScreen, EnableMouseCapture, EnableFocusChange)?;
+            execute!(
+                stdout,
+                EnterAlternateScreen,
+                EnableMouseCapture,
+                EnableFocusChange
+            )?;
             write_vt_mouse_enable(&mut stdout)?;
         }
         let keyboard_enhanced = if supports_keyboard_enhancement().unwrap_or(false) {
@@ -515,7 +520,8 @@ impl TerminalGuard {
 
         // One frame is assembled in a 64 KiB buffer and written in a single flush, instead of
         // one console write per cell run.
-        let backend = CrosstermBackend::new(BufWriter::with_capacity(TERMINAL_WRITE_BUFFER, stdout));
+        let backend =
+            CrosstermBackend::new(BufWriter::with_capacity(TERMINAL_WRITE_BUFFER, stdout));
         let mut terminal = Terminal::new(backend)?;
         terminal.hide_cursor()?;
         terminal.clear()?;
@@ -555,7 +561,12 @@ impl TerminalGuard {
         #[cfg(windows)]
         {
             let _ = write_vt_mouse_disable(&mut stdout);
-            let _ = execute!(stdout, DisableFocusChange, DisableMouseCapture, LeaveAlternateScreen);
+            let _ = execute!(
+                stdout,
+                DisableFocusChange,
+                DisableMouseCapture,
+                LeaveAlternateScreen
+            );
         }
         let _ = disable_raw_mode();
         #[cfg(windows)]
@@ -594,7 +605,12 @@ fn install_panic_hook(keyboard_enhanced: bool, orig_conin_mode: Option<u32>) {
         #[cfg(windows)]
         {
             let _ = write_vt_mouse_disable(&mut stdout);
-            let _ = execute!(stdout, DisableFocusChange, DisableMouseCapture, LeaveAlternateScreen);
+            let _ = execute!(
+                stdout,
+                DisableFocusChange,
+                DisableMouseCapture,
+                LeaveAlternateScreen
+            );
         }
         let _ = disable_raw_mode();
         #[cfg(windows)]
@@ -811,18 +827,20 @@ fn draw_frame(
                     continue;
                 };
                 if let Some((sx, sy, vw, vh)) = crop {
-                    rendered.viewport_pixel_dims(sx, sy, vw, vh).map(|(dw, dh)| {
-                        (
-                            rendered.protocol,
-                            dw,
-                            dh,
-                            rendered.pixel_payload.as_ref().map_or(0, String::len),
-                            DeferredPixelPayload::Cached {
-                                base_key: base_key.to_string(),
-                                crop: Some((sx, sy, vw, vh)),
-                            },
-                        )
-                    })
+                    rendered
+                        .viewport_pixel_dims(sx, sy, vw, vh)
+                        .map(|(dw, dh)| {
+                            (
+                                rendered.protocol,
+                                dw,
+                                dh,
+                                rendered.pixel_payload.as_ref().map_or(0, String::len),
+                                DeferredPixelPayload::Cached {
+                                    base_key: base_key.to_string(),
+                                    crop: Some((sx, sy, vw, vh)),
+                                },
+                            )
+                        })
                 } else {
                     rendered.pixel_payload.as_deref().map(|p| {
                         (
@@ -981,7 +999,8 @@ mod tests {
 
         let key = CrosstermEvent::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         tx.send(ReaderMsg::Event(key.clone())).unwrap();
-        tx.send(ReaderMsg::Event(CrosstermEvent::Resize(100, 40))).unwrap();
+        tx.send(ReaderMsg::Event(CrosstermEvent::Resize(100, 40)))
+            .unwrap();
         tx.send(ReaderMsg::Eof).unwrap();
 
         async fn next(r: &mut TerminalEventReader) -> Option<CrosstermEvent> {
@@ -990,7 +1009,10 @@ mod tests {
                 .expect("recv blocked")
         }
         assert_eq!(next(&mut reader).await, Some(key));
-        assert_eq!(next(&mut reader).await, Some(CrosstermEvent::Resize(100, 40)));
+        assert_eq!(
+            next(&mut reader).await,
+            Some(CrosstermEvent::Resize(100, 40))
+        );
         assert_eq!(next(&mut reader).await, None, "Eof ends the event loop");
     }
 

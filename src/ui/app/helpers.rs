@@ -60,7 +60,10 @@ fn pref_value<T: serde::Serialize>(value: T) -> toml::Value {
 ///
 /// `image_protocol` is never among them: what the UI holds is the probe's answer for this
 /// terminal, not a choice. `render_markup` is included only once the user has toggled it.
-pub fn ui_pref_updates(ui: &UiState, render_markup_user_set: bool) -> Vec<(&'static str, toml::Value)> {
+pub fn ui_pref_updates(
+    ui: &UiState,
+    render_markup_user_set: bool,
+) -> Vec<(&'static str, toml::Value)> {
     let mut updates = vec![
         ("notify", pref_value(ui.notify)),
         ("show_nav_rail", pref_value(ui.show_nav_rail)),
@@ -89,12 +92,9 @@ pub fn copy_text_to_clipboard(text: &str) -> anyhow::Result<()> {
 pub(super) fn read_clipboard_png_bytes() -> anyhow::Result<Vec<u8>> {
     let mut cb = arboard::Clipboard::new()?;
     let img = cb.get_image()?;
-    let rgba = image::RgbaImage::from_raw(
-        img.width as u32,
-        img.height as u32,
-        img.bytes.into_owned(),
-    )
-    .ok_or_else(|| anyhow::anyhow!("Invalid RGBA clipboard image buffer"))?;
+    let rgba =
+        image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
+            .ok_or_else(|| anyhow::anyhow!("Invalid RGBA clipboard image buffer"))?;
     let mut out = Vec::new();
     let dyn_img = image::DynamicImage::ImageRgba8(rgba);
     dyn_img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)?;

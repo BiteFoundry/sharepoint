@@ -301,14 +301,20 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
         Action::ToggleDensity => {
             ui.density = ui.density.toggle();
             app.save_ui_prefs(ui);
-            ui.toast(format!("List density: {}", ui.density.label()), ToastKind::Info);
+            ui.toast(
+                format!("List density: {}", ui.density.label()),
+                ToastKind::Info,
+            );
         }
         Action::CycleTheme => {
             ui.theme_preset = ui.theme_preset.next();
             ui.theme = Theme::detect(ui.theme_preset);
             app.rendered_images.clear();
             app.save_ui_prefs(ui);
-            ui.toast(format!("Theme: {}", ui.theme_preset.label()), ToastKind::Info);
+            ui.toast(
+                format!("Theme: {}", ui.theme_preset.label()),
+                ToastKind::Info,
+            );
             if matches!(ui.overlays.last(), Some(Overlay::ImagePreview(_))) {
                 return dispatch_workspace(Action::LoadPreviewImage, app, ui);
             } else {
@@ -318,7 +324,10 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
         Action::CycleSortMode => {
             app.sort_mode = app.sort_mode.next();
             app.reconcile_selection_after_items_update(ui);
-            ui.toast(format!("Sorted by {}", app.sort_mode.label()), ToastKind::Info);
+            ui.toast(
+                format!("Sorted by {}", app.sort_mode.label()),
+                ToastKind::Info,
+            );
         }
         Action::ShowDownloadDir => {
             ui.toast(
@@ -570,7 +579,10 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
         Action::DownloadSelected => {
             if let Some(item) = app.active_item() {
                 if item.is_folder {
-                    ui.toast("Cannot download a folder; open it and select a file", ToastKind::Warning);
+                    ui.toast(
+                        "Cannot download a folder; open it and select a file",
+                        ToastKind::Warning,
+                    );
                 } else {
                     spawn_download_item(app, &item);
                     ui.toast(format!("Downloading {}...", item.name), ToastKind::Info);
@@ -582,7 +594,10 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
         }
         Action::UploadLocalFile(local_path) => {
             let Some(drive_id) = app.active_drive_id() else {
-                ui.toast("Select a drive or folder before uploading", ToastKind::Warning);
+                ui.toast(
+                    "Select a drive or folder before uploading",
+                    ToastKind::Warning,
+                );
                 return false;
             };
             let parent_id = app.active_parent_id();
@@ -678,7 +693,10 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
             let storage = app.storage.clone();
             let tx = app.ui_tx.clone();
             tokio::spawn(async move {
-                match graph.create_folder(&drive_id, parent_id.as_deref(), &name).await {
+                match graph
+                    .create_folder(&drive_id, parent_id.as_deref(), &name)
+                    .await
+                {
                     Ok(folder) => {
                         let _ = storage.upsert_drive_items(std::slice::from_ref(&folder));
                         let _ = tx.send(UiMsg::FolderCreated { folder, parent_id });
@@ -736,8 +754,8 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
                                     storage.get_drive_item(&raw_did, &raw_iid)
                                 {
                                     shortcut.name = updated.name.clone();
-                                    let _ = storage
-                                        .upsert_drive_items(std::slice::from_ref(&shortcut));
+                                    let _ =
+                                        storage.upsert_drive_items(std::slice::from_ref(&shortcut));
                                 }
                             }
                         }
@@ -818,7 +836,10 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
                 let did = item.effective_drive_id().to_string();
                 let iid = item.effective_item_id().to_string();
                 let item_id = item.id.clone();
-                ui.toast(format!("Creating share link for {}...", item.name), ToastKind::Info);
+                ui.toast(
+                    format!("Creating share link for {}...", item.name),
+                    ToastKind::Info,
+                );
                 tokio::spawn(async move {
                     match graph
                         .create_share_link(&did, &iid, "view", "organization", None)
@@ -909,7 +930,9 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
             }
             let items = app.sorted_visible_items();
             let active_id = app.active_item().map(|i| i.id);
-            if let Some(overlay) = ImagePreviewOverlay::from_folder_items(&items, active_id.as_deref()) {
+            if let Some(overlay) =
+                ImagePreviewOverlay::from_folder_items(&items, active_id.as_deref())
+            {
                 ui.push_overlay(Overlay::ImagePreview(overlay));
                 return dispatch_workspace(Action::LoadPreviewImage, app, ui);
             } else {
@@ -931,7 +954,10 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
                         .with_source(item.effective_drive_id(), item.content_revision()),
                 )));
             } else {
-                ui.toast(format!("Loading interactive HTML: {}...", item.name), ToastKind::Info);
+                ui.toast(
+                    format!("Loading interactive HTML: {}...", item.name),
+                    ToastKind::Info,
+                );
                 app.spawn_shared_text_fetch(&item, true);
             }
         }
@@ -961,7 +987,10 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
             let iid = item.effective_item_id().to_string();
             let dl = item.download_url.clone();
             let title = item.name.clone();
-            ui.toast(format!("Preparing local server for {}...", item.name), ToastKind::Info);
+            ui.toast(
+                format!("Preparing local server for {}...", item.name),
+                ToastKind::Info,
+            );
             tokio::spawn(async move {
                 match graph
                     .download_item_bytes(&did, &iid, dl.as_deref(), DEFAULT_TEXT_PREVIEW_MAX_BYTES)
@@ -1018,7 +1047,8 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
                         fit.zoom_pct,
                         ui.graphics_caps,
                     );
-                    let bg_rgb = crate::img_preview::color_to_rgb(ui.theme.bg_elevated, (18, 20, 26));
+                    let bg_rgb =
+                        crate::img_preview::color_to_rgb(ui.theme.bg_elevated, (18, 20, 26));
                     app.request_image_decode(&cur, key, fit, bg_rgb, ui.graphics_caps);
                 }
             }
@@ -1170,7 +1200,10 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
                 );
             }
             LoadMoreOutcome::NothingMore => {
-                ui.toast("Every item in this folder is already loaded", ToastKind::Info);
+                ui.toast(
+                    "Every item in this folder is already loaded",
+                    ToastKind::Info,
+                );
             }
         },
 
@@ -1182,8 +1215,12 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
             OverlayKind::FilePicker => ui.push_overlay(Overlay::file_picker()),
             OverlayKind::Help => ui.push_overlay(Overlay::help()),
             OverlayKind::Links => return dispatch_workspace(Action::OpenLinkExtractor, app, ui),
-            OverlayKind::ImagePreview => return dispatch_workspace(Action::OpenImagePreview, app, ui),
-            OverlayKind::HtmlPreview => return dispatch_workspace(Action::OpenHtmlPreview, app, ui),
+            OverlayKind::ImagePreview => {
+                return dispatch_workspace(Action::OpenImagePreview, app, ui)
+            }
+            OverlayKind::HtmlPreview => {
+                return dispatch_workspace(Action::OpenHtmlPreview, app, ui)
+            }
             _ => {}
         },
         Action::CloseOverlay => {
@@ -1391,7 +1428,10 @@ fn expand_nav_row(row_idx: usize, app: &mut AppState, ui: &mut UiState) {
                 spawn_site_drives_load(app, site_id, label);
             } else if collapsed {
                 ui.collapsed_sites.remove(&site_id);
-            } else if matches!(rows.get(row_idx + 1), Some(NavRow::SharePointLibrary { .. })) {
+            } else if matches!(
+                rows.get(row_idx + 1),
+                Some(NavRow::SharePointLibrary { .. })
+            ) {
                 ui.nav_selected = row_idx + 1;
             }
         }
@@ -1433,8 +1473,7 @@ fn collapse_nav_row(row_idx: usize, app: &AppState, ui: &mut UiState) {
             }
         }
         NavRow::SharePointLibrary { site_id, .. } => {
-            let is_parent_site =
-                |r: &NavRow| matches!(r, NavRow::SharePointSite { site_id: sid, .. } if sid == site_id);
+            let is_parent_site = |r: &NavRow| matches!(r, NavRow::SharePointSite { site_id: sid, .. } if sid == site_id);
             if let Some(parent) = parent_where(&is_parent_site) {
                 ui.nav_selected = parent;
             }
@@ -1496,9 +1535,7 @@ fn activate_nav_row(row_idx: usize, app: &mut AppState, ui: &mut UiState) {
                 } else {
                     None
                 };
-                let drive_label = app
-                    .known_drive_label(&did)
-                    .unwrap_or_else(|| label.clone());
+                let drive_label = app.known_drive_label(&did).unwrap_or_else(|| label.clone());
                 app.active_source = ActiveViewSource::Drive {
                     drive_id: did,
                     label: drive_label,
@@ -1528,7 +1565,14 @@ fn spawn_download_item(app: &AppState, item: &crate::models::DriveItem) {
     let dl_url = item.download_url.clone();
     tokio::spawn(async move {
         match graph
-            .download_item_to_file(&did, &iid, Some(&name), mime.as_deref(), dl_url.as_deref(), &dest_dir)
+            .download_item_to_file(
+                &did,
+                &iid,
+                Some(&name),
+                mime.as_deref(),
+                dl_url.as_deref(),
+                &dest_dir,
+            )
             .await
         {
             Ok(mut dl) => {
@@ -1669,7 +1713,10 @@ mod tests {
         // Libraries not loaded yet: one activation requests them and never collapses.
         let mut collapsed: HashSet<String> = HashSet::new();
         assert!(site_row_activation(&mut collapsed, "site-a", false));
-        assert!(!collapsed.contains("site-a"), "first activation must not collapse the row");
+        assert!(
+            !collapsed.contains("site-a"),
+            "first activation must not collapse the row"
+        );
 
         // Still not loaded (request in flight or failed): asks again, still expanded.
         assert!(site_row_activation(&mut collapsed, "site-a", false));
@@ -1715,7 +1762,15 @@ mod tests {
         let sync_ctrl = SyncController::from_channels(focus_tx, nudge_tx);
         let (ui_tx, ui_rx) = tokio::sync::mpsc::unbounded_channel::<super::UiMsg>();
         let ui = super::UiState::from_config(&cfg);
-        let app = super::AppState::new(cfg, Persona::SharePoint, auth, graph, storage, sync_ctrl, ui_tx);
+        let app = super::AppState::new(
+            cfg,
+            Persona::SharePoint,
+            auth,
+            graph,
+            storage,
+            sync_ctrl,
+            ui_tx,
+        );
         (app, ui, ui_rx)
     }
 
@@ -1724,10 +1779,8 @@ mod tests {
         let _env_lock = crate::config::TEST_ENV_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let dir_str = dir.path().to_string_lossy().into_owned();
-        let _env = crate::config::EnvVarGuard::set(&[(
-            "SHAREPOINT_CONFIG_DIR",
-            Some(dir_str.as_str()),
-        )]);
+        let _env =
+            crate::config::EnvVarGuard::set(&[("SHAREPOINT_CONFIG_DIR", Some(dir_str.as_str()))]);
 
         let (mut app, mut ui, mut rx) = build_action_test_env();
         let report = crate::models::DriveItem {
@@ -1746,7 +1799,9 @@ mod tests {
             mime_type: Some("image/png".into()),
             ..Default::default()
         };
-        app.storage.upsert_drive_items(&[report.clone(), img.clone()]).unwrap();
+        app.storage
+            .upsert_drive_items(&[report.clone(), img.clone()])
+            .unwrap();
         app.current_items = vec![report.clone(), img.clone()];
         app.active_selected_id = Some("rep-1".into());
 
@@ -1763,7 +1818,11 @@ mod tests {
         super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
 
         // 2. OpenSearchWithQuery dispatches SearchLocalFiles immediately without being swallowed!
-        super::dispatch(super::Action::OpenSearchWithQuery("quarterly".into()), &mut app, &mut ui);
+        super::dispatch(
+            super::Action::OpenSearchWithQuery("quarterly".into()),
+            &mut app,
+            &mut ui,
+        );
         let msg = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
             .await
             .expect("OpenSearchWithQuery must execute SearchLocalFiles")
@@ -1773,11 +1832,18 @@ mod tests {
         super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
 
         // 3. SettingsState rows dispatch mutations while Settings remains open!
-        super::dispatch(super::Action::OpenOverlay(super::OverlayKind::Settings), &mut app, &mut ui);
+        super::dispatch(
+            super::Action::OpenOverlay(super::OverlayKind::Settings),
+            &mut app,
+            &mut ui,
+        );
         let notify0 = ui.notify;
         super::dispatch(super::Action::Activate, &mut app, &mut ui); // Row 0: Notify
         assert_ne!(ui.notify, notify0);
-        assert!(matches!(ui.overlays.last(), Some(super::Overlay::Settings(_))));
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(super::Overlay::Settings(_))
+        ));
 
         let rail0 = ui.show_nav_rail;
         super::dispatch(super::Action::MoveDown, &mut app, &mut ui);
@@ -1805,11 +1871,17 @@ mod tests {
 
         // 5. ImagePreviewOverlay `p` cycles image protocol while staying open!
         super::dispatch(super::Action::OpenImagePreview, &mut app, &mut ui);
-        assert!(matches!(ui.overlays.last(), Some(super::Overlay::ImagePreview(_))));
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(super::Overlay::ImagePreview(_))
+        ));
         let p_before = ui.graphics_caps.protocol;
         super::dispatch(super::Action::Input('p'), &mut app, &mut ui);
         assert_ne!(ui.graphics_caps.protocol, p_before);
-        assert!(matches!(ui.overlays.last(), Some(super::Overlay::ImagePreview(_))));
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(super::Overlay::ImagePreview(_))
+        ));
     }
 
     #[tokio::test]
@@ -1837,12 +1909,18 @@ mod tests {
             .unwrap();
         let toggle_rect = ui
             .hitmap
-            .region_of(super::HitTarget::Button(super::ButtonId::PreviewRenderToggle))
+            .region_of(super::HitTarget::Button(
+                super::ButtonId::PreviewRenderToggle,
+            ))
             .expect("PreviewRenderToggle button in Inspector");
 
         // Open Settings modal and redraw -> clicking underlying button coords MUST NOT toggle render_markup, and MUST close modal!
         let render_before = ui.render_markup;
-        super::dispatch(super::Action::OpenOverlay(super::OverlayKind::Settings), &mut app, &mut ui);
+        super::dispatch(
+            super::Action::OpenOverlay(super::OverlayKind::Settings),
+            &mut app,
+            &mut ui,
+        );
         terminal
             .draw(|f| {
                 crate::ui::draw(f, &mut app, &mut ui);
@@ -1860,12 +1938,20 @@ mod tests {
             &mut app,
             &mut ui,
         );
-        assert!(ui.overlays.is_empty(), "backdrop click must close Settings modal");
-        assert_eq!(ui.render_markup, render_before, "backdrop click must not click through to Inspector");
+        assert!(
+            ui.overlays.is_empty(),
+            "backdrop click must close Settings modal"
+        );
+        assert_eq!(
+            ui.render_markup, render_before,
+            "backdrop click must not click through to Inspector"
+        );
 
         // FilePicker in ZoxideJump mode: backdrop click routes through CloseOverlay -> returns to Browse, second click closes!
         let root = tempfile::tempdir().unwrap();
-        let mut picker = crate::ui::overlays::file_picker::FilePickerOverlay::new_in_dir(root.path().to_path_buf());
+        let mut picker = crate::ui::overlays::file_picker::FilePickerOverlay::new_in_dir(
+            root.path().to_path_buf(),
+        );
         picker.enter_zoxide_with_dirs(vec![root.path().to_path_buf()]);
         ui.push_overlay(super::Overlay::FilePicker(Box::new(picker)));
         terminal
@@ -1873,18 +1959,32 @@ mod tests {
                 crate::ui::draw(f, &mut app, &mut ui);
             })
             .unwrap();
-        assert!(ui.hitmap.region_of(super::HitTarget::Button(super::ButtonId::OverlayClose)).is_some());
+        assert!(ui
+            .hitmap
+            .region_of(super::HitTarget::Button(super::ButtonId::OverlayClose))
+            .is_some());
 
         // Click top-left corner (outside centered modal) -> returns to Browse
-        super::dispatch(super::Action::Click { column: 0, row: 0 }, &mut app, &mut ui);
+        super::dispatch(
+            super::Action::Click { column: 0, row: 0 },
+            &mut app,
+            &mut ui,
+        );
         match ui.overlays.last() {
             Some(super::Overlay::FilePicker(p)) => {
-                assert_eq!(p.mode, crate::ui::overlays::file_picker::FilePickerMode::Browse);
+                assert_eq!(
+                    p.mode,
+                    crate::ui::overlays::file_picker::FilePickerMode::Browse
+                );
             }
             other => panic!("expected FilePicker in Browse mode, got {other:?}"),
         }
         // Second backdrop click closes FilePicker
-        super::dispatch(super::Action::Click { column: 0, row: 0 }, &mut app, &mut ui);
+        super::dispatch(
+            super::Action::Click { column: 0, row: 0 },
+            &mut app,
+            &mut ui,
+        );
         assert!(ui.overlays.is_empty());
     }
 
@@ -1961,7 +2061,11 @@ mod tests {
             &mut app,
             &mut ui,
         );
-        assert_eq!(ui.focus, super::Focus::List, "right-clicking ListItem must focus List");
+        assert_eq!(
+            ui.focus,
+            super::Focus::List,
+            "right-clicking ListItem must focus List"
+        );
         assert_eq!(ui.overlays.len(), 1);
 
         // Activating "Open Folder" opens the folder!
@@ -1971,10 +2075,21 @@ mod tests {
         assert_eq!(app.folder_stack[0].0, "fld-1");
 
         // ContextMenu must NOT stack on top of Settings!
-        super::dispatch(super::Action::OpenOverlay(super::OverlayKind::Settings), &mut app, &mut ui);
-        super::dispatch(super::Action::OpenContextMenuAt { column: 5, row: 5 }, &mut app, &mut ui);
+        super::dispatch(
+            super::Action::OpenOverlay(super::OverlayKind::Settings),
+            &mut app,
+            &mut ui,
+        );
+        super::dispatch(
+            super::Action::OpenContextMenuAt { column: 5, row: 5 },
+            &mut app,
+            &mut ui,
+        );
         assert_eq!(ui.overlays.len(), 1);
-        assert!(matches!(ui.overlays.last(), Some(super::Overlay::Settings(_))));
+        assert!(matches!(
+            ui.overlays.last(),
+            Some(super::Overlay::Settings(_))
+        ));
         super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
 
         // Right-clicking Inspector opens DriveItem menu (not Global), and second right-click replaces (not stacks).
@@ -2006,8 +2121,16 @@ mod tests {
             }
             other => panic!("expected DriveItem context menu, got {other:?}"),
         }
-        super::dispatch(super::Action::OpenContextMenuAt { column: 2, row: 2 }, &mut app, &mut ui);
-        assert_eq!(ui.overlays.len(), 1, "re-opening context menu must replace, not stack");
+        super::dispatch(
+            super::Action::OpenContextMenuAt { column: 2, row: 2 },
+            &mut app,
+            &mut ui,
+        );
+        assert_eq!(
+            ui.overlays.len(),
+            1,
+            "re-opening context menu must replace, not stack"
+        );
     }
 
     #[tokio::test]
@@ -2016,8 +2139,18 @@ mod tests {
 
         let (mut app, mut ui, _rx) = build_action_test_env();
         app.current_items = vec![
-            crate::models::DriveItem { id: "a".into(), drive_id: "d1".into(), name: "a.txt".into(), ..Default::default() },
-            crate::models::DriveItem { id: "b".into(), drive_id: "d1".into(), name: "b.txt".into(), ..Default::default() },
+            crate::models::DriveItem {
+                id: "a".into(),
+                drive_id: "d1".into(),
+                name: "a.txt".into(),
+                ..Default::default()
+            },
+            crate::models::DriveItem {
+                id: "b".into(),
+                drive_id: "d1".into(),
+                name: "b.txt".into(),
+                ..Default::default()
+            },
         ];
         app.active_selected_id = Some("a".into());
         ui.list_scroll.selected_idx = Some(0);
@@ -2124,7 +2257,10 @@ mod tests {
         super::dispatch(super::Action::JumpToSearchHit(0), &mut app, &mut ui);
         assert!(!app.current_items_truncated);
         assert_eq!(app.folder_item_limit, crate::sync::FOLDER_PAGE_SIZE);
-        assert!(matches!(app.active_source, super::ActiveViewSource::SearchResult { .. }));
+        assert!(matches!(
+            app.active_source,
+            super::ActiveViewSource::SearchResult { .. }
+        ));
         assert_eq!(app.current_items.len(), 1);
         assert_eq!(app.current_items[0].id, "hit-1");
 
@@ -2162,7 +2298,11 @@ mod tests {
         };
         app.current_items = vec![minified.clone()];
         app.active_selected_id = Some("min-1".into());
-        app.set_text_preview("d1", "min-1", format!("{{\"data\":\"{}\"}}", "x".repeat(900)));
+        app.set_text_preview(
+            "d1",
+            "min-1",
+            format!("{{\"data\":\"{}\"}}", "x".repeat(900)),
+        );
         ui.focus = super::Focus::Nav;
 
         let mut terminal = Terminal::new(TestBackend::new(120, 20)).unwrap();
@@ -2266,7 +2406,8 @@ mod tests {
         );
         ui.pop_overlay();
 
-        let mut menu = super::ContextMenu::build(super::ContextTarget::DriveItem(0), (0, 0), &app, &ui);
+        let mut menu =
+            super::ContextMenu::build(super::ContextTarget::DriveItem(0), (0, 0), &app, &ui);
         let last_idx = menu.items.len() - 1;
         menu.select(last_idx);
         ui.push_overlay(super::Overlay::context_menu(menu));
@@ -2346,7 +2487,15 @@ mod tests {
         let sync_ctrl = SyncController::from_channels(focus_tx, nudge_tx);
         let (ui_tx, ui_rx) = tokio::sync::mpsc::unbounded_channel::<super::UiMsg>();
         let ui = super::UiState::from_config(&cfg);
-        let app = super::AppState::new(cfg, Persona::SharePoint, auth, graph, storage, sync_ctrl, ui_tx);
+        let app = super::AppState::new(
+            cfg,
+            Persona::SharePoint,
+            auth,
+            graph,
+            storage,
+            sync_ctrl,
+            ui_tx,
+        );
         (app, ui, ui_rx, nudge_rx)
     }
 
@@ -2354,7 +2503,12 @@ mod tests {
     fn drain_folder_requests(nudge_rx: &mut NudgeRx) -> Vec<(String, Option<String>)> {
         let mut out = Vec::new();
         while let Ok(cmd) = nudge_rx.try_recv() {
-            if let crate::sync::SyncCommand::SyncFolder { drive_id, parent_id, .. } = cmd {
+            if let crate::sync::SyncCommand::SyncFolder {
+                drive_id,
+                parent_id,
+                ..
+            } = cmd
+            {
                 out.push((drive_id, parent_id));
             }
         }
@@ -2372,7 +2526,11 @@ mod tests {
         }
     }
 
-    fn select_only(app: &mut super::AppState, ui: &mut super::UiState, item: crate::models::DriveItem) {
+    fn select_only(
+        app: &mut super::AppState,
+        ui: &mut super::UiState,
+        item: crate::models::DriveItem,
+    ) {
         app.active_selected_id = Some(item.id.clone());
         app.current_items = vec![item];
         ui.list_scroll.selected_idx = Some(0);
@@ -2389,8 +2547,8 @@ mod tests {
 
     #[tokio::test]
     async fn shared_with_me_folder_navigate_up_returns_to_shared_with_me() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         use super::{ActiveViewSource, Focus};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let (mut app, mut ui, _ui_rx, mut nudge_rx) = build_nav_test_env(None);
         app.my_drive = Some(my_drive());
@@ -2408,22 +2566,36 @@ mod tests {
 
         assert_eq!(
             app.active_source,
-            ActiveViewSource::Drive { drive_id: "drv-foreign".into(), label: "Budget".into() }
+            ActiveViewSource::Drive {
+                drive_id: "drv-foreign".into(),
+                label: "Budget".into()
+            }
         );
         assert_eq!(app.origin_source, Some(ActiveViewSource::SharedWithMe));
-        assert_eq!(app.folder_stack, vec![("remote-fld".to_string(), "Budget".to_string())]);
+        assert_eq!(
+            app.folder_stack,
+            vec![("remote-fld".to_string(), "Budget".to_string())]
+        );
         assert_eq!(app.breadcrumb_label(), "OneDrive > Shared with Me > Budget");
 
         // One level deeper, then back up twice with Backspace.
         select_only(&mut app, &mut ui, folder("drv-foreign", "q4", "Q4"));
         super::dispatch(super::Action::Activate, &mut app, &mut ui);
-        assert_eq!(app.breadcrumb_label(), "OneDrive > Shared with Me > Budget > Q4");
+        assert_eq!(
+            app.breadcrumb_label(),
+            "OneDrive > Shared with Me > Budget > Q4"
+        );
         assert_eq!(app.origin_source, Some(ActiveViewSource::SharedWithMe));
 
-        let up = keymap.resolve(Focus::List, backspace).expect("Backspace is bound in the list");
+        let up = keymap
+            .resolve(Focus::List, backspace)
+            .expect("Backspace is bound in the list");
         assert_eq!(up, super::Action::NavigateUp);
         super::dispatch(up.clone(), &mut app, &mut ui);
-        assert_eq!(app.active_folder_target(), Some(("drv-foreign".into(), Some("remote-fld".into()))));
+        assert_eq!(
+            app.active_folder_target(),
+            Some(("drv-foreign".into(), Some("remote-fld".into())))
+        );
 
         super::dispatch(up, &mut app, &mut ui);
         assert_eq!(app.active_source, ActiveViewSource::SharedWithMe);
@@ -2433,7 +2605,9 @@ mod tests {
 
         let requested = drain_folder_requests(&mut nudge_rx);
         assert!(
-            requested.iter().all(|(d, p)| !(d == "drv-foreign" && p.is_none())),
+            requested
+                .iter()
+                .all(|(d, p)| !(d == "drv-foreign" && p.is_none())),
             "the foreign drive's /root/children (403) must never be requested: {requested:?}"
         );
         assert!(requested.contains(&("drv-foreign".to_string(), Some("remote-fld".to_string()))));
@@ -2552,20 +2726,41 @@ mod tests {
         let rows = super::build_nav_rows(&app, &ui);
         let site_row = |id: &str| {
             rows.iter()
-                .position(|r| matches!(r, super::NavRow::SharePointSite { site_id, .. } if site_id == id))
+                .position(
+                    |r| matches!(r, super::NavRow::SharePointSite { site_id, .. } if site_id == id),
+                )
                 .unwrap()
         };
         let s12 = site_row("site-12");
         let s13 = site_row("site-13");
-        assert!(matches!(rows[s12], super::NavRow::SharePointSite { collapsed: false, .. }));
-        assert!(matches!(rows[s13], super::NavRow::SharePointSite { collapsed: true, .. }));
+        assert!(matches!(
+            rows[s12],
+            super::NavRow::SharePointSite {
+                collapsed: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            rows[s13],
+            super::NavRow::SharePointSite {
+                collapsed: true,
+                ..
+            }
+        ));
         assert!(
-            !matches!(rows.get(s13 + 1), Some(super::NavRow::SharePointLibrary { .. })),
+            !matches!(
+                rows.get(s13 + 1),
+                Some(super::NavRow::SharePointLibrary { .. })
+            ),
             "an unloaded site shows no library rows"
         );
 
         let mut terminal = Terminal::new(TestBackend::new(140, 60)).unwrap();
-        terminal.draw(|f| { crate::ui::draw(f, &mut app, &mut ui); }).unwrap();
+        terminal
+            .draw(|f| {
+                crate::ui::draw(f, &mut app, &mut ui);
+            })
+            .unwrap();
         let lines = buffer_lines(&terminal);
         let line_of = |label: &str| {
             lines
@@ -2574,8 +2769,16 @@ mod tests {
                 .unwrap_or_else(|| panic!("{label} not drawn:\n{}", lines.join("\n")))
                 .clone()
         };
-        assert!(line_of("Site 13").contains("▸ Site 13"), "{}", line_of("Site 13"));
-        assert!(line_of("Site 12").contains("▾ Site 12"), "{}", line_of("Site 12"));
+        assert!(
+            line_of("Site 13").contains("▸ Site 13"),
+            "{}",
+            line_of("Site 13")
+        );
+        assert!(
+            line_of("Site 12").contains("▾ Site 12"),
+            "{}",
+            line_of("Site 12")
+        );
 
         // Expanding site #13 asks for its libraries; a failure is reported, not swallowed,
         // and the row stays collapsed.
@@ -2596,7 +2799,13 @@ mod tests {
         }
         app.apply_ui_msg(msg, &mut ui);
         let rows = super::build_nav_rows(&app, &ui);
-        assert!(matches!(rows[s13], super::NavRow::SharePointSite { collapsed: true, .. }));
+        assert!(matches!(
+            rows[s13],
+            super::NavRow::SharePointSite {
+                collapsed: true,
+                ..
+            }
+        ));
 
         // Once the libraries arrive, the row opens on its own.
         app.apply_ui_msg(
@@ -2613,27 +2822,59 @@ mod tests {
             &mut ui,
         );
         let rows = super::build_nav_rows(&app, &ui);
-        assert!(matches!(rows[s13], super::NavRow::SharePointSite { collapsed: false, .. }));
-        assert!(matches!(rows.get(s13 + 1), Some(super::NavRow::SharePointLibrary { drive_id, .. }) if drive_id == "drv-13"));
+        assert!(matches!(
+            rows[s13],
+            super::NavRow::SharePointSite {
+                collapsed: false,
+                ..
+            }
+        ));
+        assert!(
+            matches!(rows.get(s13 + 1), Some(super::NavRow::SharePointLibrary { drive_id, .. }) if drive_id == "drv-13")
+        );
 
         server.abort();
     }
 
     #[tokio::test]
     async fn right_opens_list_folder_and_left_collapses_or_climbs_in_nav() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         use super::{Action, ActiveViewSource, Focus, NavRow};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let keymap = crate::ui::keymap::Keymap::default_sharepoint();
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
-        assert_eq!(keymap.resolve(Focus::List, key(KeyCode::Right)), Some(Action::Activate));
-        assert_eq!(keymap.resolve(Focus::List, key(KeyCode::Char('l'))), Some(Action::Activate));
-        assert_eq!(keymap.resolve(Focus::List, key(KeyCode::Left)), Some(Action::NavigateUp));
-        assert_eq!(keymap.resolve(Focus::Nav, key(KeyCode::Left)), Some(Action::NavCollapse));
-        assert_eq!(keymap.resolve(Focus::Nav, key(KeyCode::Char('h'))), Some(Action::NavCollapse));
-        assert_eq!(keymap.resolve(Focus::Nav, key(KeyCode::Right)), Some(Action::NavExpand));
-        assert_eq!(keymap.resolve(Focus::Nav, key(KeyCode::Char('l'))), Some(Action::NavExpand));
-        assert_eq!(keymap.resolve(Focus::Nav, key(KeyCode::Char(' '))), Some(Action::Activate));
+        assert_eq!(
+            keymap.resolve(Focus::List, key(KeyCode::Right)),
+            Some(Action::Activate)
+        );
+        assert_eq!(
+            keymap.resolve(Focus::List, key(KeyCode::Char('l'))),
+            Some(Action::Activate)
+        );
+        assert_eq!(
+            keymap.resolve(Focus::List, key(KeyCode::Left)),
+            Some(Action::NavigateUp)
+        );
+        assert_eq!(
+            keymap.resolve(Focus::Nav, key(KeyCode::Left)),
+            Some(Action::NavCollapse)
+        );
+        assert_eq!(
+            keymap.resolve(Focus::Nav, key(KeyCode::Char('h'))),
+            Some(Action::NavCollapse)
+        );
+        assert_eq!(
+            keymap.resolve(Focus::Nav, key(KeyCode::Right)),
+            Some(Action::NavExpand)
+        );
+        assert_eq!(
+            keymap.resolve(Focus::Nav, key(KeyCode::Char('l'))),
+            Some(Action::NavExpand)
+        );
+        assert_eq!(
+            keymap.resolve(Focus::Nav, key(KeyCode::Char(' '))),
+            Some(Action::Activate)
+        );
         // `h` keeps toggling href URLs in the list.
         assert_eq!(
             keymap.resolve(Focus::List, key(KeyCode::Char('h'))),
@@ -2643,12 +2884,18 @@ mod tests {
         let (mut app, mut ui, _ui_rx, _nudge_rx) = build_nav_test_env(None);
 
         // --- List: Right opens the selected folder, Left goes back up.
-        app.active_source = ActiveViewSource::Drive { drive_id: "d1".into(), label: "Docs".into() };
+        app.active_source = ActiveViewSource::Drive {
+            drive_id: "d1".into(),
+            label: "Docs".into(),
+        };
         select_only(&mut app, &mut ui, folder("d1", "fld-1", "Projects"));
         ui.focus = Focus::List;
         let right = keymap.resolve(Focus::List, key(KeyCode::Right)).unwrap();
         super::dispatch(right, &mut app, &mut ui);
-        assert_eq!(app.folder_stack, vec![("fld-1".to_string(), "Projects".to_string())]);
+        assert_eq!(
+            app.folder_stack,
+            vec![("fld-1".to_string(), "Projects".to_string())]
+        );
         let left = keymap.resolve(Focus::List, key(KeyCode::Left)).unwrap();
         super::dispatch(left, &mut app, &mut ui);
         assert!(app.folder_stack.is_empty());
@@ -2669,11 +2916,16 @@ mod tests {
         ui.inspector_scroll.total_lines = 200;
         ui.inspector_scroll.offset = 0;
         let page = super::list_visible_items(ui.list_scroll.area, ui.density);
-        let space = keymap.resolve(Focus::List, key(KeyCode::Char(' '))).unwrap();
+        let space = keymap
+            .resolve(Focus::List, key(KeyCode::Char(' ')))
+            .unwrap();
         assert_eq!(space, Action::ScrollPageDown);
         super::dispatch(space.clone(), &mut app, &mut ui);
         assert_eq!(ui.list_scroll.selected_idx, Some(page));
-        assert_eq!(ui.inspector_scroll.offset, 0, "Space in the list must not scroll the inspector");
+        assert_eq!(
+            ui.inspector_scroll.offset, 0,
+            "Space in the list must not scroll the inspector"
+        );
         super::dispatch(Action::ScrollPageUp, &mut app, &mut ui);
         assert_eq!(ui.list_scroll.selected_idx, Some(0));
 
@@ -2704,7 +2956,15 @@ mod tests {
         let rows = super::build_nav_rows(&app, &ui);
         let header = rows
             .iter()
-            .position(|r| matches!(r, NavRow::SectionHeader { section_id: "sharepoint", .. }))
+            .position(|r| {
+                matches!(
+                    r,
+                    NavRow::SectionHeader {
+                        section_id: "sharepoint",
+                        ..
+                    }
+                )
+            })
             .unwrap();
         let site = rows
             .iter()
@@ -2718,27 +2978,46 @@ mod tests {
         super::dispatch(nav_left.clone(), &mut app, &mut ui);
         assert_eq!(ui.nav_selected, site, "Left on a library jumps to its site");
         super::dispatch(nav_left.clone(), &mut app, &mut ui);
-        assert!(ui.collapsed_sites.contains("site-1"), "Left collapses an expanded site");
+        assert!(
+            ui.collapsed_sites.contains("site-1"),
+            "Left collapses an expanded site"
+        );
         super::dispatch(nav_left.clone(), &mut app, &mut ui);
-        assert_eq!(ui.nav_selected, header, "Left on a collapsed site goes to its section");
+        assert_eq!(
+            ui.nav_selected, header,
+            "Left on a collapsed site goes to its section"
+        );
         super::dispatch(nav_left, &mut app, &mut ui);
-        assert!(ui.collapsed_sections.contains("sharepoint"), "Left collapses the section");
+        assert!(
+            ui.collapsed_sections.contains("sharepoint"),
+            "Left collapses the section"
+        );
 
         super::dispatch(nav_right.clone(), &mut app, &mut ui);
         assert!(!ui.collapsed_sections.contains("sharepoint"));
         ui.nav_selected = site;
         super::dispatch(nav_right.clone(), &mut app, &mut ui);
-        assert!(!ui.collapsed_sites.contains("site-1"), "Right expands a collapsed site");
+        assert!(
+            !ui.collapsed_sites.contains("site-1"),
+            "Right expands a collapsed site"
+        );
         super::dispatch(nav_right.clone(), &mut app, &mut ui);
         assert!(
             !ui.collapsed_sites.contains("site-1"),
             "Right never collapses an expanded site"
         );
-        assert_eq!(ui.nav_selected, site + 1, "Right on an expanded site steps into it");
+        assert_eq!(
+            ui.nav_selected,
+            site + 1,
+            "Right on an expanded site steps into it"
+        );
         super::dispatch(nav_right, &mut app, &mut ui);
         assert_eq!(
             app.active_source,
-            ActiveViewSource::Drive { drive_id: "drv-1".into(), label: "Documents".into() },
+            ActiveViewSource::Drive {
+                drive_id: "drv-1".into(),
+                label: "Documents".into()
+            },
             "Right on a library opens it"
         );
     }

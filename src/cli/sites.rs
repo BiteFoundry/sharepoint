@@ -2,11 +2,7 @@
 
 use anyhow::Result;
 
-use crate::{
-    config::AppConfig,
-    models::format_human_size,
-    safe_text::sanitize_terminal_inline,
-};
+use crate::{config::AppConfig, models::format_human_size, safe_text::sanitize_terminal_inline};
 
 use super::data::{discover_drives, fetch_sites, init_runtime, DRIVE_DISCOVERY_SITE_CAP};
 
@@ -21,7 +17,16 @@ pub(super) async fn cmd_sites(
     as_json: bool,
 ) -> Result<()> {
     let (_, graph, storage) = init_runtime(config, offline).await?;
-    let sites = fetch_sites(&graph, &storage, search.as_deref(), limit, refresh, offline, cached).await?;
+    let sites = fetch_sites(
+        &graph,
+        &storage,
+        search.as_deref(),
+        limit,
+        refresh,
+        offline,
+        cached,
+    )
+    .await?;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&sites)?);
     } else if sites.is_empty() {
@@ -50,8 +55,7 @@ pub(super) async fn cmd_drives(
 ) -> Result<()> {
     let (_, graph, storage) = init_runtime(config, offline).await?;
     let found =
-        discover_drives(&graph, &storage, site.as_deref(), refresh, offline, cached)
-            .await?;
+        discover_drives(&graph, &storage, site.as_deref(), refresh, offline, cached).await?;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&found.drives)?);
     } else if found.drives.is_empty() {

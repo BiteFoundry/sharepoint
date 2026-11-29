@@ -1,21 +1,22 @@
 //! HTTP content text/binary decoding, remote search ranking, tree error propagation, and limit=0 tests.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use crate::server::{make_graph_and_storage, onedrive_alias_exe};
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
-use axum::routing::{get, post};
 use axum::response::IntoResponse;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use sharepoint_cli::serve;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
-use sharepoint_cli::serve;
-use crate::server::{make_graph_and_storage, onedrive_alias_exe};
 
 #[tokio::test]
-async fn regression_sharepoint_sp_07_http_content_uses_decode_text_file_and_returns_415_on_binary() {
+async fn regression_sharepoint_sp_07_http_content_uses_decode_text_file_and_returns_415_on_binary()
+{
     use tokio::process::Command;
 
     let utf16_text = "상태: 승인 완료\r\n다음 단계: 배포";
@@ -28,7 +29,10 @@ async fn regression_sharepoint_sp_07_http_content_uses_decode_text_file_and_retu
     let mut png_bytes = Vec::new();
     let img = image::RgbaImage::from_pixel(1, 1, image::Rgba([10, 20, 30, 255]));
     image::DynamicImage::ImageRgba8(img)
-        .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+        .write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            image::ImageFormat::Png,
+        )
         .unwrap();
     let big_bytes = vec![b'A'; 200];
 
@@ -157,7 +161,9 @@ async fn regression_sharepoint_sp_07_http_content_uses_decode_text_file_and_retu
     let cli_utf16_json: Value = serde_json::from_slice(&cli_utf16.stdout).unwrap();
 
     let http_utf16_resp = http
-        .get(format!("http://{api_addr}/v1/items/item-utf16/content?drive=me"))
+        .get(format!(
+            "http://{api_addr}/v1/items/item-utf16/content?drive=me"
+        ))
         .send()
         .await
         .unwrap();
@@ -174,7 +180,9 @@ async fn regression_sharepoint_sp_07_http_content_uses_decode_text_file_and_retu
     let cli_utf8_json: Value = serde_json::from_slice(&cli_utf8.stdout).unwrap();
 
     let http_utf8_resp = http
-        .get(format!("http://{api_addr}/v1/items/item-utf8/content?drive=me"))
+        .get(format!(
+            "http://{api_addr}/v1/items/item-utf8/content?drive=me"
+        ))
         .send()
         .await
         .unwrap();
@@ -185,7 +193,9 @@ async fn regression_sharepoint_sp_07_http_content_uses_decode_text_file_and_retu
 
     // 3. PNG binary returns HTTP 415 Unsupported Media Type with standard error JSON
     let http_png_resp = http
-        .get(format!("http://{api_addr}/v1/items/item-png/content?drive=me"))
+        .get(format!(
+            "http://{api_addr}/v1/items/item-png/content?drive=me"
+        ))
         .send()
         .await
         .unwrap();
@@ -200,7 +210,9 @@ async fn regression_sharepoint_sp_07_http_content_uses_decode_text_file_and_retu
 
     // 4. Regression control: max_bytes enforced, metadata route works, POST /v1/download returns raw PNG bytes
     let over_limit = http
-        .get(format!("http://{api_addr}/v1/items/item-big/content?drive=me&max_bytes=50"))
+        .get(format!(
+            "http://{api_addr}/v1/items/item-big/content?drive=me&max_bytes=50"
+        ))
         .send()
         .await
         .unwrap();
@@ -586,11 +598,19 @@ async fn regression_sharepoint_sp_12_tree_propagates_child_folder_errors_with_pa
         ];
         args.extend(extra.into_iter().map(str::to_string));
         let out = run_cli(args).await;
-        assert_eq!(out.status.code(), Some(1), "tree with 403 child must exit with code 1");
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "tree with 403 child must exit with code 1"
+        );
         if is_json {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let lines: Vec<&str> = stdout.lines().collect();
-            assert_eq!(lines.len(), 1, "expected single-line JSON error on stdout, got: {stdout}");
+            assert_eq!(
+                lines.len(),
+                1,
+                "expected single-line JSON error on stdout, got: {stdout}"
+            );
             let err_json: Value = serde_json::from_str(lines[0]).unwrap();
             assert_eq!(err_json["ok"], false);
             assert_eq!(err_json["error"]["code"], "forbidden");
@@ -648,7 +668,11 @@ async fn regression_sharepoint_sp_12_tree_propagates_child_folder_errors_with_pa
         .unwrap();
     assert!(empty_node["children"].as_array().unwrap().is_empty());
     assert!(
-        !st.child_requests.lock().await.iter().any(|id| id == "fld-deep"),
+        !st.child_requests
+            .lock()
+            .await
+            .iter()
+            .any(|id| id == "fld-deep"),
         "depth 2 must not fetch children of depth-2 folder fld-deep"
     );
 
@@ -831,9 +855,17 @@ async fn regression_sharepoint_sp_15_limit_zero_returns_empty_and_preserves_cach
         &["ls", "--drive", "me", "--limit", "0", "--offline", "--json"][..],
     ] {
         let out = run_cli(args).await;
-        assert!(out.status.success(), "{args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(v["items"].as_array().unwrap().len(), 0, "{args:?} must return 0 items");
+        assert_eq!(
+            v["items"].as_array().unwrap().len(),
+            0,
+            "{args:?} must return 0 items"
+        );
     }
 
     for args in [
@@ -845,9 +877,17 @@ async fn regression_sharepoint_sp_15_limit_zero_returns_empty_and_preserves_cach
         &["search", "report", "--limit", "0", "--json"][..],
     ] {
         let out = run_cli(args).await;
-        assert!(out.status.success(), "{args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(v.as_array().unwrap().len(), 0, "{args:?} must return 0 items");
+        assert_eq!(
+            v.as_array().unwrap().len(),
+            0,
+            "{args:?} must return 0 items"
+        );
     }
 
     assert_eq!(

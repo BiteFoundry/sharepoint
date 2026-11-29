@@ -315,7 +315,8 @@ impl UiState {
     }
 
     pub fn toast(&mut self, message: impl Into<String>, kind: ToastKind) {
-        self.toasts.push(super::super::toast::Toast::new(message, kind));
+        self.toasts
+            .push(super::super::toast::Toast::new(message, kind));
     }
 }
 
@@ -496,5 +497,4 @@ impl AppState {
         self.loading_folder = false;
         self.bump_virtual_list_seq();
     }
-
 }

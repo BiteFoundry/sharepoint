@@ -74,8 +74,8 @@ struct EngineOpenPayload {
 /// Converts a Graph `notificationUrl` into the Engine.IO v4 WebSocket-only handshake URL
 /// and its Socket.IO namespace, matching `socket.io-client@4.8.x` with `transports: ['websocket']`.
 pub fn build_socketio_ws_target(notification_url: &str) -> Result<SocketIoWsTarget> {
-    let mut url = Url::parse(notification_url.trim())
-        .context("Invalid Socket.IO notification URL")?;
+    let mut url =
+        Url::parse(notification_url.trim()).context("Invalid Socket.IO notification URL")?;
 
     match url.scheme() {
         "https" => {
@@ -339,7 +339,8 @@ pub async fn run_socketio_session(
 
     // Connected steady-state loop: process notifications and Engine.IO pings
     let heartbeat_timeout = Duration::from_millis(ping_deadline_ms);
-    let mut heartbeat_deadline = last_ping.expect("connected after Engine.IO OPEN") + heartbeat_timeout;
+    let mut heartbeat_deadline =
+        last_ping.expect("connected after Engine.IO OPEN") + heartbeat_timeout;
     loop {
         if tokio::time::Instant::now() >= heartbeat_deadline {
             bail!("Socket.IO heartbeat timeout ({ping_deadline_ms} ms)");

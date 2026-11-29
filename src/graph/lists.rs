@@ -131,10 +131,7 @@ impl RawListColumn {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let choices = self
-            .choice
-            .map(|c| c.choices)
-            .unwrap_or_default();
+        let choices = self.choice.map(|c| c.choices).unwrap_or_default();
         ListColumn {
             id: self.id,
             name: self.name,
@@ -226,7 +223,11 @@ impl GraphClient {
         let path = list_path(site_id, list_id)?;
         let raw: Vec<RawListColumn> = self.get_list_collection(format!("{path}/columns")).await?;
         let columns: Vec<ListColumn> = raw.into_iter().map(RawListColumn::into_model).collect();
-        self.cache_list_columns(&normalized_id(site_id), &normalized_id(list_id), columns.clone());
+        self.cache_list_columns(
+            &normalized_id(site_id),
+            &normalized_id(list_id),
+            columns.clone(),
+        );
         Ok(columns)
     }
 
@@ -256,7 +257,10 @@ impl GraphClient {
                 } else {
                     format!("fields(select={})", fields.join(","))
                 };
-                format!("{path}/items?expand={}&$top={limit}", urlencoding::encode(&expand))
+                format!(
+                    "{path}/items?expand={}&$top={limit}",
+                    urlencoding::encode(&expand)
+                )
             }
         };
         let page: GraphListPage<ListItem> = self.get_json(&url).await?;
@@ -288,7 +292,8 @@ impl GraphClient {
         list_key: &str,
         fields: &[String],
     ) -> Result<String> {
-        let invalid = || anyhow!("Invalid cursor: pass the next_cursor value from the previous page");
+        let invalid =
+            || anyhow!("Invalid cursor: pass the next_cursor value from the previous page");
         let bytes = URL_SAFE_NO_PAD
             .decode(cursor.trim())
             .map_err(|_| invalid())?;
@@ -497,7 +502,10 @@ mod tests {
         let raw: Vec<RawListColumn> = serde_json::from_value(samples).unwrap();
         let cols: Vec<ListColumn> = raw.into_iter().map(RawListColumn::into_model).collect();
 
-        assert_eq!(cols[0].description.as_deref(), Some("Current workflow stage"));
+        assert_eq!(
+            cols[0].description.as_deref(),
+            Some("Current workflow stage")
+        );
         assert!(cols[0].required);
         assert_eq!(cols[0].column_type.as_deref(), Some("choice"));
         assert_eq!(cols[0].choices, vec!["Draft", "In Review", "Approved"]);
@@ -585,11 +593,11 @@ mod tests {
 
     #[tokio::test]
     async fn update_list_item_field_reuses_cached_columns_and_refreshes_on_miss() {
+        use axum::{extract::State, routing::patch};
         use std::sync::{
             atomic::{AtomicUsize, Ordering},
             Arc,
         };
-        use axum::{extract::State, routing::patch};
 
         let col_hits = Arc::new(AtomicUsize::new(0));
         let app = Router::new()

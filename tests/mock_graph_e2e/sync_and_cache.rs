@@ -1,18 +1,18 @@
 //! Sync write targeting, conditional upload, partial limit, offline isolation, and cache pruning tests.
 
-use std::sync::Arc;
+use crate::server::make_graph_and_storage;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::routing::{get, post, put};
 use axum::response::IntoResponse;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use sharepoint_cli::mcp;
+use std::sync::Arc;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
-use sharepoint_cli::mcp;
-use crate::server::make_graph_and_storage;
 
 #[tokio::test]
 async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_offline_isolation() {
@@ -422,13 +422,29 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
     let (cfg, graph, storage) = make_graph_and_storage(&base_url);
 
     // S5: Cache /Finance/secret.md, then online resolve_item_for_write("secret.md") MUST fail with 0 deletes!
-    let fin_items = cli::fetch_folder_items(&graph, &storage, "drv-me", Some("/Finance"), 100, false, false, false)
-        .await
-        .unwrap();
+    let fin_items = cli::fetch_folder_items(
+        &graph,
+        &storage,
+        "drv-me",
+        Some("/Finance"),
+        100,
+        false,
+        false,
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(fin_items.len(), 1);
-    assert!(resolver::resolve_item_for_write(&graph, &storage, "drv-me", "secret.md").await.is_err());
     assert!(
-        st.items.lock().await.contains_key(&("drv-me".into(), "item-secret".into())),
+        resolver::resolve_item_for_write(&graph, &storage, "drv-me", "secret.md")
+            .await
+            .is_err()
+    );
+    assert!(
+        st.items
+            .lock()
+            .await
+            .contains_key(&("drv-me".into(), "item-secret".into())),
         "unrelated /Finance/secret.md must remain untouched"
     );
     // Exact path and exact ID succeed
@@ -448,18 +464,25 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
     );
 
     // S3: Full root listing caches 3 items; limit=1 listing MUST preserve all 3 cached items
-    let all_root = cli::fetch_folder_items(&graph, &storage, "drv-me", None, 100, false, false, false)
-        .await
-        .unwrap();
+    let all_root =
+        cli::fetch_folder_items(&graph, &storage, "drv-me", None, 100, false, false, false)
+            .await
+            .unwrap();
     assert_eq!(all_root.len(), 3);
-    let partial_root = cli::fetch_folder_items(&graph, &storage, "drv-me", None, 1, false, false, false)
-        .await
-        .unwrap();
+    let partial_root =
+        cli::fetch_folder_items(&graph, &storage, "drv-me", None, 1, false, false, false)
+            .await
+            .unwrap();
     assert_eq!(partial_root.len(), 1);
-    let offline_root = cli::fetch_folder_items(&graph, &storage, "drv-me", None, 100, false, true, false)
-        .await
-        .unwrap();
-    assert_eq!(offline_root.len(), 3, "partial limit=1 fetch must not wipe cached siblings");
+    let offline_root =
+        cli::fetch_folder_items(&graph, &storage, "drv-me", None, 100, false, true, false)
+            .await
+            .unwrap();
+    assert_eq!(
+        offline_root.len(),
+        3,
+        "partial limit=1 fetch must not wipe cached siblings"
+    );
 
     // S6: Download doc.md (etag-v1), server edits to VERSION_2_EXTERNAL (etag-v2),
     // re-uploading edited downloaded file sends If-Match: "etag-v1" -> 412 conflict, preserves both remote and local!
@@ -468,7 +491,14 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
         .await
         .unwrap();
     let mut dl = graph
-        .download_item_to_file("drv-me", "item-doc", Some("doc.md"), Some("text/markdown"), None, tmp.path())
+        .download_item_to_file(
+            "drv-me",
+            "item-doc",
+            Some("doc.md"),
+            Some("text/markdown"),
+            None,
+            tmp.path(),
+        )
         .await
         .unwrap();
     cli::record_download_baseline(&storage, &doc_item, &mut dl);
@@ -477,13 +507,15 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
     // External server edit -> v2
     {
         let mut items = st.items.lock().await;
-        let entry = items.get_mut(&("drv-me".into(), "item-doc".into())).unwrap();
+        let entry = items
+            .get_mut(&("drv-me".into(), "item-doc".into()))
+            .unwrap();
         entry["eTag"] = json!("\"etag-v2\"");
         entry["size"] = json!(18);
-        st.contents
-            .lock()
-            .await
-            .insert(("drv-me".into(), "item-doc".into()), b"VERSION_2_EXTERNAL".to_vec());
+        st.contents.lock().await.insert(
+            ("drv-me".into(), "item-doc".into()),
+            b"VERSION_2_EXTERNAL".to_vec(),
+        );
     }
 
     // Edit downloaded file locally and attempt default re-upload (no --conflict replace)
@@ -505,7 +537,9 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
     let conflict_err = graph
         .upload_local_file_with_options("drv-me", None, None, &dl.path, &auto_opts)
         .await
-        .expect_err("conditional upload with stale ETag must fail with 412 even when PUT ignores If-Match");
+        .expect_err(
+            "conditional upload with stale ETag must fail with 412 even when PUT ignores If-Match",
+        );
     assert!(
         format!("{conflict_err:#}").contains("412"),
         "expected 412 conflict error, got: {conflict_err:#}"
@@ -517,7 +551,12 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
         "stale baseline must abort before sending any PUT/POST write"
     );
     assert_eq!(
-        st.contents.lock().await.get(&("drv-me".into(), "item-doc".into())).unwrap().as_slice(),
+        st.contents
+            .lock()
+            .await
+            .get(&("drv-me".into(), "item-doc".into()))
+            .unwrap()
+            .as_slice(),
         b"VERSION_2_EXTERNAL",
         "latest remote content must be preserved on conflict"
     );
@@ -535,13 +574,16 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
         .await
         .expect_err("zero-length conditional upload with stale ETag must fail with 412");
     assert!(format!("{zero_conflict:#}").contains("412"));
-    assert!(
-        !st.requests.lock().await[reqs_before_zero_stale..]
-            .iter()
-            .any(|(m, _, _)| m == "PUT" || m == "POST")
-    );
+    assert!(!st.requests.lock().await[reqs_before_zero_stale..]
+        .iter()
+        .any(|(m, _, _)| m == "PUT" || m == "POST"));
     assert_eq!(
-        st.contents.lock().await.get(&("drv-me".into(), "item-doc".into())).unwrap().as_slice(),
+        st.contents
+            .lock()
+            .await
+            .get(&("drv-me".into(), "item-doc".into()))
+            .unwrap()
+            .as_slice(),
         b"VERSION_2_EXTERNAL"
     );
 
@@ -573,7 +615,12 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
         "failed session creation must not upload any chunks"
     );
     assert_eq!(
-        st.contents.lock().await.get(&("drv-me".into(), "item-doc".into())).unwrap().as_slice(),
+        st.contents
+            .lock()
+            .await
+            .get(&("drv-me".into(), "item-doc".into()))
+            .unwrap()
+            .as_slice(),
         b"VERSION_RACED_BEFORE_SESSION"
     );
 
@@ -597,7 +644,12 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
         "clean conditional upload must use createUploadSession with If-Match: {clean_reqs:?}"
     );
     assert_eq!(
-        st.contents.lock().await.get(&("drv-me".into(), "item-doc".into())).unwrap().as_slice(),
+        st.contents
+            .lock()
+            .await
+            .get(&("drv-me".into(), "item-doc".into()))
+            .unwrap()
+            .as_slice(),
         b"LOCAL_EDIT_V2"
     );
 
@@ -625,7 +677,12 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
     );
     assert_eq!(zero_up.size, 0);
     assert_eq!(
-        st.contents.lock().await.get(&("drv-me".into(), "item-doc".into())).unwrap().as_slice(),
+        st.contents
+            .lock()
+            .await
+            .get(&("drv-me".into(), "item-doc".into()))
+            .unwrap()
+            .as_slice(),
         b""
     );
 
@@ -656,7 +713,12 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
         .unwrap();
     assert_eq!(replaced.id, "item-doc");
     assert_eq!(
-        st.contents.lock().await.get(&("drv-me".into(), "item-doc".into())).unwrap().as_slice(),
+        st.contents
+            .lock()
+            .await
+            .get(&("drv-me".into(), "item-doc".into()))
+            .unwrap()
+            .as_slice(),
         b"EXPLICIT_REPLACE_DATA"
     );
 
@@ -717,7 +779,12 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
             "CLI upload --if-match \"\" must not send PUT/POST"
         );
         assert_eq!(
-            st.contents.lock().await.get(&("drv-me".into(), "item-doc".into())).unwrap().as_slice(),
+            st.contents
+                .lock()
+                .await
+                .get(&("drv-me".into(), "item-doc".into()))
+                .unwrap()
+                .as_slice(),
             b"EXPLICIT_REPLACE_DATA",
             "CLI upload --if-match \"\" must preserve remote content"
         );
@@ -761,31 +828,43 @@ async fn e2e_sync_fixes_write_targeting_conditional_upload_partial_limit_and_off
             "MCP upload_file(if_match:\"\") must not send PUT/POST"
         );
         assert_eq!(
-            st.contents.lock().await.get(&("drv-me".into(), "item-doc".into())).unwrap().as_slice(),
+            st.contents
+                .lock()
+                .await
+                .get(&("drv-me".into(), "item-doc".into()))
+                .unwrap()
+                .as_slice(),
             b"EXPLICIT_REPLACE_DATA",
             "MCP upload_file(if_match:\"\") must preserve remote content"
         );
     }
 
     // S4: Offline sites search sends 0 network requests + unfollow persists false
-    let sites1 = cli::fetch_sites(&graph, &storage, None, 50, false, false, false).await.unwrap();
+    let sites1 = cli::fetch_sites(&graph, &storage, None, 50, false, false, false)
+        .await
+        .unwrap();
     assert_eq!(sites1.len(), 2);
     st.followed_sites.lock().await.clear();
-    let sites2 = cli::fetch_sites(&graph, &storage, None, 50, true, false, false).await.unwrap();
+    let sites2 = cli::fetch_sites(&graph, &storage, None, 50, true, false, false)
+        .await
+        .unwrap();
     assert!(sites2.iter().all(|s| !s.is_followed));
 
     let reqs_before = st.requests.lock().await.len();
     let offline_eng = cli::fetch_sites(&graph, &storage, Some("eng"), 50, false, true, false)
         .await
         .unwrap();
-    assert_eq!(st.requests.lock().await.len(), reqs_before, "offline sites search must make 0 network requests");
+    assert_eq!(
+        st.requests.lock().await.len(),
+        reqs_before,
+        "offline sites search must make 0 network requests"
+    );
     assert_eq!(offline_eng.len(), 1);
     assert_eq!(offline_eng[0].id, "site-eng");
     assert!(!offline_eng[0].is_followed);
 
     server.abort();
 }
-
 
 #[tokio::test]
 async fn regression_sharepoint_sp_11_exact_limit_200_completeness_and_cache_pruning() {
@@ -885,17 +964,22 @@ async fn regression_sharepoint_sp_11_exact_limit_200_completeness_and_cache_prun
     let (_cfg, graph, storage) = make_graph_and_storage(&base_url);
 
     // 1. Seed 201 items into cache
-    let all_201 = cli::fetch_folder_items(&graph, &storage, "drv-me", None, 250, false, false, false)
-        .await
-        .unwrap();
+    let all_201 =
+        cli::fetch_folder_items(&graph, &storage, "drv-me", None, 250, false, false, false)
+            .await
+            .unwrap();
     assert_eq!(all_201.len(), 201);
-    assert!(storage.get_drive_item("drv-me", "item-201").unwrap().is_some());
+    assert!(storage
+        .get_drive_item("drv-me", "item-201")
+        .unwrap()
+        .is_some());
 
     // 2. Server reduces to 200 items with NO nextLink; ls --limit 200 must prune deleted item-201!
     *st.mode.lock().await = "200_final".into();
-    let page_200 = cli::fetch_folder_items(&graph, &storage, "drv-me", None, 200, false, false, false)
-        .await
-        .unwrap();
+    let page_200 =
+        cli::fetch_folder_items(&graph, &storage, "drv-me", None, 200, false, false, false)
+            .await
+            .unwrap();
     assert_eq!(page_200.len(), 200);
     let offline_after_200 =
         cli::fetch_folder_items(&graph, &storage, "drv-me", None, 300, false, true, false)
@@ -907,7 +991,10 @@ async fn regression_sharepoint_sp_11_exact_limit_200_completeness_and_cache_prun
         "exact limit=200 without nextLink must prune deleted 201st item"
     );
     assert!(
-        storage.get_drive_item("drv-me", "item-201").unwrap().is_none(),
+        storage
+            .get_drive_item("drv-me", "item-201")
+            .unwrap()
+            .is_none(),
         "deleted item-201 must be absent from cache"
     );
 
@@ -953,9 +1040,10 @@ async fn regression_sharepoint_sp_11_exact_limit_200_completeness_and_cache_prun
 
     // 5. Regression control: page 2 error preserves existing cache
     *st.mode.lock().await = "page2_fails".into();
-    let page2_err = cli::fetch_folder_items(&graph, &storage, "drv-me", None, 200, false, false, false)
-        .await
-        .expect_err("page 2 failure must return error");
+    let page2_err =
+        cli::fetch_folder_items(&graph, &storage, "drv-me", None, 200, false, false, false)
+            .await
+            .expect_err("page 2 failure must return error");
     assert!(format!("{page2_err:#}").contains("500"));
     assert_eq!(
         cli::fetch_folder_items(&graph, &storage, "drv-me", None, 300, false, true, false)
@@ -968,4 +1056,3 @@ async fn regression_sharepoint_sp_11_exact_limit_200_completeness_and_cache_prun
 
     server.abort();
 }
-

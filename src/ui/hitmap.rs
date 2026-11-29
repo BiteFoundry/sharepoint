@@ -126,7 +126,10 @@ mod tests {
         let mut map = HitMap::new();
         map.add(Rect::new(0, 0, 20, 4), HitTarget::ListItem(1));
         map.add_line(2, 2, 8, HitTarget::Button(ButtonId::DownloadItem));
-        assert_eq!(map.hit(2, 3), Some(HitTarget::Button(ButtonId::DownloadItem)));
+        assert_eq!(
+            map.hit(2, 3),
+            Some(HitTarget::Button(ButtonId::DownloadItem))
+        );
         assert_eq!(map.hit(0, 0), Some(HitTarget::ListItem(1)));
         assert_eq!(map.hit(10, 10), None);
     }

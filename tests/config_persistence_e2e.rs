@@ -89,7 +89,10 @@ fn login_token_file_leaves_an_unparsable_config_alone() {
         .arg(&token_path)
         .output()
         .unwrap();
-    assert!(!out.status.success(), "a config that cannot be read back must not be replaced");
+    assert!(
+        !out.status.success(),
+        "a config that cannot be read back must not be replaced"
+    );
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("does not parse"),
         "stderr: {}",

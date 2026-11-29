@@ -53,12 +53,24 @@ impl ContextMenu {
                 let mut list = Vec::new();
                 if let Some(item) = app.active_item() {
                     if item.is_folder {
-                        list.push(MenuItem::new("Open Folder", Some("Enter"), Action::Activate));
+                        list.push(MenuItem::new(
+                            "Open Folder",
+                            Some("Enter"),
+                            Action::Activate,
+                        ));
                     } else {
-                        list.push(MenuItem::new("Download File", Some("d"), Action::DownloadSelected));
+                        list.push(MenuItem::new(
+                            "Download File",
+                            Some("d"),
+                            Action::DownloadSelected,
+                        ));
                     }
                     if item.is_image() {
-                        list.push(MenuItem::new("HD Image Preview", Some("v"), Action::OpenImagePreview));
+                        list.push(MenuItem::new(
+                            "HD Image Preview",
+                            Some("v"),
+                            Action::OpenImagePreview,
+                        ));
                     }
                     if item.markup_kind() == Some(crate::models::MarkupKind::Html) {
                         list.push(MenuItem::new(
@@ -79,26 +91,70 @@ impl ContextMenu {
                             Action::TogglePreviewRenderMode,
                         ));
                     }
-                    list.push(MenuItem::new("Create & Copy Share Link", Some("s"), Action::CreateAndCopyShareLink));
-                    list.push(MenuItem::new("Extract Links", Some("u"), Action::OpenLinkExtractor));
-                    list.push(MenuItem::new("Open in Browser", Some("o"), Action::OpenActiveWebUrl));
+                    list.push(MenuItem::new(
+                        "Create & Copy Share Link",
+                        Some("s"),
+                        Action::CreateAndCopyShareLink,
+                    ));
+                    list.push(MenuItem::new(
+                        "Extract Links",
+                        Some("u"),
+                        Action::OpenLinkExtractor,
+                    ));
+                    list.push(MenuItem::new(
+                        "Open in Browser",
+                        Some("o"),
+                        Action::OpenActiveWebUrl,
+                    ));
                     list.push(MenuItem::new("Rename", Some("r"), Action::OpenRenameItem));
-                    list.push(MenuItem::new("Pin / Unpin", Some("p"), Action::TogglePinCurrent));
-                    list.push(MenuItem::new("Delete", Some("x / Del"), Action::ConfirmDeleteSelected));
+                    list.push(MenuItem::new(
+                        "Pin / Unpin",
+                        Some("p"),
+                        Action::TogglePinCurrent,
+                    ));
+                    list.push(MenuItem::new(
+                        "Delete",
+                        Some("x / Del"),
+                        Action::ConfirmDeleteSelected,
+                    ));
                 }
-                list.push(MenuItem::new("Upload File…", Some("Ctrl+F"), Action::OpenFilePicker));
-                list.push(MenuItem::new("Paste Clipboard PNG", Some("Ctrl+V"), Action::UploadClipboardImage));
-                list.push(MenuItem::new("New Folder…", Some("n"), Action::OpenNewFolder));
+                list.push(MenuItem::new(
+                    "Upload File…",
+                    Some("Ctrl+F"),
+                    Action::OpenFilePicker,
+                ));
+                list.push(MenuItem::new(
+                    "Paste Clipboard PNG",
+                    Some("Ctrl+V"),
+                    Action::UploadClipboardImage,
+                ));
+                list.push(MenuItem::new(
+                    "New Folder…",
+                    Some("n"),
+                    Action::OpenNewFolder,
+                ));
                 list
             }
             ContextTarget::Global => vec![
                 MenuItem::new("Upload File…", Some("Ctrl+F"), Action::OpenFilePicker),
-                MenuItem::new("Paste Clipboard PNG", Some("Ctrl+V"), Action::UploadClipboardImage),
+                MenuItem::new(
+                    "Paste Clipboard PNG",
+                    Some("Ctrl+V"),
+                    Action::UploadClipboardImage,
+                ),
                 MenuItem::new("New Folder…", Some("n"), Action::OpenNewFolder),
                 MenuItem::new("Search Files", Some("/"), Action::OpenSearch),
-                MenuItem::new("Command Palette", Some("Ctrl+P"), Action::OpenOverlay(OverlayKind::CommandPalette)),
+                MenuItem::new(
+                    "Command Palette",
+                    Some("Ctrl+P"),
+                    Action::OpenOverlay(OverlayKind::CommandPalette),
+                ),
                 MenuItem::new("Refresh", Some("Ctrl+R"), Action::RefreshAll),
-                MenuItem::new("Settings", Some("Ctrl+,"), Action::OpenOverlay(OverlayKind::Settings)),
+                MenuItem::new(
+                    "Settings",
+                    Some("Ctrl+,"),
+                    Action::OpenOverlay(OverlayKind::Settings),
+                ),
                 MenuItem::new("Help", Some("?"), Action::OpenOverlay(OverlayKind::Help)),
                 MenuItem::new("Quit", Some("Ctrl+Q"), Action::QuitConfirm),
             ],

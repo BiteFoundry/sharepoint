@@ -66,7 +66,9 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             let (auth, graph, storage) = init_runtime(&config, false).await?;
             tui::run_tui(config, auth, graph, storage, persona).await
         }
-        Some(Command::Tui { persona: override_p }) => {
+        Some(Command::Tui {
+            persona: override_p,
+        }) => {
             let effective = override_p
                 .as_deref()
                 .and_then(Persona::parse_str)
@@ -112,9 +114,7 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             offline,
             cached,
             json: as_json,
-        }) => {
-            sites::cmd_sites(&config, search, limit, refresh, offline, cached, as_json).await
-        }
+        }) => sites::cmd_sites(&config, search, limit, refresh, offline, cached, as_json).await,
         Some(Command::Drives {
             site,
             refresh,
@@ -137,17 +137,8 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             compact,
         }) => {
             files::cmd_ls(
-                &config,
-                persona,
-                path_or_id,
-                drive,
-                site,
-                limit,
-                refresh,
-                offline,
-                cached,
-                as_json,
-                compact,
+                &config, persona, path_or_id, drive, site, limit, refresh, offline, cached,
+                as_json, compact,
             )
             .await
         }
@@ -189,7 +180,18 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             site,
             max_bytes,
             json: as_json,
-        }) => files::cmd_cat(&config, persona, item_or_path, drive, site, max_bytes, as_json).await,
+        }) => {
+            files::cmd_cat(
+                &config,
+                persona,
+                item_or_path,
+                drive,
+                site,
+                max_bytes,
+                as_json,
+            )
+            .await
+        }
         Some(Command::Download {
             item_or_path,
             drive,
@@ -237,7 +239,19 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             name,
             parent,
             json: as_json,
-        }) => files::cmd_mv(&config, persona, item_or_path, drive, site, name, parent, as_json).await,
+        }) => {
+            files::cmd_mv(
+                &config,
+                persona,
+                item_or_path,
+                drive,
+                site,
+                name,
+                parent,
+                as_json,
+            )
+            .await
+        }
         Some(Command::Rm {
             item_or_path,
             drive,
@@ -295,8 +309,17 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             rows,
             protocol,
         }) => {
-            files::cmd_preview(&config, persona, item_or_path, drive, site, cols, rows, protocol)
-                .await
+            files::cmd_preview(
+                &config,
+                persona,
+                item_or_path,
+                drive,
+                site,
+                cols,
+                rows,
+                protocol,
+            )
+            .await
         }
         Some(Command::PreviewFile {
             image_path,

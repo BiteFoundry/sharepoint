@@ -232,10 +232,7 @@ mod tests {
             "filegpj.exeiso"
         );
         // Invisible Unicode Tag prompt-injection block (U+E0000..=U+E007F)
-        let injected = format!(
-            "Normal title{}{}{}!",
-            '\u{E0001}', '\u{E0069}', '\u{E007F}'
-        );
+        let injected = format!("Normal title{}{}{}!", '\u{E0001}', '\u{E0069}', '\u{E007F}');
         assert_eq!(sanitize_terminal_text(&injected), "Normal title!");
     }
 

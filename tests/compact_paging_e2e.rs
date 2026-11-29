@@ -544,7 +544,9 @@ async fn spawn_mock(
                 mock.record(&uri).await;
                 (
                     StatusCode::NOT_FOUND,
-                    Json(json!({ "error": { "code": "itemNotFound", "message": "Site not found" } })),
+                    Json(
+                        json!({ "error": { "code": "itemNotFound", "message": "Site not found" } }),
+                    ),
                 )
             }),
         )
@@ -1287,7 +1289,11 @@ async fn drives_site_prefix_ambiguity_preserves_candidates_without_404_fallback(
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines.len(), 1, "expected single-line JSON error, got: {stdout}");
+    assert_eq!(
+        lines.len(),
+        1,
+        "expected single-line JSON error, got: {stdout}"
+    );
     let err_json: Value = serde_json::from_str(lines[0]).unwrap();
     assert_eq!(err_json["ok"], false);
     assert_eq!(err_json["error"]["code"], "ambiguous");
@@ -1368,7 +1374,10 @@ async fn mcp_starts_unauthenticated_and_serves_initialize_tools_list_and_whoami(
     assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 20);
     assert_eq!(replies[2]["id"], 3);
     assert_eq!(replies[2]["result"]["isError"], false);
-    assert_eq!(replies[2]["result"]["structuredContent"]["authenticated"], false);
+    assert_eq!(
+        replies[2]["result"]["structuredContent"]["authenticated"],
+        false
+    );
     assert_eq!(replies[3]["id"], 4);
     assert_eq!(replies[3]["result"]["isError"], true);
     assert!(replies[3]["result"]["content"][0]["text"]

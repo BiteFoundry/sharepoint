@@ -123,7 +123,8 @@ impl AppState {
             } => self.handle_item_deleted(drive_id, item_id, raw_drive_id, raw_item_id, name, ui),
             UiMsg::ShareLinkCreated { item_id, link } => {
                 let copied = copy_text_to_clipboard(&link.web_url).is_ok();
-                self.created_share_links.insert(item_id, link.web_url.clone());
+                self.created_share_links
+                    .insert(item_id, link.web_url.clone());
                 let suffix = if copied { " (copied to clipboard)" } else { "" };
                 ui.toast(
                     format!("Share link: {}{suffix}", link.web_url),
@@ -344,7 +345,9 @@ impl AppState {
                 return;
             }
         }
-        let is_text_req = inflight_key.as_deref().is_none_or(|k| k.starts_with("txt:"));
+        let is_text_req = inflight_key
+            .as_deref()
+            .is_none_or(|k| k.starts_with("txt:"));
         if let Some(key) = inflight_key {
             self.inflight_previews.remove(&key);
             self.inflight_text_revisions.remove(&key);
@@ -352,10 +355,8 @@ impl AppState {
         }
         if is_text_req {
             if self.is_active_text_item(&drive_id, &item_id) {
-                self.preview_errors.insert(
-                    Self::text_preview_inflight_key(&drive_id, &item_id),
-                    error,
-                );
+                self.preview_errors
+                    .insert(Self::text_preview_inflight_key(&drive_id, &item_id), error);
             }
         } else {
             let err_key = self
@@ -368,11 +369,7 @@ impl AppState {
         }
     }
 
-    fn handle_image_bytes_fetched(
-        &mut self,
-        cache_key: String,
-        result: Result<Arc<[u8]>, String>,
-    ) {
+    fn handle_image_bytes_fetched(&mut self, cache_key: String, result: Result<Arc<[u8]>, String>) {
         let Some(pending) = self.inflight_raw_images.remove(&cache_key) else {
             return;
         };
@@ -504,12 +501,13 @@ impl AppState {
             }
             self.refresh_open_overlays_for_items(ui);
             self.ensure_inspector_loaded(ui);
-            self.sync_ctrl.request(crate::sync::SyncCommand::SyncFolder {
-                drive_id: item.drive_id,
-                parent_id,
-                reuse_startup_root: false,
-                limit: self.requested_folder_limit(),
-            });
+            self.sync_ctrl
+                .request(crate::sync::SyncCommand::SyncFolder {
+                    drive_id: item.drive_id,
+                    parent_id,
+                    reuse_startup_root: false,
+                    limit: self.requested_folder_limit(),
+                });
         }
     }
 
@@ -519,19 +517,24 @@ impl AppState {
         parent_id: Option<String>,
         ui: &mut UiState,
     ) {
-        ui.toast(format!("Created folder '{}'", folder.name), ToastKind::Success);
+        ui.toast(
+            format!("Created folder '{}'", folder.name),
+            ToastKind::Success,
+        );
         if self.active_folder_target() == Some((folder.drive_id.clone(), parent_id.clone())) {
-            self.current_items.retain(|existing| existing.id != folder.id);
+            self.current_items
+                .retain(|existing| existing.id != folder.id);
             self.current_items.push(folder.clone());
             self.active_selected_id = Some(folder.id.clone());
             self.loading_folder = false;
             self.reconcile_selection_after_items_update(ui);
-            self.sync_ctrl.request(crate::sync::SyncCommand::SyncFolder {
-                drive_id: folder.drive_id,
-                parent_id,
-                reuse_startup_root: false,
-                limit: self.requested_folder_limit(),
-            });
+            self.sync_ctrl
+                .request(crate::sync::SyncCommand::SyncFolder {
+                    drive_id: folder.drive_id,
+                    parent_id,
+                    reuse_startup_root: false,
+                    limit: self.requested_folder_limit(),
+                });
         }
     }
 

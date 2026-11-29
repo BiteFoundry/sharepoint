@@ -93,8 +93,8 @@ impl Storage {
     }
 
     pub fn open_readonly(path: &Path) -> Result<Self> {
-        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let flags =
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = rusqlite::Connection::open_with_flags(path, flags)?;
         db::init_reader_connection(&conn)?;
         let trigram_enabled: bool = conn
@@ -140,9 +140,9 @@ impl Storage {
     }
 
     fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, rusqlite::Connection>> {
-        self.writer
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Failed to acquire SQLite connection lock (poisoned mutex)"))
+        self.writer.lock().map_err(|_| {
+            anyhow::anyhow!("Failed to acquire SQLite connection lock (poisoned mutex)")
+        })
     }
 
     fn read_conn(&self) -> Result<ReadConnGuard<'_>> {
@@ -247,11 +247,7 @@ impl Storage {
         drives::replace_folder_children_by_path(&mut conn, drive_id, folder_path, items)
     }
 
-    pub fn get_drive_item_by_path(
-        &self,
-        drive_id: &str,
-        path: &str,
-    ) -> Result<Option<DriveItem>> {
+    pub fn get_drive_item_by_path(&self, drive_id: &str, path: &str) -> Result<Option<DriveItem>> {
         let conn = self.read_conn()?;
         drives::get_drive_item_by_path(&conn, drive_id, path)
     }
@@ -397,7 +393,10 @@ impl Storage {
         drives::upsert_download_baseline(&conn, baseline)
     }
 
-    pub fn update_download_baseline_if_same_item(&self, baseline: &DownloadBaseline) -> Result<bool> {
+    pub fn update_download_baseline_if_same_item(
+        &self,
+        baseline: &DownloadBaseline,
+    ) -> Result<bool> {
         let conn = self.lock_conn()?;
         drives::update_download_baseline_if_same_item(&conn, baseline)
     }
@@ -467,7 +466,9 @@ mod tests {
         storage.upsert_drive_items(&items).unwrap();
 
         // FTS5 trigram match (>= 3 chars)
-        let fts_hits = storage.search_items("kubernetes", Some("drv-1"), 10).unwrap();
+        let fts_hits = storage
+            .search_items("kubernetes", Some("drv-1"), 10)
+            .unwrap();
         assert_eq!(fts_hits.len(), 1);
         assert_eq!(fts_hits[0].item.id, "item-1");
 
@@ -500,7 +501,10 @@ mod tests {
         // Delete removes item and FTS entry cleanly
         storage.delete_drive_item("drv-1", "item-1").unwrap();
         assert!(storage.get_drive_item("drv-1", "item-1").unwrap().is_none());
-        assert!(storage.search_items("kubernetes", None, 10).unwrap().is_empty());
+        assert!(storage
+            .search_items("kubernetes", None, 10)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -560,7 +564,10 @@ mod tests {
         };
         storage.upsert_drive_items(&[spec_root]).unwrap();
 
-        let stored_spec = storage.get_drive_item("drv-me", "item-spec").unwrap().unwrap();
+        let stored_spec = storage
+            .get_drive_item("drv-me", "item-spec")
+            .unwrap()
+            .unwrap();
         assert_eq!(stored_spec.parent_path, "");
         assert_eq!(stored_spec.display_path(), "/spec.md");
 
@@ -583,7 +590,10 @@ mod tests {
         storage
             .replace_folder_children("drv-me", None, std::slice::from_ref(&folder))
             .unwrap();
-        assert!(storage.get_drive_item("drv-me", "item-spec").unwrap().is_none());
+        assert!(storage
+            .get_drive_item("drv-me", "item-spec")
+            .unwrap()
+            .is_none());
         assert!(storage
             .search_items("spec.md", Some("drv-me"), 10)
             .unwrap()
@@ -591,18 +601,34 @@ mod tests {
 
         // S2: Path-based folder replace prunes gone.md, then deleting fld-proj removes keep.md descendant
         storage
-            .replace_folder_children_by_path("drv-me", "/Projects", std::slice::from_ref(&keep_proj))
+            .replace_folder_children_by_path(
+                "drv-me",
+                "/Projects",
+                std::slice::from_ref(&keep_proj),
+            )
             .unwrap();
-        assert!(storage.get_drive_item("drv-me", "item-gone").unwrap().is_none());
+        assert!(storage
+            .get_drive_item("drv-me", "item-gone")
+            .unwrap()
+            .is_none());
         assert!(storage
             .search_items("gone.md", Some("drv-me"), 10)
             .unwrap()
             .is_empty());
-        assert!(storage.get_drive_item("drv-me", "item-keep").unwrap().is_some());
+        assert!(storage
+            .get_drive_item("drv-me", "item-keep")
+            .unwrap()
+            .is_some());
 
         storage.delete_drive_item("drv-me", "fld-proj").unwrap();
-        assert!(storage.get_drive_item("drv-me", "fld-proj").unwrap().is_none());
-        assert!(storage.get_drive_item("drv-me", "item-keep").unwrap().is_none());
+        assert!(storage
+            .get_drive_item("drv-me", "fld-proj")
+            .unwrap()
+            .is_none());
+        assert!(storage
+            .get_drive_item("drv-me", "item-keep")
+            .unwrap()
+            .is_none());
         assert!(storage
             .search_items("keep.md", Some("drv-me"), 10)
             .unwrap()
@@ -626,13 +652,15 @@ mod tests {
         storage
             .upsert_sites_with_follow_state(&[site_eng_followed.clone(), site_mkt.clone()])
             .unwrap();
-        assert!(storage
-            .list_sites()
-            .unwrap()
-            .into_iter()
-            .find(|s| s.id == "site-eng")
-            .unwrap()
-            .is_followed);
+        assert!(
+            storage
+                .list_sites()
+                .unwrap()
+                .into_iter()
+                .find(|s| s.id == "site-eng")
+                .unwrap()
+                .is_followed
+        );
 
         let site_eng_unfollowed = SharePointSite {
             is_followed: false,
@@ -641,12 +669,14 @@ mod tests {
         storage
             .upsert_sites_with_follow_state(&[site_eng_unfollowed, site_mkt])
             .unwrap();
-        assert!(!storage
-            .list_sites()
-            .unwrap()
-            .into_iter()
-            .find(|s| s.id == "site-eng")
-            .unwrap()
-            .is_followed);
+        assert!(
+            !storage
+                .list_sites()
+                .unwrap()
+                .into_iter()
+                .find(|s| s.id == "site-eng")
+                .unwrap()
+                .is_followed
+        );
     }
 }

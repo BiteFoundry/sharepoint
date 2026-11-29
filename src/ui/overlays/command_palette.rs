@@ -33,33 +33,93 @@ fn palette_commands() -> Vec<PaletteItem> {
     let cmds = [
         ("Go to OneDrive: My Files", "", Action::OpenOneDriveRoot),
         ("Go to OneDrive: Recent", "", Action::OpenRecent),
-        ("Go to OneDrive: Shared with Me", "", Action::OpenSharedWithMe),
-        ("Upload File (File Picker + zoxide)", "Ctrl+F", Action::OpenFilePicker),
-        ("Paste Clipboard Image as PNG", "Ctrl+V", Action::UploadClipboardImage),
+        (
+            "Go to OneDrive: Shared with Me",
+            "",
+            Action::OpenSharedWithMe,
+        ),
+        (
+            "Upload File (File Picker + zoxide)",
+            "Ctrl+F",
+            Action::OpenFilePicker,
+        ),
+        (
+            "Paste Clipboard Image as PNG",
+            "Ctrl+V",
+            Action::UploadClipboardImage,
+        ),
         ("New Folder", "n", Action::OpenNewFolder),
         ("Download Selected File", "d", Action::DownloadSelected),
         ("Rename Selected Item", "r", Action::OpenRenameItem),
-        ("Delete Selected Item", "x / Del", Action::ConfirmDeleteSelected),
-        ("Create & Copy Share Link", "s", Action::CreateAndCopyShareLink),
-        ("Open Selected Item in Browser", "o", Action::OpenActiveWebUrl),
-        ("HD Image / Interactive HTML Preview", "v / Alt+v", Action::OpenImagePreview),
-        ("Serve Selected HTML Locally in Browser", "o", Action::ServeActiveHtml),
+        (
+            "Delete Selected Item",
+            "x / Del",
+            Action::ConfirmDeleteSelected,
+        ),
+        (
+            "Create & Copy Share Link",
+            "s",
+            Action::CreateAndCopyShareLink,
+        ),
+        (
+            "Open Selected Item in Browser",
+            "o",
+            Action::OpenActiveWebUrl,
+        ),
+        (
+            "HD Image / Interactive HTML Preview",
+            "v / Alt+v",
+            Action::OpenImagePreview,
+        ),
+        (
+            "Serve Selected HTML Locally in Browser",
+            "o",
+            Action::ServeActiveHtml,
+        ),
         ("Extract Links from File", "u", Action::OpenLinkExtractor),
-        ("Toggle Inline Link URLs (href)", "h", Action::ToggleShowLinkUrls),
-        ("Toggle Markdown/HTML Rendered Preview", "m", Action::TogglePreviewRenderMode),
-        ("Cycle Sort Mode (Name / Modified / Size / Type)", "S", Action::CycleSortMode),
+        (
+            "Toggle Inline Link URLs (href)",
+            "h",
+            Action::ToggleShowLinkUrls,
+        ),
+        (
+            "Toggle Markdown/HTML Rendered Preview",
+            "m",
+            Action::TogglePreviewRenderMode,
+        ),
+        (
+            "Cycle Sort Mode (Name / Modified / Size / Type)",
+            "S",
+            Action::CycleSortMode,
+        ),
         ("Load More Items in This Folder", "L", Action::LoadMoreItems),
         ("Search Files (FTS5 + Graph)", "/", Action::OpenSearch),
         ("Sync / Refresh All", "Ctrl+R / F5", Action::RefreshAll),
         ("Toggle Left Sidebar", "Ctrl+B", Action::ToggleNavRail),
-        ("Toggle List Density (Cozy / Compact)", "Ctrl+D", Action::ToggleDensity),
+        (
+            "Toggle List Density (Cozy / Compact)",
+            "Ctrl+D",
+            Action::ToggleDensity,
+        ),
         ("Cycle Color Theme", "", Action::CycleTheme),
         ("Cycle Image Protocol", "", Action::CycleImageProtocol),
-        ("Toggle Inline Image Previews", "", Action::ToggleInlineImages),
+        (
+            "Toggle Inline Image Previews",
+            "",
+            Action::ToggleInlineImages,
+        ),
         ("Toggle Notifications", "", Action::ToggleNotify),
         ("Check for Updates", "", Action::CheckForUpdates),
-        ("Settings", "Ctrl+,", Action::OpenOverlay(OverlayKind::Settings)),
-        ("Keyboard Shortcuts Help", "?", Action::OpenOverlay(OverlayKind::Help)),
+        (
+            "Settings",
+            "Ctrl+,",
+            Action::OpenOverlay(OverlayKind::Settings),
+        ),
+        (
+            "Keyboard Shortcuts Help",
+            "?",
+            Action::OpenOverlay(OverlayKind::Help),
+        ),
         ("Quit", "Ctrl+Q", Action::QuitConfirm),
     ];
 
@@ -298,7 +358,8 @@ impl CommandPalette {
             } else {
                 Style::default()
             };
-            let right_w = unicode_width::UnicodeWidthStr::width(item.shortcut.as_str()).clamp(8, 20);
+            let right_w =
+                unicode_width::UnicodeWidthStr::width(item.shortcut.as_str()).clamp(8, 20);
             let label_w = (inner.width as usize).saturating_sub(right_w + 3).max(10);
             let truncated_label = crate::ui::truncate_width(&item.label, label_w);
             let used_w = unicode_width::UnicodeWidthStr::width(truncated_label.as_str());

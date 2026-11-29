@@ -38,7 +38,10 @@ pub struct ImagePreviewOverlay {
 }
 
 impl ImagePreviewOverlay {
-    pub fn from_folder_items(all_items: &[DriveItem], active_item_id: Option<&str>) -> Option<Self> {
+    pub fn from_folder_items(
+        all_items: &[DriveItem],
+        active_item_id: Option<&str>,
+    ) -> Option<Self> {
         let images: Vec<DriveItem> = all_items.iter().filter(|i| i.is_image()).cloned().collect();
         if images.is_empty() {
             return None;
@@ -194,10 +197,7 @@ impl ImagePreviewOverlay {
             .saturating_sub(2 + if show_close_pill { close_w + 2 } else { 0 })
             as usize;
 
-        let name = self
-            .current()
-            .map(|i| i.name.as_str())
-            .unwrap_or("Image");
+        let name = self.current().map(|i| i.name.as_str()).unwrap_or("Image");
         let title = format!(
             " {name} ({}/{}) · {}% · {} · ↑↓/Wheel Scroll · [/] Prev/Next · +/- Zoom · p Proto · d DL ",
             self.index + 1,
@@ -343,10 +343,7 @@ impl ImagePreviewOverlay {
                     .saturating_add(view_h as usize)
                     .min(rendered.lines.len());
                 let visible_lines: Vec<Line<'static>> = rendered.lines[start..end].to_vec();
-                frame.render_widget(
-                    Paragraph::new(visible_lines).scroll((0, sx)),
-                    draw_rect,
-                );
+                frame.render_widget(Paragraph::new(visible_lines).scroll((0, sx)), draw_rect);
             }
 
             if show_scrollbar {
@@ -413,7 +410,15 @@ mod tests {
         let (nudge_tx, _nudge_rx) = mpsc::unbounded_channel::<SyncCommand>();
         let sync_ctrl = SyncController::from_channels(focus_tx, nudge_tx);
         let (ui_tx, _ui_rx) = mpsc::unbounded_channel::<UiMsg>();
-        let app = AppState::new(cfg.clone(), Persona::SharePoint, auth, graph, storage, sync_ctrl, ui_tx);
+        let app = AppState::new(
+            cfg.clone(),
+            Persona::SharePoint,
+            auth,
+            graph,
+            storage,
+            sync_ctrl,
+            ui_tx,
+        );
         let ui = UiState::from_config(&cfg);
         (app, ui)
     }
@@ -555,7 +560,10 @@ mod tests {
         let png = make_tall_png(400, 2000);
         let area = Rect::new(0, 0, 100, 30);
 
-        for proto in [TerminalImageProtocol::Halfblock, TerminalImageProtocol::Sixel] {
+        for proto in [
+            TerminalImageProtocol::Halfblock,
+            TerminalImageProtocol::Sixel,
+        ] {
             let (mut app, mut ui) = test_app_and_ui();
             ui.graphics_caps = TerminalGraphicsCaps {
                 protocol: proto,
@@ -568,8 +576,7 @@ mod tests {
                     .unwrap();
             let fit = overlay.fit_box(area.width, area.height);
             let rendered =
-                decode_and_render_for_protocol(&png, fit, (25, 25, 25), ui.graphics_caps)
-                    .unwrap();
+                decode_and_render_for_protocol(&png, fit, (25, 25, 25), ui.graphics_caps).unwrap();
             let total_rows = if proto == TerminalImageProtocol::Halfblock {
                 rendered.lines.len() as u16
             } else {
