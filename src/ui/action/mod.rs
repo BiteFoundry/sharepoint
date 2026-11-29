@@ -1,0 +1,286 @@
+//! Central `Action` enum and `dispatch(action, app, ui) -> bool` router.
+
+mod mouse;
+mod mutations;
+mod navigation;
+mod overlays;
+mod workspace;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+
+use super::app::{AppState, Focus, NarrowPane, UiState};
+use super::hitmap::HitTarget;
+use super::overlays::context_menu::{ContextMenu, ContextTarget};
+use super::overlays::{Overlay, OverlayKind, OverlayOutcome};
+
+#[cfg(test)]
+use super::{
+    app::{ActiveViewSource, UiMsg},
+    drive_view::{inspector_body_height, list_visible_items},
+    hitmap::ButtonId,
+    nav_pane::{build_nav_rows, NavRow},
+    toast::ToastKind,
+};
+
+#[cfg(test)]
+use self::navigation::site_row_activation;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Quit,
+    QuitConfirm,
+    Noop,
+
+    // Focus & layout
+    Focus(Focus),
+    NextFocus,
+    PrevFocus,
+    ToggleNavRail,
+    SelectNarrowPane(NarrowPane),
+    ToggleNotify,
+    ToggleDensity,
+    CycleTheme,
+    PreviewTheme(Box<bitefoundry_theme::ThemeTokens>),
+    ApplyTheme {
+        id: String,
+        label: String,
+        tokens: Box<bitefoundry_theme::ThemeTokens>,
+    },
+    RevertThemePreview {
+        original_tokens: Option<Box<bitefoundry_theme::ThemeTokens>>,
+    },
+    CycleSortMode,
+    ShowDownloadDir,
+
+    // Navigation & movement
+    MoveUp,
+    MoveDown,
+    ScrollPageUp,
+    ScrollPageDown,
+    ScrollTop,
+    ScrollBottom,
+    MouseScroll {
+        delta: i32,
+        column: u16,
+        row: u16,
+    },
+    Activate,
+    /// Sidebar: expand the selected section or site (never collapses), step into an already
+    /// expanded one, or open a leaf row.
+    NavExpand,
+    /// Sidebar: collapse the selected section or site, or step out to its parent row.
+    NavCollapse,
+    NavigateUp,
+    OpenOneDriveRoot,
+    OpenRecent,
+    OpenSharedWithMe,
+    SelectDrive {
+        drive_id: String,
+        label: String,
+    },
+    TogglePinCurrent,
+
+    // File operations
+    DownloadSelected,
+    OpenFilePicker,
+    UploadLocalFile(PathBuf),
+    UploadClipboardImage,
+    OpenNewFolder,
+    CreateFolder {
+        name: String,
+    },
+    OpenRenameItem,
+    RenameItem {
+        drive_id: String,
+        item_id: String,
+        new_name: String,
+    },
+    ConfirmDeleteSelected,
+    ExecuteDelete {
+        drive_id: String,
+        item_id: String,
+        name: String,
+    },
+    CreateAndCopyShareLink,
+    OpenActiveWebUrl,
+
+    // Links & image preview
+    OpenLinkExtractor,
+    ToggleShowLinkUrls,
+    TogglePreviewRenderMode,
+    OpenUrl(String),
+    CopyUrlToClipboard(String),
+    ToggleInlineImages,
+    OpenImagePreview,
+    OpenHtmlPreview,
+    ServeActiveHtml,
+    ServeHtmlInBrowser {
+        title: String,
+        html: String,
+    },
+    LoadPreviewImage,
+    CycleImageProtocol,
+    DownloadPreviewImage,
+
+    // Search & sync
+    OpenSearch,
+    OpenSearchWithQuery(String),
+    SearchLocalFiles(String),
+    SearchRemoteFiles(String),
+    JumpToSearchHit(usize),
+    RefreshAll,
+    /// Load one more page of a folder whose listing was cut short.
+    LoadMoreItems,
+
+    // Overlay text editing & mouse
+    Input(char),
+    Paste(String),
+    Backspace,
+    DeleteForward,
+    Tab,
+    CursorLeft,
+    CursorRight,
+    CursorUp,
+    CursorDown,
+    CursorHome,
+    CursorEnd,
+    OpenOverlay(OverlayKind),
+    CloseOverlay,
+    OverlaySubmit,
+    OpenContextMenuHere,
+    OpenContextMenuAt {
+        column: u16,
+        row: u16,
+    },
+    Click {
+        column: u16,
+        row: u16,
+    },
+    ShowToast(String),
+    CheckForUpdates,
+}
+
+/// Dispatches an `Action`, mutating `app` and `ui`.
+/// Returns `true` when the application should exit.
+pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
+    if matches!(action, Action::Quit) {
+        return true;
+    }
+
+    if let Action::Click { column, row } = action {
+        return mouse::handle_click(column, row, app, ui);
+    }
+
+    if let Action::OpenContextMenuAt { column, row } = action {
+        if !ui.overlays.is_empty() {
+            if matches!(ui.overlays.last(), Some(Overlay::ContextMenu(_))) {
+                ui.pop_overlay();
+            } else {
+                return false;
+            }
+        }
+        let target = match ui.hitmap.hit(row, column) {
+            Some(HitTarget::ListItem(idx)) => {
+                ui.focus = Focus::List;
+                navigation::select_list_index(idx, app, ui);
+                ContextTarget::DriveItem(idx)
+            }
+            Some(HitTarget::Pane(Focus::Inspector))
+            | Some(HitTarget::PreviewImageChip)
+            | Some(HitTarget::WebLinkUrl) => {
+                if app.active_item().is_some() {
+                    ui.focus = Focus::Inspector;
+                    let idx = ui.list_scroll.selected_idx.unwrap_or(0);
+                    ContextTarget::DriveItem(idx)
+                } else {
+                    ContextTarget::Global
+                }
+            }
+            _ => {
+                let pos = ratatui::layout::Position::new(column, row);
+                if ui.inspector_scroll.area.contains(pos) && app.active_item().is_some() {
+                    ui.focus = Focus::Inspector;
+                    let idx = ui.list_scroll.selected_idx.unwrap_or(0);
+                    ContextTarget::DriveItem(idx)
+                } else {
+                    ContextTarget::Global
+                }
+            }
+        };
+        let active_item = app.active_item();
+        let menu = ContextMenu::build(target, (column, row), active_item.as_ref());
+        ui.push_overlay(Overlay::context_menu(menu));
+        return false;
+    }
+
+    if matches!(action, Action::OpenContextMenuHere) && ui.overlays.is_empty() {
+        let active_item = app.active_item();
+        let target =
+            if (ui.focus == Focus::List || ui.focus == Focus::Inspector) && active_item.is_some() {
+                let idx = ui.list_scroll.selected_idx.unwrap_or(0);
+                ContextTarget::DriveItem(idx)
+            } else {
+                ContextTarget::Global
+            };
+        let anchor = (ui.term_width / 3, ui.term_height / 3);
+        let menu = ContextMenu::build(target, anchor, active_item.as_ref());
+        ui.push_overlay(Overlay::context_menu(menu));
+        return false;
+    }
+
+    // Route through top overlay first when any overlay is open
+    if let Some(mut top) = ui.overlays.pop() {
+        let outcome = top.handle(&action, app, ui);
+        match &outcome {
+            OverlayOutcome::Close | OverlayOutcome::CloseAndDispatch(_) => {}
+            _ => ui.overlays.push(top),
+        }
+        match outcome {
+            OverlayOutcome::Handled | OverlayOutcome::Close => return false,
+            OverlayOutcome::Dispatch(next) | OverlayOutcome::CloseAndDispatch(next) => {
+                // Route overlay-emitted actions directly to workspace dispatch so they are
+                // never swallowed by the still-open overlay that emitted them.
+                return dispatch_workspace(next, app, ui);
+            }
+            OverlayOutcome::NotHandled => {}
+        }
+    }
+
+    dispatch_workspace(action, app, ui)
+}
+
+pub(super) fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
+    match action {
+        Action::Quit => true,
+        Action::QuitConfirm => {
+            ui.push_overlay(Overlay::confirm(
+                "Quit SharePoint / OneDrive TUI?",
+                Some(Action::Quit),
+            ));
+            false
+        }
+        Action::Noop => false,
+        other => {
+            let action = match navigation::try_dispatch(other, app, ui) {
+                Ok(quit) => return quit,
+                Err(action) => action,
+            };
+            let action = match mutations::try_dispatch(action, app, ui) {
+                Ok(quit) => return quit,
+                Err(action) => action,
+            };
+            let action = match overlays::try_dispatch(action, app, ui) {
+                Ok(quit) => return quit,
+                Err(action) => action,
+            };
+            let action = match mouse::try_dispatch(action, app, ui) {
+                Ok(quit) => return quit,
+                Err(action) => action,
+            };
+            workspace::dispatch_remaining(action, app, ui)
+        }
+    }
+}

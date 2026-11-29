@@ -14,9 +14,9 @@ use crate::{
     models::{format_human_size, VirtualListAvailability},
     ui::{
         app::{AppState, Focus, PendingPixelGraphic, UiState},
+        chrome::{truncate_width, wrap_lines_to_width, wrapped_line_count},
         hitmap::{ButtonId, HitMap, HitTarget},
         markup::{self, CachedMarkupPreview, MarkupCacheKey, MarkupKind},
-        truncate_width,
     },
 };
 
@@ -633,7 +633,7 @@ pub fn draw_inspector(
                 ),
                 theme.accent_style(),
             )));
-            let img_doc_row = crate::ui::wrapped_line_count(&lines, body_area.width);
+            let img_doc_row = wrapped_line_count(&lines, body_area.width);
             if rendered.protocol.is_pixel()
                 && rendered.pixel_payload.is_some()
                 && ui.overlays.is_empty()
@@ -726,7 +726,7 @@ pub fn draw_inspector(
                     )));
                     push_capped_raw_preview_lines(&mut body_lines, content, total_lines, theme);
                 }
-                let wrapped_lines = crate::ui::wrap_lines_to_width(body_lines, body_area.width);
+                let wrapped_lines = wrap_lines_to_width(body_lines, body_area.width);
                 ui.markup_cache = Some(CachedMarkupPreview {
                     key: cache_key,
                     wrapped_lines,
@@ -756,7 +756,7 @@ pub fn draw_inspector(
         )));
     }
 
-    let wrapped_prefix = crate::ui::wrap_lines_to_width(lines, body_area.width);
+    let wrapped_prefix = wrap_lines_to_width(lines, body_area.width);
     let body_slice: &[Line<'static>] = if use_markup_cache {
         ui.markup_cache
             .as_ref()
@@ -1214,7 +1214,11 @@ mod tests {
         assert!(ui.render_markup);
 
         // 4. ContextMenu, CommandPalette, and Settings all wire TogglePreviewRenderMode
-        let menu = ContextMenu::build(ContextTarget::DriveItem(0), (0, 0), &app, &ui);
+        let menu = ContextMenu::build(
+            ContextTarget::DriveItem(0),
+            (0, 0),
+            app.active_item().as_ref(),
+        );
         assert!(menu
             .items
             .iter()

@@ -366,13 +366,13 @@ impl CommandPalette {
             let right_w =
                 unicode_width::UnicodeWidthStr::width(item.shortcut.as_str()).clamp(8, 20);
             let label_w = (inner.width as usize).saturating_sub(right_w + 3).max(10);
-            let truncated_label = crate::ui::truncate_width(&item.label, label_w);
+            let truncated_label = crate::ui::chrome::truncate_width(&item.label, label_w);
             let used_w = unicode_width::UnicodeWidthStr::width(truncated_label.as_str());
             let pad = label_w.saturating_sub(used_w);
             let line = Line::from(vec![
                 Span::styled(format!(" {truncated_label}{}", " ".repeat(pad)), style),
                 Span::styled(
-                    crate::ui::truncate_width(&item.shortcut, right_w),
+                    crate::ui::chrome::truncate_width(&item.shortcut, right_w),
                     theme.muted_style(),
                 ),
             ]);

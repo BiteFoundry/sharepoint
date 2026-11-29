@@ -2222,23 +2222,6 @@ fn handle_poll_error(
     }
 }
 
-/// Helper to combine personal drive and site drives for callers.
-pub fn sort_drives_for_persona(drives: &mut [DriveInfo], onedrive_first: bool) {
-    drives.sort_by(|a, b| {
-        let a_personal = a.is_personal_onedrive();
-        let b_personal = b.is_personal_onedrive();
-        if onedrive_first {
-            b_personal
-                .cmp(&a_personal)
-                .then_with(|| a.display_label().cmp(&b.display_label()))
-        } else {
-            a_personal
-                .cmp(&b_personal)
-                .then_with(|| a.display_label().cmp(&b.display_label()))
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

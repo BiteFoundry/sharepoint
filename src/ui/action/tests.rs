@@ -1,0 +1,1431 @@
+use std::collections::HashSet;
+
+use super::site_row_activation;
+
+#[test]
+fn site_row_first_activation_loads_libraries_and_stays_expanded() {
+    // Libraries not loaded yet: one activation requests them and never collapses.
+    let mut collapsed: HashSet<String> = HashSet::new();
+    assert!(site_row_activation(&mut collapsed, "site-a", false));
+    assert!(
+        !collapsed.contains("site-a"),
+        "first activation must not collapse the row"
+    );
+
+    // Still not loaded (request in flight or failed): asks again, still expanded.
+    assert!(site_row_activation(&mut collapsed, "site-a", false));
+    assert!(!collapsed.contains("site-a"));
+
+    // A site collapsed earlier without libraries expands on activation.
+    collapsed.insert("site-b".to_string());
+    assert!(site_row_activation(&mut collapsed, "site-b", false));
+    assert!(!collapsed.contains("site-b"));
+}
+
+#[test]
+fn site_row_with_loaded_libraries_toggles_collapse() {
+    let mut collapsed: HashSet<String> = HashSet::new();
+    assert!(!site_row_activation(&mut collapsed, "site-a", true));
+    assert!(collapsed.contains("site-a"));
+    assert!(!site_row_activation(&mut collapsed, "site-a", true));
+    assert!(!collapsed.contains("site-a"));
+    // Other sites are untouched.
+    collapsed.insert("site-b".to_string());
+    assert!(!site_row_activation(&mut collapsed, "site-a", true));
+    assert!(collapsed.contains("site-a") && collapsed.contains("site-b"));
+}
+
+fn build_action_test_env() -> (
+    super::AppState,
+    super::UiState,
+    tokio::sync::mpsc::UnboundedReceiver<super::UiMsg>,
+) {
+    use crate::{
+        auth::AuthManager,
+        config::{AppConfig, Persona},
+        graph::GraphClient,
+        storage::Storage,
+        sync::{FocusTarget, SyncCommand, SyncController},
+    };
+    let cfg = AppConfig::default();
+    let auth = AuthManager::empty_for_test(cfg.clone());
+    let graph = GraphClient::new(cfg.clone(), auth.clone()).unwrap();
+    let storage = Storage::open_in_memory().unwrap();
+    let (focus_tx, _focus_rx) = tokio::sync::watch::channel(FocusTarget::default());
+    let (nudge_tx, _nudge_rx) = tokio::sync::mpsc::unbounded_channel::<SyncCommand>();
+    let sync_ctrl = SyncController::from_channels(focus_tx, nudge_tx);
+    let (ui_tx, ui_rx) = tokio::sync::mpsc::unbounded_channel::<super::UiMsg>();
+    let ui = super::UiState::from_config(&cfg);
+    let app = super::AppState::new(
+        cfg,
+        Persona::SharePoint,
+        auth,
+        graph,
+        storage,
+        sync_ctrl,
+        ui_tx,
+    );
+    (app, ui, ui_rx)
+}
+
+#[tokio::test]
+async fn overlay_outcome_dispatch_executes_for_search_settings_links_and_image_preview() {
+    let _env_lock = crate::config::TEST_ENV_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let dir_str = dir.path().to_string_lossy().into_owned();
+    let _env =
+        crate::config::EnvVarGuard::set(&[("SHAREPOINT_CONFIG_DIR", Some(dir_str.as_str()))]);
+
+    let (mut app, mut ui, mut rx) = build_action_test_env();
+    let report = crate::models::DriveItem {
+        id: "rep-1".into(),
+        drive_id: "d1".into(),
+        name: "quarterly-report.md".into(),
+        size: 128,
+        web_url: Some("https://contoso.sharepoint.com/quarterly-report.md".into()),
+        ..Default::default()
+    };
+    let img = crate::models::DriveItem {
+        id: "img-1".into(),
+        drive_id: "d1".into(),
+        name: "chart.png".into(),
+        size: 256,
+        mime_type: Some("image/png".into()),
+        ..Default::default()
+    };
+    app.storage
+        .upsert_drive_items(&[report.clone(), img.clone()])
+        .unwrap();
+    app.current_items = vec![report.clone(), img.clone()];
+    app.active_selected_id = Some("rep-1".into());
+
+    // 1. SearchOverlay: typing dispatches SearchLocalFiles without being swallowed!
+    super::dispatch(super::Action::OpenSearch, &mut app, &mut ui);
+    super::dispatch(super::Action::Input('q'), &mut app, &mut ui);
+    let msg = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+        .await
+        .expect("SearchLocalFiles must not be swallowed by SearchOverlay")
+        .unwrap();
+    app.apply_ui_msg(msg, &mut ui);
+    assert_eq!(app.search_results.len(), 1);
+    assert_eq!(app.search_results[0].id, "rep-1");
+    super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
+
+    // 2. OpenSearchWithQuery dispatches SearchLocalFiles immediately without being swallowed!
+    super::dispatch(
+        super::Action::OpenSearchWithQuery("quarterly".into()),
+        &mut app,
+        &mut ui,
+    );
+    let msg = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+        .await
+        .expect("OpenSearchWithQuery must execute SearchLocalFiles")
+        .unwrap();
+    app.apply_ui_msg(msg, &mut ui);
+    assert_eq!(app.search_results.len(), 1);
+    super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
+
+    // 3. SettingsState rows dispatch mutations while Settings remains open!
+    super::dispatch(
+        super::Action::OpenOverlay(super::OverlayKind::Settings),
+        &mut app,
+        &mut ui,
+    );
+    let notify0 = ui.notify;
+    super::dispatch(super::Action::Activate, &mut app, &mut ui); // Row 0: Notify
+    assert_ne!(ui.notify, notify0);
+    assert!(matches!(
+        ui.overlays.last(),
+        Some(super::Overlay::Settings(_))
+    ));
+
+    let rail0 = ui.show_nav_rail;
+    super::dispatch(super::Action::MoveDown, &mut app, &mut ui);
+    super::dispatch(super::Action::Activate, &mut app, &mut ui); // Row 1: NavRail
+    assert_ne!(ui.show_nav_rail, rail0);
+
+    let proto0 = ui.graphics_caps.protocol;
+    for _ in 0..3 {
+        super::dispatch(super::Action::MoveDown, &mut app, &mut ui);
+    }
+    super::dispatch(super::Action::Activate, &mut app, &mut ui); // Row 4: ImageProtocol
+    assert_ne!(ui.graphics_caps.protocol, proto0);
+    super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
+
+    // 4. LinkExtractorOverlay `y` dispatches CopyUrlToClipboard (toast emitted) while staying open!
+    super::dispatch(super::Action::OpenLinkExtractor, &mut app, &mut ui);
+    ui.toasts = crate::ui::toast::ToastQueue::default();
+    super::dispatch(super::Action::Input('y'), &mut app, &mut ui);
+    assert!(matches!(ui.overlays.last(), Some(super::Overlay::Links(_))));
+    assert!(
+        ui.toasts.latest().is_some(),
+        "y in LinkExtractorOverlay must dispatch CopyUrlToClipboard"
+    );
+    super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
+
+    // 5. ImagePreviewOverlay `p` cycles image protocol while staying open!
+    super::dispatch(super::Action::OpenImagePreview, &mut app, &mut ui);
+    assert!(matches!(
+        ui.overlays.last(),
+        Some(super::Overlay::ImagePreview(_))
+    ));
+    let p_before = ui.graphics_caps.protocol;
+    super::dispatch(super::Action::Input('p'), &mut app, &mut ui);
+    assert_ne!(ui.graphics_caps.protocol, p_before);
+    assert!(matches!(
+        ui.overlays.last(),
+        Some(super::Overlay::ImagePreview(_))
+    ));
+}
+
+#[tokio::test]
+async fn backdrop_click_closes_without_click_through_and_zoxide_returns_to_browse() {
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    let html_item = crate::models::DriveItem {
+        id: "h1".into(),
+        drive_id: "d1".into(),
+        name: "page.html".into(),
+        size: 100,
+        ..Default::default()
+    };
+    app.current_items = vec![html_item.clone()];
+    app.active_selected_id = Some("h1".into());
+    app.set_text_preview("d1", "h1", "<html><body>Hi</body></html>".into());
+
+    // Draw workspace to locate underlying PreviewRenderToggle button coords
+    let mut terminal = Terminal::new(TestBackend::new(140, 32)).unwrap();
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    let toggle_rect = ui
+        .hitmap
+        .region_of(super::HitTarget::Button(
+            super::ButtonId::PreviewRenderToggle,
+        ))
+        .expect("PreviewRenderToggle button in Inspector");
+
+    // Open Settings modal and redraw -> clicking underlying button coords MUST NOT toggle render_markup, and MUST close modal!
+    let render_before = ui.render_markup;
+    super::dispatch(
+        super::Action::OpenOverlay(super::OverlayKind::Settings),
+        &mut app,
+        &mut ui,
+    );
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    assert_eq!(
+        ui.hitmap.hit(toggle_rect.y, toggle_rect.x + 1),
+        Some(super::HitTarget::OverlayBackdrop)
+    );
+    super::dispatch(
+        super::Action::Click {
+            column: toggle_rect.x + 1,
+            row: toggle_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(
+        ui.overlays.is_empty(),
+        "backdrop click must close Settings modal"
+    );
+    assert_eq!(
+        ui.render_markup, render_before,
+        "backdrop click must not click through to Inspector"
+    );
+
+    // FilePicker in ZoxideJump mode: backdrop click routes through CloseOverlay -> returns to Browse, second click closes!
+    let root = tempfile::tempdir().unwrap();
+    let mut picker =
+        crate::ui::overlays::file_picker::FilePickerOverlay::new_in_dir(root.path().to_path_buf());
+    picker.enter_zoxide_with_dirs(vec![root.path().to_path_buf()]);
+    ui.push_overlay(super::Overlay::FilePicker(Box::new(picker)));
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    assert!(ui
+        .hitmap
+        .region_of(super::HitTarget::Button(super::ButtonId::OverlayClose))
+        .is_some());
+
+    // Click top-left corner (outside centered modal) -> returns to Browse
+    super::dispatch(
+        super::Action::Click { column: 0, row: 0 },
+        &mut app,
+        &mut ui,
+    );
+    match ui.overlays.last() {
+        Some(super::Overlay::FilePicker(p)) => {
+            assert_eq!(
+                p.mode,
+                crate::ui::overlays::file_picker::FilePickerMode::Browse
+            );
+        }
+        other => panic!("expected FilePicker in Browse mode, got {other:?}"),
+    }
+    // Second backdrop click closes FilePicker
+    super::dispatch(
+        super::Action::Click { column: 0, row: 0 },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.overlays.is_empty());
+}
+
+#[tokio::test]
+async fn cycle_sort_mode_keeps_selected_idx_and_active_id_synchronized() {
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.current_items = vec![
+        crate::models::DriveItem {
+            id: "small-new".into(),
+            drive_id: "d1".into(),
+            name: "alpha.txt".into(),
+            size: 10,
+            last_modified_at: Some("2026-11-25T10:00:00Z".into()),
+            ..Default::default()
+        },
+        crate::models::DriveItem {
+            id: "big-old".into(),
+            drive_id: "d1".into(),
+            name: "zeta.md".into(),
+            size: 9000,
+            last_modified_at: Some("2025-01-01T00:00:00Z".into()),
+            ..Default::default()
+        },
+    ];
+    app.active_selected_id = Some("big-old".into());
+    ui.list_scroll.selected_idx = Some(1);
+
+    for _ in 0..4 {
+        super::dispatch(super::Action::CycleSortMode, &mut app, &mut ui);
+        let sorted = app.sorted_visible_items();
+        let idx = ui.list_scroll.selected_idx.expect("selected_idx");
+        assert_eq!(
+            Some(sorted[idx].id.as_str()),
+            app.active_selected_id.as_deref(),
+            "selected_idx must match active_selected_id for sort mode {:?}",
+            app.sort_mode
+        );
+    }
+}
+
+#[tokio::test]
+async fn right_click_sets_list_focus_prevents_stacking_and_targets_inspector() {
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.active_source = super::ActiveViewSource::Drive {
+        drive_id: "d1".into(),
+        label: "Docs".into(),
+    };
+    let fld = crate::models::DriveItem {
+        id: "fld-1".into(),
+        drive_id: "d1".into(),
+        name: "Projects".into(),
+        is_folder: true,
+        ..Default::default()
+    };
+    app.current_items = vec![fld];
+    app.active_selected_id = Some("fld-1".into());
+    ui.focus = super::Focus::Nav;
+
+    let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+
+    let item_rect = ui.hitmap.region_of(super::HitTarget::ListItem(0)).unwrap();
+    super::dispatch(
+        super::Action::OpenContextMenuAt {
+            column: item_rect.x + 2,
+            row: item_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(
+        ui.focus,
+        super::Focus::List,
+        "right-clicking ListItem must focus List"
+    );
+    assert_eq!(ui.overlays.len(), 1);
+
+    // Activating "Open Folder" opens the folder!
+    super::dispatch(super::Action::Activate, &mut app, &mut ui);
+    assert!(ui.overlays.is_empty());
+    assert_eq!(app.folder_stack.len(), 1);
+    assert_eq!(app.folder_stack[0].0, "fld-1");
+
+    // ContextMenu must NOT stack on top of Settings!
+    super::dispatch(
+        super::Action::OpenOverlay(super::OverlayKind::Settings),
+        &mut app,
+        &mut ui,
+    );
+    super::dispatch(
+        super::Action::OpenContextMenuAt { column: 5, row: 5 },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(ui.overlays.len(), 1);
+    assert!(matches!(
+        ui.overlays.last(),
+        Some(super::Overlay::Settings(_))
+    ));
+    super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
+
+    // Right-clicking Inspector opens DriveItem menu (not Global), and second right-click replaces (not stacks).
+    app.folder_stack.clear();
+    app.current_items = vec![crate::models::DriveItem {
+        id: "f1".into(),
+        drive_id: "d1".into(),
+        name: "spec.txt".into(),
+        ..Default::default()
+    }];
+    app.active_selected_id = Some("f1".into());
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    let insp = ui.inspector_scroll.area;
+    super::dispatch(
+        super::Action::OpenContextMenuAt {
+            column: insp.x + 2,
+            row: insp.y + 4,
+        },
+        &mut app,
+        &mut ui,
+    );
+    match ui.overlays.last() {
+        Some(super::Overlay::ContextMenu(m)) => {
+            assert!(matches!(m.context, super::ContextTarget::DriveItem(_)));
+        }
+        other => panic!("expected DriveItem context menu, got {other:?}"),
+    }
+    super::dispatch(
+        super::Action::OpenContextMenuAt { column: 2, row: 2 },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(
+        ui.overlays.len(),
+        1,
+        "re-opening context menu must replace, not stack"
+    );
+}
+
+#[tokio::test]
+async fn narrow_mode_clears_hidden_pane_rects_for_mouse_scroll() {
+    use ratatui::{backend::TestBackend, layout::Rect, Terminal};
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.current_items = vec![
+        crate::models::DriveItem {
+            id: "a".into(),
+            drive_id: "d1".into(),
+            name: "a.txt".into(),
+            ..Default::default()
+        },
+        crate::models::DriveItem {
+            id: "b".into(),
+            drive_id: "d1".into(),
+            name: "b.txt".into(),
+            ..Default::default()
+        },
+    ];
+    app.active_selected_id = Some("a".into());
+    ui.list_scroll.selected_idx = Some(0);
+
+    // Render Wide first so inspector_scroll.area is populated
+    let mut wide = Terminal::new(TestBackend::new(140, 30)).unwrap();
+    wide.draw(|f| {
+        crate::ui::draw(f, &mut app, &mut ui);
+    })
+    .unwrap();
+    assert_ne!(ui.inspector_scroll.area, Rect::default());
+
+    // Switch to Narrow (width 60) on Files pane -> inspector_scroll.area MUST be reset to default
+    ui.narrow_pane = super::NarrowPane::Files;
+    let mut narrow = Terminal::new(TestBackend::new(60, 24)).unwrap();
+    narrow
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    assert_eq!(ui.inspector_scroll.area, Rect::default());
+    assert_ne!(ui.list_scroll.area, Rect::default());
+
+    // Wheel scroll inside list pane moves selection (not hijacked by stale inspector rect)
+    let lr = ui.list_scroll.area;
+    super::dispatch(
+        super::Action::MouseScroll {
+            delta: 3,
+            column: lr.x + 2,
+            row: lr.y + 3,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(ui.list_scroll.selected_idx, Some(1));
+    assert_eq!(app.active_selected_id.as_deref(), Some("b"));
+}
+
+#[tokio::test]
+async fn toggle_pin_current_handles_subfolders_and_remote_effective_drive_id() {
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.active_source = super::ActiveViewSource::Drive {
+        drive_id: "d1".into(),
+        label: "Docs".into(),
+    };
+    app.folder_stack = vec![("sub-1".into(), "Sub1".into())];
+    app.current_items = vec![crate::models::DriveItem {
+        id: "file-1".into(),
+        drive_id: "d1".into(),
+        name: "doc.txt".into(),
+        ..Default::default()
+    }];
+    app.active_selected_id = Some("file-1".into());
+
+    super::dispatch(super::Action::TogglePinCurrent, &mut app, &mut ui);
+    assert_eq!(app.pins.len(), 1);
+    assert_eq!(app.pins[0].key, "folder:d1:sub-1");
+    assert_eq!(app.pins[0].item_id.as_deref(), Some("sub-1"));
+
+    // Different subfolder produces a distinct pin key instead of colliding on :root
+    app.folder_stack = vec![("sub-2".into(), "Sub2".into())];
+    super::dispatch(super::Action::TogglePinCurrent, &mut app, &mut ui);
+    assert_eq!(app.pins.len(), 2);
+    assert_eq!(app.pins[1].key, "folder:d1:sub-2");
+
+    // Remote shortcut folder in SharedWithMe pins with effective_drive_id and effective_item_id
+    app.active_source = super::ActiveViewSource::SharedWithMe;
+    app.folder_stack.clear();
+    app.current_items = vec![crate::models::DriveItem {
+        id: "local-shortcut".into(),
+        drive_id: "local-drv".into(),
+        remote_drive_id: Some("remote-drv".into()),
+        remote_item_id: Some("remote-fld".into()),
+        name: "SharedFolder".into(),
+        is_folder: true,
+        ..Default::default()
+    }];
+    app.active_selected_id = Some("local-shortcut".into());
+    super::dispatch(super::Action::TogglePinCurrent, &mut app, &mut ui);
+    assert_eq!(app.pins.len(), 3);
+    assert_eq!(app.pins[2].key, "folder:remote-drv:remote-fld");
+    assert_eq!(app.pins[2].drive_id.as_deref(), Some("remote-drv"));
+    assert_eq!(app.pins[2].item_id.as_deref(), Some("remote-fld"));
+}
+
+#[tokio::test]
+async fn jump_to_search_hit_resets_truncation_and_blocks_drive_root_clobber() {
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.active_source = super::ActiveViewSource::Drive {
+        drive_id: "d1".into(),
+        label: "Docs".into(),
+    };
+    app.current_items_truncated = true;
+    app.folder_item_limit = 400;
+
+    let hit = crate::models::DriveItem {
+        id: "hit-1".into(),
+        drive_id: "d1".into(),
+        name: "found.md".into(),
+        ..Default::default()
+    };
+    app.search_results = vec![hit.clone()];
+
+    super::dispatch(super::Action::JumpToSearchHit(0), &mut app, &mut ui);
+    assert!(!app.current_items_truncated);
+    assert_eq!(app.folder_item_limit, crate::sync::FOLDER_PAGE_SIZE);
+    assert!(matches!(
+        app.active_source,
+        super::ActiveViewSource::SearchResult { .. }
+    ));
+    assert_eq!(app.current_items.len(), 1);
+    assert_eq!(app.current_items[0].id, "hit-1");
+
+    // Background drive-root delta must NOT overwrite the single search hit!
+    app.apply_core_event(
+        crate::models::CoreEvent::FolderItemsUpdated {
+            drive_id: "d1".into(),
+            parent_id: None,
+            items: vec![crate::models::DriveItem {
+                id: "root-file".into(),
+                drive_id: "d1".into(),
+                name: "root.txt".into(),
+                ..Default::default()
+            }],
+            truncated: false,
+        },
+        &mut ui,
+    );
+    assert_eq!(app.current_items.len(), 1);
+    assert_eq!(app.current_items[0].id, "hit-1");
+}
+
+#[tokio::test]
+async fn inspector_focus_click_wrapped_lines_scroll_and_overlay_windowing() {
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    let minified = crate::models::DriveItem {
+        id: "min-1".into(),
+        drive_id: "d1".into(),
+        name: "data.json".into(),
+        size: 1000,
+        mime_type: Some("application/json".into()),
+        ..Default::default()
+    };
+    app.current_items = vec![minified.clone()];
+    app.active_selected_id = Some("min-1".into());
+    app.set_text_preview(
+        "d1",
+        "min-1",
+        format!("{{\"data\":\"{}\"}}", "x".repeat(900)),
+    );
+    ui.focus = super::Focus::Nav;
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 20)).unwrap();
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+
+    // Clicking empty Inspector body focuses Inspector!
+    let insp = ui.inspector_scroll.area;
+    super::dispatch(
+        super::Action::Click {
+            column: insp.x + 2,
+            row: insp.y + 4,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(ui.focus, super::Focus::Inspector);
+
+    // Wrapped visual lines exceed viewport height, enabling full scroll to bottom.
+    let body_h = super::inspector_body_height(insp);
+    assert!(
+        ui.inspector_scroll.total_lines > body_h,
+        "minified 1-line JSON must count wrapped visual lines (got {})",
+        ui.inspector_scroll.total_lines
+    );
+    super::dispatch(super::Action::ScrollBottom, &mut app, &mut ui);
+    assert_eq!(
+        ui.inspector_scroll.offset,
+        ui.inspector_scroll.total_lines.saturating_sub(body_h)
+    );
+
+    // Halfblock inline image registers PreviewImageChip and adjusts its Y by inspector_scroll.offset!
+    let img = crate::models::DriveItem {
+        id: "hb-1".into(),
+        drive_id: "d1".into(),
+        name: "hb.png".into(),
+        mime_type: Some("image/png".into()),
+        ..Default::default()
+    };
+    app.current_items = vec![img.clone()];
+    app.active_selected_id = Some("hb-1".into());
+    ui.inspector_scroll.offset = 0;
+    let key = app.inline_image_cache_key(&img);
+    let mut png_bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::new(1, 1))
+        .write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    let mut rendered =
+        crate::img_preview::decode_and_render_halfblocks(&png_bytes, 1, 1, (0, 0, 0)).unwrap();
+    rendered.width_px = 100;
+    rendered.height_px = 100;
+    rendered.cols = 20;
+    rendered.rows = 10;
+    rendered.format_label = "PNG".into();
+    rendered.protocol = crate::img_preview::TerminalImageProtocol::Halfblock;
+    rendered.lines = (0..18)
+        .map(|i| ratatui::text::Line::raw(format!("img-row-{i}")))
+        .collect();
+    rendered.pixel_payload = None;
+    app.rendered_images.insert(key, rendered);
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    let chip_y0 = ui
+        .hitmap
+        .region_of(super::HitTarget::PreviewImageChip)
+        .expect("Halfblock inline image must register PreviewImageChip")
+        .y;
+    ui.inspector_scroll.offset = 2;
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    let chip_y2 = ui
+        .hitmap
+        .region_of(super::HitTarget::PreviewImageChip)
+        .expect("PreviewImageChip after scroll")
+        .y;
+    assert_eq!(chip_y2, chip_y0.saturating_sub(2));
+
+    // Scroll windowing for SettingsState, ContextMenu, and HelpOverlay on short terminal (height=8)
+    let mut short_term = Terminal::new(TestBackend::new(70, 8)).unwrap();
+    ui.push_overlay(super::Overlay::Settings(
+        crate::ui::overlays::settings::SettingsState { selected: 10 },
+    ));
+    short_term
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    assert!(
+        ui.hitmap
+            .region_of(super::HitTarget::OverlayItem { index: 10 })
+            .is_some(),
+        "Settings row 10 must be windowed into view on short terminal"
+    );
+    ui.pop_overlay();
+
+    let mut menu = super::ContextMenu::build(
+        super::ContextTarget::DriveItem(0),
+        (0, 0),
+        app.active_item().as_ref(),
+    );
+    let last_idx = menu.items.len() - 1;
+    menu.select(last_idx);
+    ui.push_overlay(super::Overlay::context_menu(menu));
+    short_term
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    assert!(
+        ui.hitmap
+            .region_of(super::HitTarget::OverlayItem { index: last_idx })
+            .is_some(),
+        "ContextMenu last item must be windowed into view on short terminal"
+    );
+    ui.pop_overlay();
+
+    ui.push_overlay(super::Overlay::help());
+    short_term
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    super::dispatch(super::Action::MoveDown, &mut app, &mut ui);
+    match ui.overlays.last() {
+        Some(super::Overlay::Help(h)) => {
+            assert!(h.max_scroll_y > 0);
+            assert_eq!(h.scroll_y, 1);
+        }
+        other => panic!("expected Help overlay, got {other:?}"),
+    }
+}
+
+type NudgeRx = tokio::sync::mpsc::UnboundedReceiver<crate::sync::SyncCommand>;
+
+/// Like `build_action_test_env`, but keeps the sync request channel (to check which
+/// folders were asked for) and can point Graph at a local mock.
+fn build_nav_test_env(
+    base_url: Option<&str>,
+) -> (
+    super::AppState,
+    super::UiState,
+    tokio::sync::mpsc::UnboundedReceiver<super::UiMsg>,
+    NudgeRx,
+) {
+    use crate::{
+        auth::{AuthManager, StoredTokens},
+        config::{AppConfig, Persona},
+        graph::GraphClient,
+        storage::Storage,
+        sync::{FocusTarget, SyncCommand, SyncController},
+    };
+    let mut cfg = AppConfig::default();
+    let auth = match base_url {
+        Some(url) => {
+            cfg.graph_base_url = url.to_string();
+            AuthManager::from_tokens(
+                cfg.clone(),
+                StoredTokens {
+                    access_token: "test-token".into(),
+                    refresh_token: None,
+                    expires_at: chrono::Utc::now().timestamp() + 3600,
+                    client_id: "cid".into(),
+                    tenant_id: "tid".into(),
+                    user_id: Some("u1".into()),
+                    user_display_name: None,
+                    user_email: None,
+                    auth_mode: "test".into(),
+                },
+            )
+        }
+        None => AuthManager::empty_for_test(cfg.clone()),
+    };
+    let graph = GraphClient::new(cfg.clone(), auth.clone()).unwrap();
+    let storage = Storage::open_in_memory().unwrap();
+    let (focus_tx, _focus_rx) = tokio::sync::watch::channel(FocusTarget::default());
+    let (nudge_tx, nudge_rx) = tokio::sync::mpsc::unbounded_channel::<SyncCommand>();
+    let sync_ctrl = SyncController::from_channels(focus_tx, nudge_tx);
+    let (ui_tx, ui_rx) = tokio::sync::mpsc::unbounded_channel::<super::UiMsg>();
+    let ui = super::UiState::from_config(&cfg);
+    let app = super::AppState::new(
+        cfg,
+        Persona::SharePoint,
+        auth,
+        graph,
+        storage,
+        sync_ctrl,
+        ui_tx,
+    );
+    (app, ui, ui_rx, nudge_rx)
+}
+
+/// Folder listings requested from the sync engine since the last call.
+fn drain_folder_requests(nudge_rx: &mut NudgeRx) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    while let Ok(cmd) = nudge_rx.try_recv() {
+        if let crate::sync::SyncCommand::SyncFolder {
+            drive_id,
+            parent_id,
+            ..
+        } = cmd
+        {
+            out.push((drive_id, parent_id));
+        }
+    }
+    out
+}
+
+fn folder(drive_id: &str, id: &str, name: &str) -> crate::models::DriveItem {
+    crate::models::DriveItem {
+        id: id.into(),
+        drive_id: drive_id.into(),
+        name: name.into(),
+        is_folder: true,
+        child_count: Some(1),
+        ..Default::default()
+    }
+}
+
+fn select_only(app: &mut super::AppState, ui: &mut super::UiState, item: crate::models::DriveItem) {
+    app.active_selected_id = Some(item.id.clone());
+    app.current_items = vec![item];
+    ui.list_scroll.selected_idx = Some(0);
+}
+
+fn my_drive() -> crate::models::DriveInfo {
+    crate::models::DriveInfo {
+        id: "drv-me".into(),
+        name: "OneDrive".into(),
+        drive_type: "business".into(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn shared_with_me_folder_navigate_up_returns_to_shared_with_me() {
+    use super::{ActiveViewSource, Focus};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let (mut app, mut ui, _ui_rx, mut nudge_rx) = build_nav_test_env(None);
+    app.my_drive = Some(my_drive());
+    let keymap = crate::ui::keymap::Keymap::default_sharepoint();
+    let backspace = KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE);
+
+    super::dispatch(super::Action::OpenSharedWithMe, &mut app, &mut ui);
+    // A folder shared out of someone else's drive (`remoteItem`).
+    let mut shared = folder("drv-foreign", "local-shortcut", "Budget");
+    shared.remote_drive_id = Some("drv-foreign".into());
+    shared.remote_item_id = Some("remote-fld".into());
+    select_only(&mut app, &mut ui, shared);
+    ui.focus = Focus::List;
+    super::dispatch(super::Action::Activate, &mut app, &mut ui);
+
+    assert_eq!(
+        app.active_source,
+        ActiveViewSource::Drive {
+            drive_id: "drv-foreign".into(),
+            label: "Budget".into()
+        }
+    );
+    assert_eq!(app.origin_source, Some(ActiveViewSource::SharedWithMe));
+    assert_eq!(
+        app.folder_stack,
+        vec![("remote-fld".to_string(), "Budget".to_string())]
+    );
+    assert_eq!(app.breadcrumb_label(), "OneDrive > Shared with Me > Budget");
+
+    // One level deeper, then back up twice with Backspace.
+    select_only(&mut app, &mut ui, folder("drv-foreign", "q4", "Q4"));
+    super::dispatch(super::Action::Activate, &mut app, &mut ui);
+    assert_eq!(
+        app.breadcrumb_label(),
+        "OneDrive > Shared with Me > Budget > Q4"
+    );
+    assert_eq!(app.origin_source, Some(ActiveViewSource::SharedWithMe));
+
+    let up = keymap
+        .resolve(Focus::List, backspace)
+        .expect("Backspace is bound in the list");
+    assert_eq!(up, super::Action::NavigateUp);
+    super::dispatch(up.clone(), &mut app, &mut ui);
+    assert_eq!(
+        app.active_folder_target(),
+        Some(("drv-foreign".into(), Some("remote-fld".into())))
+    );
+
+    super::dispatch(up, &mut app, &mut ui);
+    assert_eq!(app.active_source, ActiveViewSource::SharedWithMe);
+    assert!(app.folder_stack.is_empty());
+    assert_eq!(app.origin_source, None);
+    assert_eq!(app.breadcrumb_label(), "OneDrive > Shared with Me");
+
+    let requested = drain_folder_requests(&mut nudge_rx);
+    assert!(
+        requested
+            .iter()
+            .all(|(d, p)| !(d == "drv-foreign" && p.is_none())),
+        "the foreign drive's /root/children (403) must never be requested: {requested:?}"
+    );
+    assert!(requested.contains(&("drv-foreign".to_string(), Some("remote-fld".to_string()))));
+
+    // Recent works the same way, and a folder in the user's own drive reads as OneDrive.
+    super::dispatch(super::Action::OpenRecent, &mut app, &mut ui);
+    select_only(&mut app, &mut ui, folder("drv-me", "notes", "Notes"));
+    super::dispatch(super::Action::Activate, &mut app, &mut ui);
+    assert_eq!(app.origin_source, Some(ActiveViewSource::Recent));
+    assert_eq!(app.breadcrumb_label(), "OneDrive > Recent > Notes");
+    super::dispatch(super::Action::NavigateUp, &mut app, &mut ui);
+    assert_eq!(app.active_source, ActiveViewSource::Recent);
+
+    // A pinned folder of the user's own drive: "OneDrive", no repeated name, and up goes
+    // to the drive root as before.
+    app.pins = vec![crate::models::PinnedTarget {
+        key: "folder:drv-me:proj".into(),
+        kind: "folder".into(),
+        drive_id: Some("drv-me".into()),
+        item_id: Some("proj".into()),
+        site_id: None,
+        label: "Projects".into(),
+    }];
+    let rows = super::build_nav_rows(&app, &ui);
+    let pin_row = rows
+        .iter()
+        .position(|r| matches!(r, super::NavRow::PinnedItem { .. }))
+        .unwrap();
+    ui.focus = Focus::Nav;
+    ui.nav_selected = pin_row;
+    super::dispatch(super::Action::Activate, &mut app, &mut ui);
+    assert_eq!(app.origin_source, None);
+    assert_eq!(app.breadcrumb_label(), "OneDrive > My Files > Projects");
+
+    // A pinned folder of a foreign drive goes back to the view it was opened from.
+    app.pins.push(crate::models::PinnedTarget {
+        key: "folder:drv-foreign:remote-fld".into(),
+        kind: "folder".into(),
+        drive_id: Some("drv-foreign".into()),
+        item_id: Some("remote-fld".into()),
+        site_id: None,
+        label: "Budget".into(),
+    });
+    super::dispatch(super::Action::OpenSharedWithMe, &mut app, &mut ui);
+    let rows = super::build_nav_rows(&app, &ui);
+    ui.nav_selected = rows
+        .iter()
+        .position(|r| matches!(r, super::NavRow::PinnedItem { item_id: Some(i), .. } if i == "remote-fld"))
+        .unwrap();
+    ui.focus = Focus::Nav;
+    super::dispatch(super::Action::Activate, &mut app, &mut ui);
+    assert_eq!(app.origin_source, Some(ActiveViewSource::SharedWithMe));
+    assert_eq!(app.breadcrumb_label(), "OneDrive > Shared with Me > Budget");
+    ui.focus = Focus::List;
+    super::dispatch(super::Action::NavigateUp, &mut app, &mut ui);
+    assert_eq!(app.active_source, ActiveViewSource::SharedWithMe);
+    assert!(drain_folder_requests(&mut nudge_rx)
+        .iter()
+        .all(|(d, p)| !(d == "drv-foreign" && p.is_none())));
+}
+
+fn buffer_lines(terminal: &ratatui::Terminal<ratatui::backend::TestBackend>) -> Vec<String> {
+    let buf = terminal.backend().buffer();
+    (0..buf.area.height)
+        .map(|y| {
+            (0..buf.area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn unloaded_site_past_prefetch_renders_collapsed_and_reports_load_errors() {
+    use axum::{http::StatusCode as AxumStatus, routing::get, Json, Router};
+    use ratatui::{backend::TestBackend, Terminal};
+    use serde_json::json;
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1.0", listener.local_addr().unwrap());
+    let router = Router::new().route(
+        "/v1.0/sites/site-13/drives",
+        get(|| async {
+            (
+                AxumStatus::FORBIDDEN,
+                Json(json!({ "error": { "code": "accessDenied", "message": "No access" } })),
+            )
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let (mut app, mut ui, mut ui_rx, _nudge_rx) = build_nav_test_env(Some(&base));
+    // 13 sites; the sidebar prefetch loaded libraries for the first 12 only.
+    app.sites = (1..=13)
+        .map(|i| crate::models::SharePointSite {
+            id: format!("site-{i}"),
+            name: format!("site{i}"),
+            display_name: format!("Site {i:02}"),
+            ..Default::default()
+        })
+        .collect();
+    for i in 1..=crate::sync::SIDEBAR_DRIVE_PREFETCH_SITES {
+        app.site_drives.insert(
+            format!("site-{i}"),
+            vec![crate::models::DriveInfo {
+                id: format!("drv-{i}"),
+                name: "Documents".into(),
+                drive_type: "documentLibrary".into(),
+                site_id: Some(format!("site-{i}")),
+                ..Default::default()
+            }],
+        );
+    }
+
+    let rows = super::build_nav_rows(&app, &ui);
+    let site_row = |id: &str| {
+        rows.iter()
+            .position(
+                |r| matches!(r, super::NavRow::SharePointSite { site_id, .. } if site_id == id),
+            )
+            .unwrap()
+    };
+    let s12 = site_row("site-12");
+    let s13 = site_row("site-13");
+    assert!(matches!(
+        rows[s12],
+        super::NavRow::SharePointSite {
+            collapsed: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        rows[s13],
+        super::NavRow::SharePointSite {
+            collapsed: true,
+            ..
+        }
+    ));
+    assert!(
+        !matches!(
+            rows.get(s13 + 1),
+            Some(super::NavRow::SharePointLibrary { .. })
+        ),
+        "an unloaded site shows no library rows"
+    );
+
+    let mut terminal = Terminal::new(TestBackend::new(140, 60)).unwrap();
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    let lines = buffer_lines(&terminal);
+    let line_of = |label: &str| {
+        lines
+            .iter()
+            .find(|l| l.contains(label))
+            .unwrap_or_else(|| panic!("{label} not drawn:\n{}", lines.join("\n")))
+            .clone()
+    };
+    assert!(
+        line_of("Site 13").contains("▸ Site 13"),
+        "{}",
+        line_of("Site 13")
+    );
+    assert!(
+        line_of("Site 12").contains("▾ Site 12"),
+        "{}",
+        line_of("Site 12")
+    );
+
+    // Expanding site #13 asks for its libraries; a failure is reported, not swallowed,
+    // and the row stays collapsed.
+    ui.focus = super::Focus::Nav;
+    ui.nav_selected = s13;
+    super::dispatch(super::Action::NavExpand, &mut app, &mut ui);
+    let msg = tokio::time::timeout(std::time::Duration::from_secs(5), ui_rx.recv())
+        .await
+        .expect("the failed library load must be reported")
+        .unwrap();
+    match &msg {
+        super::UiMsg::Toast { message, kind } => {
+            assert_eq!(*kind, super::ToastKind::Error);
+            assert!(message.contains("Libraries for Site 13"), "{message}");
+            assert!(message.contains("403"), "{message}");
+        }
+        _ => panic!("expected an error toast"),
+    }
+    app.apply_ui_msg(msg, &mut ui);
+    let rows = super::build_nav_rows(&app, &ui);
+    assert!(matches!(
+        rows[s13],
+        super::NavRow::SharePointSite {
+            collapsed: true,
+            ..
+        }
+    ));
+
+    // Once the libraries arrive, the row opens on its own.
+    app.apply_ui_msg(
+        super::UiMsg::SiteDrivesLoaded {
+            site_id: "site-13".into(),
+            drives: vec![crate::models::DriveInfo {
+                id: "drv-13".into(),
+                name: "Documents".into(),
+                drive_type: "documentLibrary".into(),
+                site_id: Some("site-13".into()),
+                ..Default::default()
+            }],
+        },
+        &mut ui,
+    );
+    let rows = super::build_nav_rows(&app, &ui);
+    assert!(matches!(
+        rows[s13],
+        super::NavRow::SharePointSite {
+            collapsed: false,
+            ..
+        }
+    ));
+    assert!(
+        matches!(rows.get(s13 + 1), Some(super::NavRow::SharePointLibrary { drive_id, .. }) if drive_id == "drv-13")
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn right_opens_list_folder_and_left_collapses_or_climbs_in_nav() {
+    use super::{Action, ActiveViewSource, Focus, NavRow};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let keymap = crate::ui::keymap::Keymap::default_sharepoint();
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    assert_eq!(
+        keymap.resolve(Focus::List, key(KeyCode::Right)),
+        Some(Action::Activate)
+    );
+    assert_eq!(
+        keymap.resolve(Focus::List, key(KeyCode::Char('l'))),
+        Some(Action::Activate)
+    );
+    assert_eq!(
+        keymap.resolve(Focus::List, key(KeyCode::Left)),
+        Some(Action::NavigateUp)
+    );
+    assert_eq!(
+        keymap.resolve(Focus::Nav, key(KeyCode::Left)),
+        Some(Action::NavCollapse)
+    );
+    assert_eq!(
+        keymap.resolve(Focus::Nav, key(KeyCode::Char('h'))),
+        Some(Action::NavCollapse)
+    );
+    assert_eq!(
+        keymap.resolve(Focus::Nav, key(KeyCode::Right)),
+        Some(Action::NavExpand)
+    );
+    assert_eq!(
+        keymap.resolve(Focus::Nav, key(KeyCode::Char('l'))),
+        Some(Action::NavExpand)
+    );
+    assert_eq!(
+        keymap.resolve(Focus::Nav, key(KeyCode::Char(' '))),
+        Some(Action::Activate)
+    );
+    // `h` keeps toggling href URLs in the list.
+    assert_eq!(
+        keymap.resolve(Focus::List, key(KeyCode::Char('h'))),
+        Some(Action::ToggleShowLinkUrls)
+    );
+
+    let (mut app, mut ui, _ui_rx, _nudge_rx) = build_nav_test_env(None);
+
+    // --- List: Right opens the selected folder, Left goes back up.
+    app.active_source = ActiveViewSource::Drive {
+        drive_id: "d1".into(),
+        label: "Docs".into(),
+    };
+    select_only(&mut app, &mut ui, folder("d1", "fld-1", "Projects"));
+    ui.focus = Focus::List;
+    let right = keymap.resolve(Focus::List, key(KeyCode::Right)).unwrap();
+    super::dispatch(right, &mut app, &mut ui);
+    assert_eq!(
+        app.folder_stack,
+        vec![("fld-1".to_string(), "Projects".to_string())]
+    );
+    let left = keymap.resolve(Focus::List, key(KeyCode::Left)).unwrap();
+    super::dispatch(left, &mut app, &mut ui);
+    assert!(app.folder_stack.is_empty());
+
+    // --- Space pages the focused pane: the list selection in the list ...
+    app.current_items = (0..40)
+        .map(|i| crate::models::DriveItem {
+            id: format!("f-{i:02}"),
+            drive_id: "d1".into(),
+            name: format!("f-{i:02}.txt"),
+            ..Default::default()
+        })
+        .collect();
+    app.active_selected_id = Some("f-00".into());
+    ui.list_scroll.selected_idx = Some(0);
+    ui.list_scroll.area = ratatui::layout::Rect::new(0, 0, 60, 12);
+    ui.inspector_scroll.area = ratatui::layout::Rect::new(60, 0, 40, 12);
+    ui.inspector_scroll.total_lines = 200;
+    ui.inspector_scroll.offset = 0;
+    let page = super::list_visible_items(ui.list_scroll.area, ui.density);
+    let space = keymap
+        .resolve(Focus::List, key(KeyCode::Char(' ')))
+        .unwrap();
+    assert_eq!(space, Action::ScrollPageDown);
+    super::dispatch(space.clone(), &mut app, &mut ui);
+    assert_eq!(ui.list_scroll.selected_idx, Some(page));
+    assert_eq!(
+        ui.inspector_scroll.offset, 0,
+        "Space in the list must not scroll the inspector"
+    );
+    super::dispatch(Action::ScrollPageUp, &mut app, &mut ui);
+    assert_eq!(ui.list_scroll.selected_idx, Some(0));
+
+    // ... and the preview in the inspector.
+    ui.focus = Focus::Inspector;
+    super::dispatch(space, &mut app, &mut ui);
+    assert!(ui.inspector_scroll.offset > 0);
+    assert_eq!(ui.list_scroll.selected_idx, Some(0));
+
+    // --- Nav: Left steps out / collapses, Right expands and never collapses.
+    app.sites = vec![crate::models::SharePointSite {
+        id: "site-1".into(),
+        name: "eng".into(),
+        display_name: "Engineering".into(),
+        ..Default::default()
+    }];
+    app.site_drives.insert(
+        "site-1".into(),
+        vec![crate::models::DriveInfo {
+            id: "drv-1".into(),
+            name: "Documents".into(),
+            drive_type: "documentLibrary".into(),
+            site_id: Some("site-1".into()),
+            ..Default::default()
+        }],
+    );
+    ui.focus = Focus::Nav;
+    let rows = super::build_nav_rows(&app, &ui);
+    let header = rows
+        .iter()
+        .position(|r| {
+            matches!(
+                r,
+                NavRow::SectionHeader {
+                    section_id: "sharepoint",
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let site = rows
+        .iter()
+        .position(|r| matches!(r, NavRow::SharePointSite { .. }))
+        .unwrap();
+    assert!(matches!(rows[site + 1], NavRow::SharePointLibrary { .. }));
+    let nav_left = keymap.resolve(Focus::Nav, key(KeyCode::Left)).unwrap();
+    let nav_right = keymap.resolve(Focus::Nav, key(KeyCode::Right)).unwrap();
+
+    ui.nav_selected = site + 1;
+    super::dispatch(nav_left.clone(), &mut app, &mut ui);
+    assert_eq!(ui.nav_selected, site, "Left on a library jumps to its site");
+    super::dispatch(nav_left.clone(), &mut app, &mut ui);
+    assert!(
+        ui.collapsed_sites.contains("site-1"),
+        "Left collapses an expanded site"
+    );
+    super::dispatch(nav_left.clone(), &mut app, &mut ui);
+    assert_eq!(
+        ui.nav_selected, header,
+        "Left on a collapsed site goes to its section"
+    );
+    super::dispatch(nav_left, &mut app, &mut ui);
+    assert!(
+        ui.collapsed_sections.contains("sharepoint"),
+        "Left collapses the section"
+    );
+
+    super::dispatch(nav_right.clone(), &mut app, &mut ui);
+    assert!(!ui.collapsed_sections.contains("sharepoint"));
+    ui.nav_selected = site;
+    super::dispatch(nav_right.clone(), &mut app, &mut ui);
+    assert!(
+        !ui.collapsed_sites.contains("site-1"),
+        "Right expands a collapsed site"
+    );
+    super::dispatch(nav_right.clone(), &mut app, &mut ui);
+    assert!(
+        !ui.collapsed_sites.contains("site-1"),
+        "Right never collapses an expanded site"
+    );
+    assert_eq!(
+        ui.nav_selected,
+        site + 1,
+        "Right on an expanded site steps into it"
+    );
+    super::dispatch(nav_right, &mut app, &mut ui);
+    assert_eq!(
+        app.active_source,
+        ActiveViewSource::Drive {
+            drive_id: "drv-1".into(),
+            label: "Documents".into()
+        },
+        "Right on a library opens it"
+    );
+}
+
+#[tokio::test]
+async fn theme_picker_live_preview_filter_revert_and_confirm() {
+    use crate::config::{AppConfig, ThemePreset};
+    use crate::ui::overlays::command_palette::CommandPalette;
+    use crate::ui::overlays::settings::SettingsState;
+    use crate::ui::overlays::{Overlay, OverlayKind};
+    use crate::ui::theme::Theme;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let _lock = crate::config::TEST_ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let _env = crate::config::EnvVarGuard::set(&[
+        ("NO_COLOR", None),
+        ("SHAREPOINT_CONFIG_DIR", Some(tmp.path().to_str().unwrap())),
+    ]);
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    ui.theme_preset = ThemePreset::Dark;
+    ui.theme_name = None;
+    ui.theme = Theme::midnight_dark();
+    let original_accent = ui.theme.accent;
+    let original_bg_sidebar = ui.theme.bg_sidebar;
+
+    // 1. Entrypoints: Ctrl+T global shortcut, Command Palette, and Settings row 6
+    let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    assert_eq!(
+        ui.keymap.resolve(super::Focus::List, ctrl_t),
+        Some(super::Action::OpenOverlay(OverlayKind::ThemePicker))
+    );
+    let palette = CommandPalette {
+        query: ">Theme: Switch".to_string(),
+        selected: 0,
+    };
+    let items = palette.filtered(&app, &ui);
+    assert!(
+        items
+            .iter()
+            .any(|it| it.action == super::Action::OpenOverlay(OverlayKind::ThemePicker)),
+        "Command Palette must expose Theme: Switch Theme"
+    );
+    ui.push_overlay(Overlay::Settings(SettingsState { selected: 6 }));
+    super::dispatch(super::Action::Activate, &mut app, &mut ui);
+    assert!(
+        matches!(ui.overlays.last(), Some(Overlay::ThemePicker(_))),
+        "Settings Theme row must open ThemePicker"
+    );
+
+    // 2. Live preview on MoveDown without saving to config
+    super::dispatch(super::Action::MoveDown, &mut app, &mut ui);
+    assert_ne!(
+        ui.theme.bg_sidebar, original_bg_sidebar,
+        "moving selection in ThemePicker must live-preview the highlighted theme"
+    );
+    assert_eq!(app.config.theme_name, None);
+
+    // 3. Live filter (`/` then typing `drac`) previews Dracula
+    super::dispatch(super::Action::OpenSearch, &mut app, &mut ui);
+    assert!(ui.accepts_text_input());
+    for ch in "drac".chars() {
+        super::dispatch(super::Action::Input(ch), &mut app, &mut ui);
+    }
+    let expected_dracula = Theme::from_tokens(&bitefoundry_theme::dracula());
+    assert_eq!(ui.theme.accent, expected_dracula.accent);
+
+    // 4. First Esc clears filter while keeping picker open; second Esc reverts theme without saving
+    super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
+    assert!(matches!(ui.overlays.last(), Some(Overlay::ThemePicker(_))));
+    assert!(!ui.accepts_text_input());
+
+    super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
+    assert!(ui.overlays.is_empty());
+    assert_eq!(ui.theme.accent, original_accent);
+    assert_eq!(ui.theme.bg_sidebar, original_bg_sidebar);
+    assert_eq!(app.config.theme_name, None);
+    assert!(!tmp.path().join("config.toml").exists());
+
+    // 5. Re-open, filter to `dracula`, confirm with Enter -> saves `theme_name` + shows toast
+    super::dispatch(
+        super::Action::OpenOverlay(OverlayKind::ThemePicker),
+        &mut app,
+        &mut ui,
+    );
+    super::dispatch(super::Action::OpenSearch, &mut app, &mut ui);
+    for ch in "dracula".chars() {
+        super::dispatch(super::Action::Input(ch), &mut app, &mut ui);
+    }
+    super::dispatch(super::Action::Activate, &mut app, &mut ui);
+    assert!(ui.overlays.is_empty());
+    assert_eq!(ui.theme.accent, expected_dracula.accent);
+    assert_eq!(ui.theme_name.as_deref(), Some("dracula"));
+    assert_eq!(app.config.theme_name.as_deref(), Some("dracula"));
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.contains("Theme saved: Dracula")));
+
+    let saved_raw = std::fs::read_to_string(tmp.path().join("config.toml")).unwrap();
+    let saved_cfg: AppConfig = toml::from_str(&saved_raw).unwrap();
+    assert_eq!(saved_cfg.theme_name.as_deref(), Some("dracula"));
+
+    // 6. Session `--theme` override applies theme without mutating `AppConfig`
+    let cfg = AppConfig {
+        theme: ThemePreset::Dark,
+        theme_name: Some("nord".to_string()),
+        ..AppConfig::default()
+    };
+    let session_ui = super::UiState::from_config_with_theme(&cfg, Some("dracula"));
+    assert_eq!(session_ui.theme.accent, expected_dracula.accent);
+    assert_eq!(session_ui.theme_name.as_deref(), Some("dracula"));
+    assert_eq!(cfg.theme_name.as_deref(), Some("nord"));
+}

@@ -10,12 +10,7 @@ use super::state::{AppState, UiState, MAX_RAW_IMAGE_ENTRIES};
 
 impl AppState {
     pub fn item_revision_key(item: &DriveItem) -> String {
-        format!(
-            "{}:{}:{}",
-            item.effective_drive_id(),
-            item.effective_item_id(),
-            item.content_revision()
-        )
+        crate::ui::chrome::item_revision_key(item)
     }
 
     pub fn text_preview_key(drive_id: &str, item_id: &str) -> String {
@@ -179,15 +174,7 @@ impl AppState {
         zoom_pct: u16,
         caps: TerminalGraphicsCaps,
     ) -> String {
-        img_preview::preview_image_cache_key(
-            "modal",
-            &Self::item_revision_key(item),
-            cols,
-            rows,
-            zoom_pct,
-            caps.cell_px,
-            caps.protocol,
-        )
+        crate::ui::chrome::modal_image_cache_key(item, cols, rows, zoom_pct, caps)
     }
 
     pub(crate) fn cache_raw_image(&mut self, cache_key: String, bytes: Arc<[u8]>) {

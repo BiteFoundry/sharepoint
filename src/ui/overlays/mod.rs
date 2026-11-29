@@ -511,9 +511,10 @@ impl HelpOverlay {
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
                 .split(inner);
-            let raw_max = crate::ui::wrapped_line_count(&left_lines, initial_cols[0].width).max(
-                crate::ui::wrapped_line_count(&right_lines, initial_cols[1].width),
-            );
+            let raw_max =
+                crate::ui::chrome::wrapped_line_count(&left_lines, initial_cols[0].width).max(
+                    crate::ui::chrome::wrapped_line_count(&right_lines, initial_cols[1].width),
+                );
             let show_sb = raw_max > inner.height as usize && inner.width > 4;
             let content_area = if show_sb {
                 Rect::new(
@@ -529,9 +530,10 @@ impl HelpOverlay {
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
                 .split(content_area);
-            let total_rows = crate::ui::wrapped_line_count(&left_lines, columns[0].width).max(
-                crate::ui::wrapped_line_count(&right_lines, columns[1].width),
-            );
+            let total_rows =
+                crate::ui::chrome::wrapped_line_count(&left_lines, columns[0].width).max(
+                    crate::ui::chrome::wrapped_line_count(&right_lines, columns[1].width),
+                );
             self.max_scroll_y = total_rows
                 .saturating_sub(inner.height as usize)
                 .min(u16::MAX as usize) as u16;
@@ -562,7 +564,7 @@ impl HelpOverlay {
             }
         } else {
             let all_lines = Self::build_section_lines(&[0, 1, 2, 3], theme);
-            let raw_rows = crate::ui::wrapped_line_count(&all_lines, inner.width);
+            let raw_rows = crate::ui::chrome::wrapped_line_count(&all_lines, inner.width);
             let show_sb = raw_rows > inner.height as usize && inner.width > 2;
             let content_area = if show_sb {
                 Rect::new(
@@ -574,7 +576,7 @@ impl HelpOverlay {
             } else {
                 inner
             };
-            let total_rows = crate::ui::wrapped_line_count(&all_lines, content_area.width);
+            let total_rows = crate::ui::chrome::wrapped_line_count(&all_lines, content_area.width);
             self.max_scroll_y = total_rows
                 .saturating_sub(inner.height as usize)
                 .min(u16::MAX as usize) as u16;

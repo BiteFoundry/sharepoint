@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::config::{self, Persona};
 
-pub const DEFAULT_TEXT_PREVIEW_MAX_BYTES: usize = 256 * 1024;
+pub use crate::ops::DEFAULT_TEXT_PREVIEW_MAX_BYTES;
 pub(super) const DELETE_JSON_REQUIRES_YES: &str = "Deleting with --json requires passing --yes.";
 
 const ENV_AFTER_HELP: &str = "\

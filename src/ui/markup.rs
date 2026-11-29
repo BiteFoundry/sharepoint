@@ -2,11 +2,13 @@
 //! and HTML5 renderer for the TUI inspector, delegated to `bitefoundry-html`.
 
 use bitefoundry_html::{DomDocument, GraphicKind, HtmlTheme};
-use ratatui::text::{Line, Span};
+use ratatui::{
+    style::Color,
+    text::{Line, Span},
+};
 
 use crate::config::ThemePreset;
 pub use crate::models::MarkupKind;
-use crate::ui::overlays::html_preview::HtmlPreviewOverlay;
 use crate::ui::theme::Theme;
 
 /// Cache key uniquely identifying a pre-wrapped inspector text/markup preview for O(1) redraw/scroll reuse.
@@ -56,7 +58,35 @@ pub struct CachedMarkupPreview {
 
 /// Maps the SharePoint TUI `Theme` to `bitefoundry_html::HtmlTheme`.
 pub fn to_html_theme(theme: &Theme) -> HtmlTheme {
-    HtmlPreviewOverlay::html_theme(theme)
+    if theme.no_color {
+        return HtmlTheme::no_color();
+    }
+    let is_light =
+        matches!(theme.bg_elevated, Color::Rgb(r, g, b) if r > 180 && g > 180 && b > 180);
+    let focus_fg = if theme.ansi16_only {
+        Color::Black
+    } else if is_light {
+        Color::Rgb(255, 255, 255)
+    } else {
+        Color::Rgb(15, 20, 28)
+    };
+    HtmlTheme {
+        text: theme.fg_primary,
+        muted: theme.fg_muted,
+        heading: theme.accent,
+        accent: theme.accent_soft,
+        link: theme.accent,
+        code_fg: theme.code_fg,
+        code_bg: theme.bg_code,
+        quote_border: theme.fg_subtle,
+        border: theme.border,
+        control_fg: theme.fg_primary,
+        control_bg: theme.bg_reaction_me,
+        focus_fg,
+        focus_bg: theme.accent,
+        raw_tag: theme.accent,
+        raw_attr: theme.code_fg,
+    }
 }
 
 /// Renders Markdown or HTML source into styled terminal `Line`s fitted to `max_width`.

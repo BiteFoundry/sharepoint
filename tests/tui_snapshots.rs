@@ -627,7 +627,11 @@ fn snapshot_narrow_files_72x24() {
 fn snapshot_overlay_context_menu_120x36() {
     let mut fx = SnapshotFixture::sharepoint_library();
     let sel_idx = fx.ui.list_scroll.selected_idx.unwrap_or(2);
-    let mut menu = ContextMenu::build(ContextTarget::DriveItem(sel_idx), (44, 7), &fx.app, &fx.ui);
+    let mut menu = ContextMenu::build(
+        ContextTarget::DriveItem(sel_idx),
+        (44, 7),
+        fx.app.active_item().as_ref(),
+    );
     menu.selected = 1;
     fx.ui.overlays.push(Overlay::context_menu(menu));
     let rendered = render_snapshot(&mut fx.app, &mut fx.ui, 120, 36);

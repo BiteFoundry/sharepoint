@@ -13,7 +13,7 @@ use crate::{
     storage::Storage,
 };
 
-use super::{args::Args, map_graph_err};
+use super::{args::Args, context::map_graph_err};
 
 pub(super) async fn list_files(
     graph: &GraphClient,

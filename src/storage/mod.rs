@@ -92,27 +92,6 @@ impl Storage {
         })
     }
 
-    pub fn open_readonly(path: &Path) -> Result<Self> {
-        let flags =
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let conn = rusqlite::Connection::open_with_flags(path, flags)?;
-        db::init_reader_connection(&conn)?;
-        let trigram_enabled: bool = conn
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'drive_items_fts'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .map(|s| s.to_ascii_lowercase().contains("trigram"))
-            .unwrap_or(false);
-        Ok(Self {
-            path: path.to_path_buf(),
-            writer: Arc::new(Mutex::new(conn)),
-            readers: None,
-            trigram_enabled,
-        })
-    }
-
     pub fn path(&self) -> &Path {
         &self.path
     }

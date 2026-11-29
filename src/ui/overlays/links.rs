@@ -135,7 +135,7 @@ impl LinkExtractorOverlay {
             .border_type(BorderType::Rounded)
             .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
             .title(Line::from(Span::styled(
-                crate::ui::truncate_width(&title, rect.width.saturating_sub(2) as usize),
+                crate::ui::chrome::truncate_width(&title, rect.width.saturating_sub(2) as usize),
                 theme.title(true),
             )))
             .border_style(theme.border_style(true));
@@ -187,20 +187,20 @@ impl LinkExtractorOverlay {
             } else {
                 format!("{num}{}", item.url)
             };
-            let truncated = crate::ui::truncate_width(&row_text, inner.width as usize);
+            let truncated = crate::ui::chrome::truncate_width(&row_text, inner.width as usize);
 
             let line = if is_sel {
                 Line::from(Span::styled(truncated, theme.selection()))
             } else if has_distinct_label {
                 let prefix = format!("{num}{}", item.label);
                 let avail = inner.width as usize;
-                let prefix_trunc = crate::ui::truncate_width(&prefix, avail);
+                let prefix_trunc = crate::ui::chrome::truncate_width(&prefix, avail);
                 let used = unicode_width::UnicodeWidthStr::width(prefix_trunc.as_str());
                 let rem = avail.saturating_sub(used);
                 let mut spans = vec![
                     Span::styled(num, theme.muted_style()),
                     Span::styled(
-                        crate::ui::truncate_width(&item.label, avail.saturating_sub(5)),
+                        crate::ui::chrome::truncate_width(&item.label, avail.saturating_sub(5)),
                         Style::default()
                             .fg(theme.fg_primary)
                             .add_modifier(Modifier::BOLD),
@@ -208,7 +208,7 @@ impl LinkExtractorOverlay {
                 ];
                 if rem > 4 {
                     spans.push(Span::styled(
-                        crate::ui::truncate_width(&format!(" — {}", item.url), rem),
+                        crate::ui::chrome::truncate_width(&format!(" — {}", item.url), rem),
                         theme.accent_style(),
                     ));
                 }
@@ -217,7 +217,7 @@ impl LinkExtractorOverlay {
                 Line::from(vec![
                     Span::styled(num, theme.muted_style()),
                     Span::styled(
-                        crate::ui::truncate_width(
+                        crate::ui::chrome::truncate_width(
                             &item.url,
                             (inner.width as usize).saturating_sub(5),
                         ),
@@ -243,7 +243,7 @@ impl LinkExtractorOverlay {
                 .unwrap_or_default();
             frame.render_widget(
                 Paragraph::new(Span::styled(
-                    crate::ui::truncate_width(&hint, inner.width as usize),
+                    crate::ui::chrome::truncate_width(&hint, inner.width as usize),
                     theme.muted_style(),
                 )),
                 Rect::new(inner.x, footer_y, inner.width, 1),

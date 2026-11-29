@@ -210,7 +210,7 @@ impl ImagePreviewOverlay {
             .border_type(BorderType::Rounded)
             .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
             .title(Line::from(Span::styled(
-                crate::ui::truncate_width(&title, title_budget),
+                crate::ui::chrome::truncate_width(&title, title_budget),
                 theme.title(true),
             )))
             .border_style(theme.border_style(true));
@@ -251,7 +251,14 @@ impl ImagePreviewOverlay {
             return;
         };
         let (cols, rows) = Self::viewport_dimensions(area.width, area.height);
-        let key = app.modal_image_cache_key(cur, cols, rows, self.zoom_pct, ui.graphics_caps);
+        let rev_key = crate::ui::chrome::item_revision_key(cur);
+        let key = crate::ui::chrome::modal_image_cache_key(
+            cur,
+            cols,
+            rows,
+            self.zoom_pct,
+            ui.graphics_caps,
+        );
         let max_safe_bottom = area.bottom().saturating_sub(1);
         let safe_inner_h = inner.height.min(max_safe_bottom.saturating_sub(inner.y));
 
@@ -355,11 +362,12 @@ impl ImagePreviewOverlay {
                     .track_style(theme.muted_style());
                 frame.render_stateful_widget(scrollbar, sb_area, &mut sb_state);
             }
-        } else if let Some(err) = self
-            .error
-            .as_deref()
-            .or_else(|| app.image_preview_error_for(cur))
-        {
+        } else if let Some(err) = self.error.as_deref().or_else(|| {
+            app.preview_errors
+                .get(&rev_key)
+                .or_else(|| app.preview_errors.get(&cur.id))
+                .map(String::as_str)
+        }) {
             frame.render_widget(
                 Paragraph::new(Span::styled(
                     format!(" Failed to preview image: {err}"),
@@ -502,7 +510,13 @@ mod tests {
                 .unwrap();
         let area = Rect::new(0, 0, 80, 24);
         let (cols, rows) = ImagePreviewOverlay::viewport_dimensions(area.width, area.height);
-        let key = app.modal_image_cache_key(&item, cols, rows, overlay.zoom_pct, ui.graphics_caps);
+        let key = crate::ui::chrome::modal_image_cache_key(
+            &item,
+            cols,
+            rows,
+            overlay.zoom_pct,
+            ui.graphics_caps,
+        );
 
         let tiny_png = make_tall_png(1, 1);
 
@@ -582,7 +596,7 @@ mod tests {
             let expected_max_scroll = total_rows.saturating_sub(inner_h);
             assert!(expected_max_scroll > 0);
 
-            let base_key = app.modal_image_cache_key(
+            let base_key = crate::ui::chrome::modal_image_cache_key(
                 &item,
                 fit.view_cols,
                 fit.view_rows,

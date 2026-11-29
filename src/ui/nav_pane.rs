@@ -12,8 +12,8 @@ use ratatui::{
 use crate::config::Persona;
 use crate::ui::{
     app::{ActiveViewSource, AppState, Focus, UiState},
+    chrome::truncate_width,
     hitmap::{HitMap, HitTarget},
-    truncate_width,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

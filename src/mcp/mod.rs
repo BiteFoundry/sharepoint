@@ -3,6 +3,7 @@
 
 mod args;
 mod catalog;
+mod context;
 mod files;
 mod sites;
 
@@ -16,7 +17,6 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 
 use crate::{
-    cli,
     config::{AppConfig, Persona},
     graph::GraphClient,
     storage::Storage,
@@ -180,16 +180,6 @@ pub async fn handle_rpc_line(
             id,
             METHOD_NOT_FOUND,
             format!("method not found: {method}"),
-        )),
-    }
-}
-
-pub(super) async fn map_graph_err<T>(graph: &GraphClient, res: Result<T>) -> Result<T, String> {
-    match res {
-        Ok(val) => Ok(val),
-        Err(err) => Err(format!(
-            "{:#}",
-            cli::wrap_graph_permission_error(graph, err).await
         )),
     }
 }

@@ -44,7 +44,10 @@ impl SettingsState {
                 ui.graphics_caps.protocol.label().to_string(),
             ),
             ("List density", ui.density.label().to_string()),
-            ("Color theme", ui.active_theme_label()),
+            (
+                "Color theme",
+                crate::ui::theme::theme_display_label(ui.theme_name.as_deref(), ui.theme_preset),
+            ),
             (
                 "Download folder",
                 app.download_dir.to_string_lossy().to_string(),
@@ -139,7 +142,7 @@ impl SettingsState {
                     Style::default()
                 };
                 let used = unicode_width::UnicodeWidthStr::width(*label).max(25) + 3;
-                let value = crate::ui::truncate_width(
+                let value = crate::ui::chrome::truncate_width(
                     value,
                     (inner.width as usize).saturating_sub(used + 2),
                 );

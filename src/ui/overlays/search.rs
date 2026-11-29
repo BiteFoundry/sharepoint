@@ -189,7 +189,7 @@ impl SearchOverlay {
             );
             frame.render_widget(
                 Paragraph::new(Span::styled(
-                    crate::ui::truncate_width(&line, inner.width as usize),
+                    crate::ui::chrome::truncate_width(&line, inner.width as usize),
                     style,
                 )),
                 Rect::new(inner.x, y, inner.width, 1),

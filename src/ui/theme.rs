@@ -562,31 +562,11 @@ impl Theme {
         }
     }
 
-    /// Single-line list/overlay selection (uses `REVERSED` in `no_color` / `ansi16` modes).
-    pub fn nav_selection(&self) -> Style {
-        if self.no_color || self.ansi16_only {
-            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-        } else {
-            Style::default()
-                .bg(self.bg_selected)
-                .fg(self.fg_primary)
-                .add_modifier(Modifier::BOLD)
-        }
-    }
-
     pub fn muted_style(&self) -> Style {
         if self.no_color {
             Style::default().add_modifier(Modifier::DIM)
         } else {
             Style::default().fg(self.fg_muted)
-        }
-    }
-
-    pub fn subtle_style(&self) -> Style {
-        if self.no_color {
-            Style::default().add_modifier(Modifier::DIM)
-        } else {
-            Style::default().fg(self.fg_subtle)
         }
     }
 
@@ -602,26 +582,6 @@ impl Theme {
 
     pub fn accent_style(&self) -> Style {
         Style::default().fg(self.accent)
-    }
-
-    pub fn subject_style(&self) -> Style {
-        Style::default()
-            .fg(self.accent_soft)
-            .add_modifier(Modifier::BOLD)
-    }
-
-    pub fn code_style(&self) -> Style {
-        if self.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(self.code_fg).bg(self.bg_code)
-        }
-    }
-
-    pub fn quote_style(&self) -> Style {
-        Style::default()
-            .fg(self.fg_secondary)
-            .add_modifier(Modifier::ITALIC)
     }
 
     pub fn reaction_style(&self, me_reacted: bool) -> Style {
@@ -651,6 +611,21 @@ impl Theme {
             _ => ("○", self.fg_muted),
         }
     }
+}
+
+/// Formats the human-readable label for the currently selected theme name or legacy preset.
+pub fn theme_display_label(theme_name: Option<&str>, theme_preset: ThemePreset) -> String {
+    if let Some(name) = theme_name.map(str::trim).filter(|s| !s.is_empty()) {
+        let canonical = bitefoundry_theme::resolve_builtin_alias(name);
+        if let Some(spec) = bitefoundry_theme::BUILTIN_THEMES
+            .iter()
+            .find(|s| s.id == canonical)
+        {
+            return spec.label.to_string();
+        }
+        return name.to_string();
+    }
+    theme_preset.label().to_string()
 }
 
 #[cfg(test)]

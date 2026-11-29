@@ -326,22 +326,7 @@ impl UiState {
     }
 
     pub fn active_theme_label(&self) -> String {
-        if let Some(name) = self
-            .theme_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let canonical = bitefoundry_theme::resolve_builtin_alias(name);
-            if let Some(spec) = bitefoundry_theme::BUILTIN_THEMES
-                .iter()
-                .find(|s| s.id == canonical)
-            {
-                return spec.label.to_string();
-            }
-            return name.to_string();
-        }
-        self.theme_preset.label().to_string()
+        crate::ui::theme::theme_display_label(self.theme_name.as_deref(), self.theme_preset)
     }
 
     pub fn effective_focus(&self) -> Focus {

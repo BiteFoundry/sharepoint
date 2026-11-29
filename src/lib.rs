@@ -7,6 +7,7 @@ pub mod img_preview;
 pub mod mcp;
 pub mod models;
 pub mod net;
+pub mod ops;
 pub mod resolver;
 pub mod safe_text;
 pub mod serve;

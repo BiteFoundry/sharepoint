@@ -1019,18 +1019,6 @@ impl GraphClient {
         self.collect_children_pages(drive_id, initial, limit).await
     }
 
-    pub async fn list_children_by_path(
-        &self,
-        drive_id: &str,
-        path: &str,
-        limit: Option<usize>,
-    ) -> Result<Vec<DriveItem>> {
-        Ok(self
-            .list_children_by_path_detailed(drive_id, path, limit)
-            .await?
-            .items)
-    }
-
     pub async fn list_children_by_path_detailed(
         &self,
         drive_id: &str,
@@ -1952,42 +1940,6 @@ impl GraphClient {
         Ok(raw.into_model(drive_id))
     }
 
-    pub async fn upload_file_by_path_simple(
-        &self,
-        drive_id: &str,
-        remote_path: &str,
-        bytes: Vec<u8>,
-        content_type: Option<&str>,
-    ) -> Result<DriveItem> {
-        let enc_drive = urlencoding::encode(drive_id.trim());
-        let encoded_path = encode_graph_path(remote_path);
-        if encoded_path.is_empty() {
-            bail!("Remote upload path cannot be empty.");
-        }
-        let endpoint = format!("/drives/{enc_drive}/root:/{encoded_path}:/content");
-        let ct = content_type.unwrap_or_else(|| guess_mime_type(Path::new(remote_path)));
-        let raw: GraphDriveItem = self.put_bytes(&endpoint, bytes, Some(ct)).await?;
-        Ok(raw.into_model(drive_id))
-    }
-
-    pub async fn create_upload_session(
-        &self,
-        drive_id: &str,
-        parent_item_id: Option<&str>,
-        file_name: &str,
-        conflict_behavior: &str,
-    ) -> Result<UploadSession> {
-        self.create_upload_session_with_headers(
-            drive_id,
-            parent_item_id,
-            None,
-            file_name,
-            conflict_behavior,
-            &[],
-        )
-        .await
-    }
-
     async fn create_upload_session_with_headers(
         &self,
         drive_id: &str,
@@ -2240,23 +2192,6 @@ impl GraphClient {
             )
             .await
         }
-    }
-
-    pub async fn upload_local_file(
-        &self,
-        drive_id: &str,
-        parent_item_id: Option<&str>,
-        remote_file_name: Option<&str>,
-        local_path: &Path,
-    ) -> Result<DriveItem> {
-        self.upload_local_file_with_options(
-            drive_id,
-            parent_item_id,
-            remote_file_name,
-            local_path,
-            &UploadOptions::default(),
-        )
-        .await
     }
 
     pub async fn upload_local_file_with_options(

@@ -8,11 +8,15 @@ use ratatui::{
     Frame,
 };
 
-use crate::ui::{
-    action::Action,
-    app::{AppState, UiState},
-    hitmap::{HitMap, HitTarget},
-    overlays::{OverlayKind, OverlayOutcome},
+use crate::{
+    models::DriveItem,
+    ui::{
+        action::Action,
+        app::UiState,
+        chrome::truncate_width,
+        hitmap::{HitMap, HitTarget},
+        overlays::{OverlayKind, OverlayOutcome},
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,11 +51,15 @@ pub struct ContextMenu {
 }
 
 impl ContextMenu {
-    pub fn build(target: ContextTarget, anchor: (u16, u16), app: &AppState, _ui: &UiState) -> Self {
+    pub fn build(
+        target: ContextTarget,
+        anchor: (u16, u16),
+        active_item: Option<&DriveItem>,
+    ) -> Self {
         let items = match target {
             ContextTarget::DriveItem(_) => {
                 let mut list = Vec::new();
-                if let Some(item) = app.active_item() {
+                if let Some(item) = active_item {
                     if item.is_folder {
                         list.push(MenuItem::new(
                             "Open Folder",
@@ -250,7 +258,7 @@ impl ContextMenu {
             let hint = item.shortcut.clone().unwrap_or_default();
             let hint_w = unicode_width::UnicodeWidthStr::width(hint.as_str());
             let max_label_w = (inner.width as usize).saturating_sub(hint_w + 2);
-            let label = crate::ui::truncate_width(&item.label, max_label_w);
+            let label = truncate_width(&item.label, max_label_w);
             let used = unicode_width::UnicodeWidthStr::width(label.as_str());
             let pad = (inner.width as usize)
                 .saturating_sub(used)

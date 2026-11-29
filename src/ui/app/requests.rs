@@ -5,9 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bitefoundry_html::{sniff_content_kind, ContentKind};
 
-use crate::cli::DEFAULT_TEXT_PREVIEW_MAX_BYTES;
 use crate::img_preview::{self, FitBox, TerminalGraphicsCaps};
 use crate::models::{DriveItem, VirtualListKind};
+use crate::ops::DEFAULT_TEXT_PREVIEW_MAX_BYTES;
 use crate::sync::{FocusTarget, FocusViewKind, FOLDER_PAGE_SIZE};
 
 use super::super::overlays::Overlay;

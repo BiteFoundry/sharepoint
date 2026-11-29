@@ -13,7 +13,7 @@ use std::sync::Arc;
 use bitefoundry_html::{ContentKind, HtmlEffect, HtmlTheme, HtmlViewSession, SourceKind};
 use ratatui::{
     layout::{Position, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{
         Block, BorderType, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation,
@@ -27,10 +27,11 @@ use crate::img_preview::{self, FitBox, RenderedTerminalImage, TerminalImageProto
 use crate::ui::{
     action::Action,
     app::{AppState, PendingPixelGraphic, UiState},
+    chrome::truncate_width,
     hitmap::{ButtonId, HitMap, HitTarget},
+    markup,
     overlays::{centered_rect, OverlayOutcome},
     theme::Theme,
-    truncate_width,
 };
 
 type GraphicCacheKey = (usize, u16, TerminalImageProtocol);
@@ -144,35 +145,7 @@ impl HtmlPreviewOverlay {
     }
 
     pub fn html_theme(theme: &Theme) -> HtmlTheme {
-        if theme.no_color {
-            return HtmlTheme::no_color();
-        }
-        let is_light =
-            matches!(theme.bg_elevated, Color::Rgb(r, g, b) if r > 180 && g > 180 && b > 180);
-        let focus_fg = if theme.ansi16_only {
-            Color::Black
-        } else if is_light {
-            Color::Rgb(255, 255, 255)
-        } else {
-            Color::Rgb(15, 20, 28)
-        };
-        HtmlTheme {
-            text: theme.fg_primary,
-            muted: theme.fg_muted,
-            heading: theme.accent,
-            accent: theme.accent_soft,
-            link: theme.accent,
-            code_fg: theme.code_fg,
-            code_bg: theme.bg_code,
-            quote_border: theme.fg_subtle,
-            border: theme.border,
-            control_fg: theme.fg_primary,
-            control_bg: theme.bg_reaction_me,
-            focus_fg,
-            focus_bg: theme.accent,
-            raw_tag: theme.accent,
-            raw_attr: theme.code_fg,
-        }
+        markup::to_html_theme(theme)
     }
 
     fn apply_effects(&mut self, effects: Vec<HtmlEffect>) -> OverlayOutcome {

@@ -974,7 +974,11 @@ fn main() -> Result<()> {
 
     // Frame 7: Open Context Menu (.)
     let sel_idx = ui.list_scroll.selected_idx.unwrap_or(2);
-    let mut menu = ContextMenu::build(ContextTarget::DriveItem(sel_idx), (44, 7), &app, &ui);
+    let mut menu = ContextMenu::build(
+        ContextTarget::DriveItem(sel_idx),
+        (44, 7),
+        app.active_item().as_ref(),
+    );
     menu.selected = 1;
     ui.overlays.push(Overlay::context_menu(menu));
     frames.push(capture_frame(
