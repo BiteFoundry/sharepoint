@@ -2349,22 +2349,26 @@ mod tests {
         app.active_selected_id = Some("hb-1".into());
         ui.inspector_scroll.offset = 0;
         let key = app.inline_image_cache_key(&img);
-        app.rendered_images.insert(
-            key,
-            crate::img_preview::RenderedTerminalImage {
-                width_px: 100,
-                height_px: 100,
-                cols: 20,
-                rows: 10,
-                format_label: "PNG".into(),
-                protocol: crate::img_preview::TerminalImageProtocol::Halfblock,
-                lines: (0..18)
-                    .map(|i| ratatui::text::Line::raw(format!("img-row-{i}")))
-                    .collect(),
-                pixel_payload: None,
-                scroll_backing: None,
-            },
-        );
+        let mut png_bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(1, 1))
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let mut rendered =
+            crate::img_preview::decode_and_render_halfblocks(&png_bytes, 1, 1, (0, 0, 0)).unwrap();
+        rendered.width_px = 100;
+        rendered.height_px = 100;
+        rendered.cols = 20;
+        rendered.rows = 10;
+        rendered.format_label = "PNG".into();
+        rendered.protocol = crate::img_preview::TerminalImageProtocol::Halfblock;
+        rendered.lines = (0..18)
+            .map(|i| ratatui::text::Line::raw(format!("img-row-{i}")))
+            .collect();
+        rendered.pixel_payload = None;
+        app.rendered_images.insert(key, rendered);
         terminal
             .draw(|f| {
                 crate::ui::draw(f, &mut app, &mut ui);

@@ -215,10 +215,18 @@ impl DriveItem {
         if self.is_folder {
             return false;
         }
-        crate::img_preview::is_image_mime_or_name(
-            self.mime_type.as_deref().unwrap_or(""),
-            Some(&self.name),
-        )
+        let mime = self.mime_type.as_deref().unwrap_or("");
+        if crate::img_preview::is_image_mime_or_name(mime, Some(&self.name)) {
+            return true;
+        }
+        let essence = mime
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        !matches!(essence.as_str(), "text/html" | "application/xhtml+xml")
+            && matches!(self.extension().as_deref(), Some("svgz"))
     }
 
     pub fn markup_kind(&self) -> Option<MarkupKind> {

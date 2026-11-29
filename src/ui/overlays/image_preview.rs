@@ -393,8 +393,7 @@ mod tests {
         config::{AppConfig, Persona},
         graph::GraphClient,
         img_preview::{
-            decode_and_render_for_protocol, RenderedTerminalImage, TerminalGraphicsCaps,
-            TerminalImageProtocol,
+            decode_and_render_for_protocol, TerminalGraphicsCaps, TerminalImageProtocol,
         },
         storage::Storage,
         sync::{FocusTarget, SyncCommand, SyncController},
@@ -505,21 +504,20 @@ mod tests {
         let (cols, rows) = ImagePreviewOverlay::viewport_dimensions(area.width, area.height);
         let key = app.modal_image_cache_key(&item, cols, rows, overlay.zoom_pct, ui.graphics_caps);
 
+        let tiny_png = make_tall_png(1, 1);
+
         // Fitting image -> emits PendingPixelGraphic strictly above area.bottom() - 1
-        app.rendered_images.insert(
-            key.clone(),
-            RenderedTerminalImage {
-                width_px: 400,
-                height_px: 200,
-                cols: cols.min(40),
-                rows: rows.min(12),
-                format_label: "PNG".into(),
-                protocol: TerminalImageProtocol::Sixel,
-                lines: Vec::new(),
-                pixel_payload: Some("\x1bP0;1;q\"1;1;400;200#0;2;0;0;0\x1b\\".into()),
-                scroll_backing: None,
-            },
-        );
+        let mut fitting =
+            crate::img_preview::decode_and_render_halfblocks(&tiny_png, 1, 1, (0, 0, 0)).unwrap();
+        fitting.width_px = 400;
+        fitting.height_px = 200;
+        fitting.cols = cols.min(40);
+        fitting.rows = rows.min(12);
+        fitting.format_label = "PNG".into();
+        fitting.protocol = TerminalImageProtocol::Sixel;
+        fitting.lines = Vec::new();
+        fitting.pixel_payload = Some("\x1bP0;1;q\"1;1;400;200#0;2;0;0;0\x1b\\".into());
+        app.rendered_images.insert(key.clone(), fitting);
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
         let mut hitmap = HitMap::default();
         terminal
@@ -533,20 +531,17 @@ mod tests {
 
         // Oversized image without scroll_backing -> suppressed instead of overflowing modal border
         ui.pending_pixel_graphics.clear();
-        app.rendered_images.insert(
-            key,
-            RenderedTerminalImage {
-                width_px: 800,
-                height_px: 600,
-                cols: area.width + 10,
-                rows: area.height + 5,
-                format_label: "PNG".into(),
-                protocol: TerminalImageProtocol::Sixel,
-                lines: Vec::new(),
-                pixel_payload: Some("\x1bP0;1;q\"1;1;800;600#0;2;0;0;0\x1b\\".into()),
-                scroll_backing: None,
-            },
-        );
+        let mut oversized =
+            crate::img_preview::decode_and_render_halfblocks(&tiny_png, 1, 1, (0, 0, 0)).unwrap();
+        oversized.width_px = 800;
+        oversized.height_px = 600;
+        oversized.cols = area.width + 10;
+        oversized.rows = area.height + 5;
+        oversized.format_label = "PNG".into();
+        oversized.protocol = TerminalImageProtocol::Sixel;
+        oversized.lines = Vec::new();
+        oversized.pixel_payload = Some("\x1bP0;1;q\"1;1;800;600#0;2;0;0;0\x1b\\".into());
+        app.rendered_images.insert(key, oversized);
         terminal
             .draw(|frame| {
                 overlay.draw(frame, frame.area(), &app, &mut ui, &mut hitmap);
