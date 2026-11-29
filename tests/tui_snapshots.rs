@@ -735,3 +735,13 @@ fn snapshot_overlay_confirm_120x36() {
     let rendered = render_snapshot(&mut fx.app, &mut fx.ui, 120, 36);
     insta::assert_snapshot!(rendered);
 }
+
+#[test]
+fn snapshot_overlay_theme_picker_120x36() {
+    let mut fx = SnapshotFixture::sharepoint_library();
+    let catalog = bitefoundry_theme::discover_themes(&[]);
+    let picker = bitefoundry_theme::ThemePickerState::new(catalog, "midnight-dark");
+    fx.ui.overlays.push(Overlay::theme_picker(picker));
+    let rendered = render_snapshot(&mut fx.app, &mut fx.ui, 120, 36);
+    insta::assert_snapshot!(rendered);
+}

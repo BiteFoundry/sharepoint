@@ -40,6 +40,7 @@ pub enum OverlayKind {
     ContextMenu,
     CommandPalette,
     Settings,
+    ThemePicker,
     Search,
     FilePicker,
     Links,
@@ -64,6 +65,7 @@ pub enum Overlay {
     ContextMenu(ContextMenu),
     CommandPalette(CommandPalette),
     Settings(SettingsState),
+    ThemePicker(Box<bitefoundry_theme::ThemePickerState>),
     Search(SearchOverlay),
     FilePicker(Box<FilePickerOverlay>),
     Links(LinkExtractorOverlay),
@@ -80,6 +82,7 @@ impl Overlay {
             Overlay::ContextMenu(_) => OverlayKind::ContextMenu,
             Overlay::CommandPalette(_) => OverlayKind::CommandPalette,
             Overlay::Settings(_) => OverlayKind::Settings,
+            Overlay::ThemePicker(_) => OverlayKind::ThemePicker,
             Overlay::Search(_) => OverlayKind::Search,
             Overlay::FilePicker(_) => OverlayKind::FilePicker,
             Overlay::Links(_) => OverlayKind::Links,
@@ -97,6 +100,7 @@ impl Overlay {
             | Overlay::CommandPalette(_)
             | Overlay::FilePicker(_)
             | Overlay::QuickInput(_) => true,
+            Overlay::ThemePicker(picker) => picker.filter_active,
             Overlay::HtmlPreview(html) => html.is_editing_input(),
             _ => false,
         }
@@ -112,6 +116,10 @@ impl Overlay {
 
     pub fn settings() -> Self {
         Overlay::Settings(SettingsState::default())
+    }
+
+    pub fn theme_picker(state: bitefoundry_theme::ThemePickerState) -> Self {
+        Overlay::ThemePicker(Box::new(state))
     }
 
     pub fn search() -> Self {
@@ -169,6 +177,73 @@ impl Overlay {
                 Action::PrevFocus => settings.handle(&Action::MoveUp, app),
                 other => settings.handle(other, app),
             },
+            Overlay::ThemePicker(picker) => {
+                let preview_outcome = |entry: Option<&bitefoundry_theme::ThemeEntry>| match entry {
+                    Some(e) => {
+                        OverlayOutcome::Dispatch(Action::PreviewTheme(Box::new(e.tokens.clone())))
+                    }
+                    None => OverlayOutcome::Handled,
+                };
+                match wheel_step.as_ref().unwrap_or(action) {
+                    Action::MoveUp | Action::CursorUp | Action::PrevFocus => {
+                        preview_outcome(picker.move_up())
+                    }
+                    Action::MoveDown | Action::CursorDown | Action::Tab => {
+                        preview_outcome(picker.move_down())
+                    }
+                    Action::ScrollPageUp => preview_outcome(picker.page_up(8)),
+                    Action::ScrollPageDown => preview_outcome(picker.page_down(8)),
+                    Action::ScrollTop | Action::CursorHome => {
+                        let jump = picker.filtered.len().max(1);
+                        preview_outcome(picker.page_up(jump))
+                    }
+                    Action::ScrollBottom | Action::CursorEnd => {
+                        let jump = picker.filtered.len().max(1);
+                        preview_outcome(picker.page_down(jump))
+                    }
+                    Action::OpenSearch if !picker.filter_active => {
+                        picker.filter_active = true;
+                        OverlayOutcome::Handled
+                    }
+                    Action::Input('/') if !picker.filter_active => {
+                        picker.filter_active = true;
+                        OverlayOutcome::Handled
+                    }
+                    Action::Input(ch) if picker.filter_active => {
+                        preview_outcome(picker.push_filter_char(*ch))
+                    }
+                    Action::Paste(text) => {
+                        for ch in text.chars().filter(|c| !c.is_control()) {
+                            picker.push_filter_char(ch);
+                        }
+                        preview_outcome(picker.selected_entry())
+                    }
+                    Action::Backspace if picker.filter_active || !picker.query.is_empty() => {
+                        preview_outcome(picker.pop_filter_char())
+                    }
+                    Action::Activate | Action::OverlaySubmit => match picker.confirm() {
+                        Some(entry) => OverlayOutcome::CloseAndDispatch(Action::ApplyTheme {
+                            id: entry.id.clone(),
+                            label: entry.label.clone(),
+                            tokens: Box::new(entry.tokens.clone()),
+                        }),
+                        None => OverlayOutcome::Close,
+                    },
+                    Action::CloseOverlay => {
+                        if picker.filter_active || !picker.query.is_empty() {
+                            preview_outcome(picker.clear_filter())
+                        } else {
+                            let original_tokens =
+                                picker.original_entry().map(|e| Box::new(e.tokens.clone()));
+                            OverlayOutcome::CloseAndDispatch(Action::RevertThemePreview {
+                                original_tokens,
+                            })
+                        }
+                    }
+                    Action::Quit | Action::QuitConfirm => OverlayOutcome::NotHandled,
+                    _ => OverlayOutcome::Handled,
+                }
+            }
             Overlay::Search(search) => search.handle(wheel_step.as_ref().unwrap_or(action), app),
             Overlay::FilePicker(picker) => picker.handle(wheel_step.as_ref().unwrap_or(action)),
             Overlay::Links(links) => links.handle(wheel_step.as_ref().unwrap_or(action)),
@@ -229,7 +304,8 @@ impl Overlay {
             Overlay::Search(search) => search.select(index),
             Overlay::FilePicker(picker) => picker.select(index),
             Overlay::Links(links) => links.select(index),
-            Overlay::QuickInput(_)
+            Overlay::ThemePicker(_)
+            | Overlay::QuickInput(_)
             | Overlay::ImagePreview(_)
             | Overlay::HtmlPreview(_)
             | Overlay::Help(_)
@@ -256,6 +332,21 @@ impl Overlay {
             }
             Overlay::Settings(settings) => {
                 settings.draw(frame, area, app, ui, hitmap);
+                None
+            }
+            Overlay::ThemePicker(picker) => {
+                if area.width >= 12 && area.height >= 6 {
+                    let modal_w = area.width.saturating_sub(4).clamp(36.min(area.width), 66);
+                    let modal_h = area.height.saturating_sub(2).clamp(10.min(area.height), 22);
+                    let modal_x = area.x + area.width.saturating_sub(modal_w) / 2;
+                    let modal_y = area.y + area.height.saturating_sub(modal_h) / 2;
+                    hitmap.add(
+                        Rect::new(modal_x, modal_y, modal_w, modal_h),
+                        HitTarget::OverlayBody,
+                    );
+                }
+                let tokens = ui.theme.to_tokens();
+                bitefoundry_theme::draw_theme_picker(frame, area, picker, &tokens);
                 None
             }
             Overlay::Search(search) => {

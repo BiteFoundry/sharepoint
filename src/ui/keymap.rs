@@ -151,6 +151,12 @@ impl Keymap {
         );
         map.bind(
             any,
+            Char('t'),
+            M::CONTROL,
+            Action::OpenOverlay(OverlayKind::ThemePicker),
+        );
+        map.bind(
+            any,
             Char('?'),
             M::NONE,
             Action::OpenOverlay(OverlayKind::Help),

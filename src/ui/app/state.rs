@@ -235,6 +235,7 @@ pub struct UiState {
     pub keymap: Keymap,
     pub theme: Theme,
     pub theme_preset: ThemePreset,
+    pub theme_name: Option<String>,
     pub density: DensityMode,
     pub show_nav_rail: bool,
     pub inline_images: bool,
@@ -262,7 +263,27 @@ impl UiState {
     }
 
     pub fn from_config(cfg: &AppConfig) -> Self {
+        Self::from_config_with_theme(cfg, None)
+    }
+
+    pub fn from_config_with_theme(cfg: &AppConfig, cli_theme_override: Option<&str>) -> Self {
         let caps = img_preview::detect_graphics_caps(cfg.image_protocol);
+        let active_name = cli_theme_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                cfg.theme_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(str::to_string);
+        let theme = Theme::resolve_theme(
+            cfg.theme,
+            cfg.theme_name.as_deref(),
+            cli_theme_override,
+            &crate::config::config_dir(),
+        );
         Self {
             focus: Focus::List,
             overlays: Vec::new(),
@@ -270,8 +291,9 @@ impl UiState {
             toasts: ToastQueue::default(),
             tasks: TaskBoard::default(),
             keymap: Keymap::default_sharepoint(),
-            theme: Theme::detect(cfg.theme),
+            theme,
             theme_preset: cfg.theme,
+            theme_name: active_name,
             density: cfg.density,
             show_nav_rail: cfg.show_nav_rail,
             inline_images: cfg.inline_images,
@@ -292,6 +314,34 @@ impl UiState {
             term_height: 36,
             spinner_tick: 0,
         }
+    }
+
+    pub fn active_theme_id(&self) -> String {
+        self.theme_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(bitefoundry_theme::normalize_theme_id)
+            .unwrap_or_else(|| self.theme_preset.canonical_theme_id().to_string())
+    }
+
+    pub fn active_theme_label(&self) -> String {
+        if let Some(name) = self
+            .theme_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let canonical = bitefoundry_theme::resolve_builtin_alias(name);
+            if let Some(spec) = bitefoundry_theme::BUILTIN_THEMES
+                .iter()
+                .find(|s| s.id == canonical)
+            {
+                return spec.label.to_string();
+            }
+            return name.to_string();
+        }
+        self.theme_preset.label().to_string()
     }
 
     pub fn effective_focus(&self) -> Focus {

@@ -44,7 +44,7 @@ impl SettingsState {
                 ui.graphics_caps.protocol.label().to_string(),
             ),
             ("List density", ui.density.label().to_string()),
-            ("Color theme", ui.theme_preset.label().to_string()),
+            ("Color theme", ui.active_theme_label()),
             (
                 "Download folder",
                 app.download_dir.to_string_lossy().to_string(),
@@ -75,7 +75,9 @@ impl SettingsState {
                 3 => OverlayOutcome::Dispatch(Action::TogglePreviewRenderMode),
                 4 => OverlayOutcome::Dispatch(Action::CycleImageProtocol),
                 5 => OverlayOutcome::Dispatch(Action::ToggleDensity),
-                6 => OverlayOutcome::Dispatch(Action::CycleTheme),
+                6 => {
+                    OverlayOutcome::CloseAndDispatch(Action::OpenOverlay(OverlayKind::ThemePicker))
+                }
                 7 => OverlayOutcome::Dispatch(Action::ShowDownloadDir),
                 8 => OverlayOutcome::CloseAndDispatch(Action::OpenOverlay(OverlayKind::Help)),
                 9 => OverlayOutcome::Dispatch(Action::ShowToast(format!(

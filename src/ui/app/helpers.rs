@@ -31,6 +31,12 @@ impl AppState {
         self.persist_prefs(&[("image_protocol", pref_value(choice))]);
     }
 
+    /// Saves the named theme chosen in the Theme Picker without modifying unrelated config keys.
+    pub fn save_theme_name(&mut self, theme_id: &str) {
+        self.config.theme_name = Some(theme_id.to_string());
+        self.persist_prefs(&[("theme_name", toml::Value::String(theme_id.to_string()))]);
+    }
+
     fn persist_prefs(&self, updates: &[(&'static str, toml::Value)]) {
         if let Err(err) = crate::config::persist_config_keys(updates) {
             let _ = self.ui_tx.send(UiMsg::Toast {

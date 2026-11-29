@@ -46,6 +46,10 @@ Background Sync Daemon:
     after_help = ENV_AFTER_HELP
 )]
 pub struct Cli {
+    /// Override TUI color theme for this session (e.g. default, midnight-dark, catppuccin-mocha,
+    /// tokyo-night, nord, dracula, warm-paper, or custom .toml theme name)
+    #[arg(long, global = true, value_name = "NAME")]
+    pub theme: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -660,24 +664,43 @@ fn normalize_hyphen_text_args(args: Vec<OsString>) -> Vec<OsString> {
         return args;
     };
     match subcmd {
-        "mv" => normalize_hyphen_option_arg(args, "--name", &["--drive", "--site", "--parent"]),
+        "mv" => normalize_hyphen_option_arg(
+            args,
+            "--name",
+            &["--drive", "--site", "--parent", "--theme"],
+        ),
         "upload" | "up" => normalize_hyphen_option_arg(
             args,
             "--name",
-            &["--drive", "--site", "--item-id", "--if-match", "--conflict"],
+            &[
+                "--drive",
+                "--site",
+                "--item-id",
+                "--if-match",
+                "--conflict",
+                "--theme",
+            ],
         ),
-        "mkdir" => normalize_single_hyphen_positional(args, &["--drive", "--site", "--parent"]),
-        "search" => {
-            normalize_single_hyphen_positional(args, &["--drive", "--site", "--limit", "--top"])
+        "mkdir" => {
+            normalize_single_hyphen_positional(args, &["--drive", "--site", "--parent", "--theme"])
         }
-        "info" => {
-            normalize_single_hyphen_positional(args, &["--drive", "--site", "--versions-limit"])
-        }
-        "cat" => normalize_single_hyphen_positional(args, &["--drive", "--site", "--max-bytes"]),
-        "download" | "dl" => {
-            normalize_single_hyphen_positional(args, &["--drive", "--site", "--dir", "--out"])
-        }
-        "rm" => normalize_single_hyphen_positional(args, &["--drive", "--site"]),
+        "search" => normalize_single_hyphen_positional(
+            args,
+            &["--drive", "--site", "--limit", "--top", "--theme"],
+        ),
+        "info" => normalize_single_hyphen_positional(
+            args,
+            &["--drive", "--site", "--versions-limit", "--theme"],
+        ),
+        "cat" => normalize_single_hyphen_positional(
+            args,
+            &["--drive", "--site", "--max-bytes", "--theme"],
+        ),
+        "download" | "dl" => normalize_single_hyphen_positional(
+            args,
+            &["--drive", "--site", "--dir", "--out", "--theme"],
+        ),
+        "rm" => normalize_single_hyphen_positional(args, &["--drive", "--site", "--theme"]),
         _ => args,
     }
 }

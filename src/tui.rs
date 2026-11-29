@@ -629,6 +629,7 @@ pub async fn run_tui(
     graph: GraphClient,
     storage: Storage,
     persona: Persona,
+    theme_override: Option<String>,
 ) -> Result<()> {
     let (mut guard, mut terminal, probed_caps) = TerminalGuard::enter(config.image_protocol)?;
     #[cfg(windows)]
@@ -655,7 +656,7 @@ pub async fn run_tui(
         (ctrl, rx)
     };
 
-    let mut ui = UiState::from_config(&config);
+    let mut ui = UiState::from_config_with_theme(&config, theme_override.as_deref());
     ui.graphics_caps = probed_caps;
     let mut app = AppState::new(
         config,

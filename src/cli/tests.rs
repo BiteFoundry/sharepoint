@@ -74,6 +74,18 @@ fn parses_all_sharepoint_onedrive_cli_subcommands() {
             ..
         })
     ));
+
+    let c6 = Cli::try_parse_from(["sharepoint", "--theme", "dracula"]).unwrap();
+    assert_eq!(c6.theme.as_deref(), Some("dracula"));
+    assert!(c6.command.is_none());
+
+    let c7 = Cli::try_parse_from(["sharepoint", "tui", "--theme", "default"]).unwrap();
+    assert_eq!(c7.theme.as_deref(), Some("default"));
+    assert!(matches!(c7.command, Some(Command::Tui { .. })));
+
+    let c8 = Cli::try_parse_from(["sharepoint", "--theme=nord", "ls"]).unwrap();
+    assert_eq!(c8.theme.as_deref(), Some("nord"));
+    assert!(matches!(c8.command, Some(Command::Ls { .. })));
 }
 
 #[test]

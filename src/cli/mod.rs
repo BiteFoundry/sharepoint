@@ -61,10 +61,11 @@ pub async fn run_from_env() -> Result<()> {
 
 pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
     let config = AppConfig::load();
+    let theme_override = cli.theme;
     match cli.command {
         None => {
             let (auth, graph, storage) = init_runtime(&config, false).await?;
-            tui::run_tui(config, auth, graph, storage, persona).await
+            tui::run_tui(config, auth, graph, storage, persona, theme_override).await
         }
         Some(Command::Tui {
             persona: override_p,
@@ -74,7 +75,7 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
                 .and_then(Persona::parse_str)
                 .unwrap_or(persona);
             let (auth, graph, storage) = init_runtime(&config, false).await?;
-            tui::run_tui(config, auth, graph, storage, effective).await
+            tui::run_tui(config, auth, graph, storage, effective, theme_override).await
         }
         Some(Command::Login {
             client_id,

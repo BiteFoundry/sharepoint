@@ -1,0 +1,40 @@
+---
+source: tests/tui_snapshots.rs
+expression: rendered
+---
+ SharePoint · OneDrive      SharePoint > Acme Engineeri… [Sort: Name] [Cozy] [↻]   [MD] api-gateway-rfc…  [m: Rendered]
+ ▾ PINNED                   [n] New [Ctrl+F] Up [d] DL [s] Share [r] Ren [x] Del   [u: Links] [o: Open] [d: DL]
+   ★ Engineering Docs       [DIR ] RFCs/                    19 items  2026-11-19   Path       /api-gateway-rfc.md
+ ▾ SHAREPOINT                      /RFCs · Maya Patel                              Size       8.4 KiB (8640 bytes)
+  ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
+     ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
+     ▸ Release Artifacts    [MD  ] api-gateway-rfc.md        8.4 KiB  2026-11-19   Modified   2026-11-19T16:35:00Z
+  ▾ ★ Product Hub          ╭ Theme Picker (14) ─────────────────────────────────────────────╮ Organization (edit)
+     ▸ Roadmap Specs       │ / Type / to filter themes...                                   │
+ ▾ ONEDRIVE                │  Default (Terminal)       ░░ ██ ██ ██ ░░ [Term]                │e.example/:w:/s/eng/api-gat
+   ● My Files              │▶ Midnight Dark            ██ ██ ██ ██ ██ [Dark]                │
+   ◷ Recent                │  Obsidian Dark            ██ ██ ██ ██ ██ [Dark]                │ [Open in Browser] (press
+   ⇄ Shared with Me        │  Daylight Light           ██ ██ ██ ██ ██ [Light]               │eal URL, u for Links)
+                           │  Warm Paper               ██ ██ ██ ██ ██ [Light]               │2):
+                           │  Catppuccin Mocha         ██ ██ ██ ██ ██ [Dark]                │.4 KiB · 2026-11-19T16:35 ·
+                           │  Catppuccin Latte         ██ ██ ██ ██ ██ [Light]               │
+                           │  Tokyo Night              ██ ██ ██ ██ ██ [Dark]                │.7 KiB · 2026-11-16T10:00 ·
+                           │  Gruvbox Dark             ██ ██ ██ ██ ██ [Dark]                │
+                           │  Gruvbox Light            ██ ██ ██ ██ ██ [Light]               │
+                           │  Nord                     ██ ██ ██ ██ ██ [Dark]                │───────────────────────────
+                           │  Dracula                  ██ ██ ██ ██ ██ [Dark]                │
+                           │  Everforest Dark          ██ ██ ██ ██ ██ [Dark]                │review (Rendered · m Raw ·
+                           │  Rosé Pine                ██ ██ ██ ██ ██ [Dark]                │ href OFF):
+                           │                                                                │ay v2 RFC
+                           │                                                                │
+                           │                                                                │form Architecture Spec:
+                           │                                                                │tract ↗ Telemetry:
+                           │ ↑/↓ Live Preview · Enter Save · / Filter · Esc Revert          │s ↗ Runbook: https://runb
+                           ╰────────────────────────────────────────────────────────────────╯xample/gateway-failover
+
+                                                                                  ▎ Summary
+
+                                                                                  • Streaming chunked uploads (> 4
+                                                                                    MiB)
+ Alex Chen                                                                        • Per-tenant adaptive rate limiting
+ SharePoint · Synced · FTS5 ready     [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [Ctrl+, Prefs] [? Help]

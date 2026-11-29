@@ -38,6 +38,15 @@ pub enum Action {
     ToggleNotify,
     ToggleDensity,
     CycleTheme,
+    PreviewTheme(Box<bitefoundry_theme::ThemeTokens>),
+    ApplyTheme {
+        id: String,
+        label: String,
+        tokens: Box<bitefoundry_theme::ThemeTokens>,
+    },
+    RevertThemePreview {
+        original_tokens: Option<Box<bitefoundry_theme::ThemeTokens>>,
+    },
     CycleSortMode,
     ShowDownloadDir,
 
@@ -308,7 +317,9 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
         }
         Action::CycleTheme => {
             ui.theme_preset = ui.theme_preset.next();
+            ui.theme_name = None;
             ui.theme = Theme::detect(ui.theme_preset);
+            ui.markup_cache = None;
             app.rendered_images.clear();
             app.save_ui_prefs(ui);
             ui.toast(
@@ -320,6 +331,40 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
             } else {
                 app.ensure_inspector_loaded(ui);
             }
+        }
+        Action::PreviewTheme(tokens) => {
+            ui.theme = Theme::from_tokens(&tokens);
+            ui.markup_cache = None;
+        }
+        Action::ApplyTheme { id, label, tokens } => {
+            ui.theme = Theme::from_tokens(&tokens);
+            ui.theme_name = Some(id.clone());
+            ui.markup_cache = None;
+            app.rendered_images.clear();
+            app.save_theme_name(&id);
+            ui.toast(format!("Theme saved: {label}"), ToastKind::Info);
+            if matches!(ui.overlays.last(), Some(Overlay::ImagePreview(_))) {
+                return dispatch_workspace(Action::LoadPreviewImage, app, ui);
+            } else {
+                app.ensure_inspector_loaded(ui);
+            }
+        }
+        Action::RevertThemePreview { original_tokens } => {
+            ui.theme = if ui.theme_name.is_some() {
+                if let Some(tokens) = original_tokens {
+                    Theme::from_tokens(&tokens)
+                } else {
+                    Theme::resolve_theme(
+                        ui.theme_preset,
+                        ui.theme_name.as_deref(),
+                        None,
+                        &crate::config::config_dir(),
+                    )
+                }
+            } else {
+                Theme::detect(ui.theme_preset)
+            };
+            ui.markup_cache = None;
         }
         Action::CycleSortMode => {
             app.sort_mode = app.sort_mode.next();
@@ -1211,6 +1256,15 @@ fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut UiState) -> b
         Action::OpenOverlay(kind) => match kind {
             OverlayKind::CommandPalette => ui.push_overlay(Overlay::command_palette()),
             OverlayKind::Settings => ui.push_overlay(Overlay::settings()),
+            OverlayKind::ThemePicker => {
+                let dirs = bitefoundry_theme::default_theme_dirs(&crate::config::config_dir());
+                let dir_refs: Vec<&std::path::Path> = dirs.iter().map(PathBuf::as_path).collect();
+                let catalog = bitefoundry_theme::discover_themes(&dir_refs);
+                let current_id = ui.active_theme_id();
+                ui.push_overlay(Overlay::theme_picker(
+                    bitefoundry_theme::ThemePickerState::new(catalog, &current_id),
+                ));
+            }
             OverlayKind::Search => return dispatch_workspace(Action::OpenSearch, app, ui),
             OverlayKind::FilePicker => ui.push_overlay(Overlay::file_picker()),
             OverlayKind::Help => ui.push_overlay(Overlay::help()),
@@ -3024,5 +3078,117 @@ mod tests {
             },
             "Right on a library opens it"
         );
+    }
+
+    #[tokio::test]
+    async fn theme_picker_live_preview_filter_revert_and_confirm() {
+        use crate::config::{AppConfig, ThemePreset};
+        use crate::ui::overlays::command_palette::CommandPalette;
+        use crate::ui::overlays::settings::SettingsState;
+        use crate::ui::overlays::{Overlay, OverlayKind};
+        use crate::ui::theme::Theme;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let _lock = crate::config::TEST_ENV_LOCK.lock().await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let _env = crate::config::EnvVarGuard::set(&[
+            ("NO_COLOR", None),
+            ("SHAREPOINT_CONFIG_DIR", Some(tmp.path().to_str().unwrap())),
+        ]);
+
+        let (mut app, mut ui, _rx) = build_action_test_env();
+        ui.theme_preset = ThemePreset::Dark;
+        ui.theme_name = None;
+        ui.theme = Theme::midnight_dark();
+        let original_accent = ui.theme.accent;
+        let original_bg_sidebar = ui.theme.bg_sidebar;
+
+        // 1. Entrypoints: Ctrl+T global shortcut, Command Palette, and Settings row 6
+        let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+        assert_eq!(
+            ui.keymap.resolve(super::Focus::List, ctrl_t),
+            Some(super::Action::OpenOverlay(OverlayKind::ThemePicker))
+        );
+        let palette = CommandPalette {
+            query: ">Theme: Switch".to_string(),
+            selected: 0,
+        };
+        let items = palette.filtered(&app, &ui);
+        assert!(
+            items
+                .iter()
+                .any(|it| it.action == super::Action::OpenOverlay(OverlayKind::ThemePicker)),
+            "Command Palette must expose Theme: Switch Theme"
+        );
+        ui.push_overlay(Overlay::Settings(SettingsState { selected: 6 }));
+        super::dispatch(super::Action::Activate, &mut app, &mut ui);
+        assert!(
+            matches!(ui.overlays.last(), Some(Overlay::ThemePicker(_))),
+            "Settings Theme row must open ThemePicker"
+        );
+
+        // 2. Live preview on MoveDown without saving to config
+        super::dispatch(super::Action::MoveDown, &mut app, &mut ui);
+        assert_ne!(
+            ui.theme.bg_sidebar, original_bg_sidebar,
+            "moving selection in ThemePicker must live-preview the highlighted theme"
+        );
+        assert_eq!(app.config.theme_name, None);
+
+        // 3. Live filter (`/` then typing `drac`) previews Dracula
+        super::dispatch(super::Action::OpenSearch, &mut app, &mut ui);
+        assert!(ui.accepts_text_input());
+        for ch in "drac".chars() {
+            super::dispatch(super::Action::Input(ch), &mut app, &mut ui);
+        }
+        let expected_dracula = Theme::from_tokens(&bitefoundry_theme::dracula());
+        assert_eq!(ui.theme.accent, expected_dracula.accent);
+
+        // 4. First Esc clears filter while keeping picker open; second Esc reverts theme without saving
+        super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
+        assert!(matches!(ui.overlays.last(), Some(Overlay::ThemePicker(_))));
+        assert!(!ui.accepts_text_input());
+
+        super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
+        assert!(ui.overlays.is_empty());
+        assert_eq!(ui.theme.accent, original_accent);
+        assert_eq!(ui.theme.bg_sidebar, original_bg_sidebar);
+        assert_eq!(app.config.theme_name, None);
+        assert!(!tmp.path().join("config.toml").exists());
+
+        // 5. Re-open, filter to `dracula`, confirm with Enter -> saves `theme_name` + shows toast
+        super::dispatch(
+            super::Action::OpenOverlay(OverlayKind::ThemePicker),
+            &mut app,
+            &mut ui,
+        );
+        super::dispatch(super::Action::OpenSearch, &mut app, &mut ui);
+        for ch in "dracula".chars() {
+            super::dispatch(super::Action::Input(ch), &mut app, &mut ui);
+        }
+        super::dispatch(super::Action::Activate, &mut app, &mut ui);
+        assert!(ui.overlays.is_empty());
+        assert_eq!(ui.theme.accent, expected_dracula.accent);
+        assert_eq!(ui.theme_name.as_deref(), Some("dracula"));
+        assert_eq!(app.config.theme_name.as_deref(), Some("dracula"));
+        assert!(ui
+            .toasts
+            .latest()
+            .is_some_and(|t| t.message.contains("Theme saved: Dracula")));
+
+        let saved_raw = std::fs::read_to_string(tmp.path().join("config.toml")).unwrap();
+        let saved_cfg: AppConfig = toml::from_str(&saved_raw).unwrap();
+        assert_eq!(saved_cfg.theme_name.as_deref(), Some("dracula"));
+
+        // 6. Session `--theme` override applies theme without mutating `AppConfig`
+        let cfg = AppConfig {
+            theme: ThemePreset::Dark,
+            theme_name: Some("nord".to_string()),
+            ..AppConfig::default()
+        };
+        let session_ui = super::UiState::from_config_with_theme(&cfg, Some("dracula"));
+        assert_eq!(session_ui.theme.accent, expected_dracula.accent);
+        assert_eq!(session_ui.theme_name.as_deref(), Some("dracula"));
+        assert_eq!(cfg.theme_name.as_deref(), Some("nord"));
     }
 }

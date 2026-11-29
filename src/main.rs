@@ -9,7 +9,20 @@ where
 {
     let mut iter = args.into_iter();
     let _bin = iter.next();
-    match iter.next() {
+    let mut next_arg = iter.next();
+    while let Some(arg) = next_arg.as_ref() {
+        match arg.as_ref().to_str() {
+            Some("--theme") => {
+                let _ = iter.next();
+                next_arg = iter.next();
+            }
+            Some(s) if s.starts_with("--theme=") => {
+                next_arg = iter.next();
+            }
+            _ => break,
+        }
+    }
+    match next_arg {
         None => true,
         Some(arg) => match arg.as_ref().to_str() {
             Some("tui" | "serve" | "api" | "mcp" | "mcp-server") => true,
@@ -67,6 +80,24 @@ mod tests {
     fn detects_multi_thread_commands_only_for_tui_serve_mcp_and_daemon_run() {
         assert!(needs_multi_thread_runtime(["sharepoint"]));
         assert!(needs_multi_thread_runtime(["onedrive"]));
+        assert!(needs_multi_thread_runtime([
+            "sharepoint",
+            "--theme",
+            "dracula"
+        ]));
+        assert!(needs_multi_thread_runtime(["sharepoint", "--theme=nord"]));
+        assert!(needs_multi_thread_runtime([
+            "sharepoint",
+            "--theme",
+            "default",
+            "tui"
+        ]));
+        assert!(!needs_multi_thread_runtime([
+            "sharepoint",
+            "--theme",
+            "dracula",
+            "ls"
+        ]));
         assert!(needs_multi_thread_runtime(["sp", "tui"]));
         assert!(needs_multi_thread_runtime(["sharepoint", "serve"]));
         assert!(needs_multi_thread_runtime(["sharepoint", "api"]));

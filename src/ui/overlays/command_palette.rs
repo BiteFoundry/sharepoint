@@ -102,6 +102,11 @@ fn palette_commands() -> Vec<PaletteItem> {
             Action::ToggleDensity,
         ),
         ("Cycle Color Theme", "", Action::CycleTheme),
+        (
+            "Theme: Switch Theme",
+            "Ctrl+T",
+            Action::OpenOverlay(OverlayKind::ThemePicker),
+        ),
         ("Cycle Image Protocol", "", Action::CycleImageProtocol),
         (
             "Toggle Inline Image Previews",
