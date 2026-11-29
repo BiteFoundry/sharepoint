@@ -2,9 +2,32 @@
 //!
 //! Rebuilt every frame; later registrations (drawn on top) win on overlap.
 
+use bitefoundry_tui_mouse::ScrollbarGeom;
 use ratatui::layout::{Position, Rect};
 
 use super::app::Focus;
+
+/// Draggable vertical pane divider identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DividerId {
+    /// Vertical separator between the left navigation sidebar and middle file list.
+    Nav,
+    /// Vertical separator between the middle file list and right inspector pane (Wide mode).
+    List,
+}
+
+/// Interactive vertical scrollbar identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollId {
+    /// Middle file/folder list scrollbar.
+    List,
+    /// Right inspector pane scrollbar.
+    Inspector,
+    /// Image preview overlay scrollbar.
+    ImagePreview,
+    /// Help overlay scrollbar.
+    Help,
+}
 
 /// Toolbar, header, and modal button identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +59,13 @@ pub enum ButtonId {
     ConfirmOk,
     ConfirmCancel,
     OverlayClose,
+    // ImagePreview modal toolbar pills
+    ImagePrev,
+    ImageNext,
+    ImageZoomOut,
+    ImageZoomIn,
+    ImageZoomFit,
+    ImageProtocol,
 }
 
 /// Clickable targets on the screen.
@@ -43,6 +73,10 @@ pub enum ButtonId {
 pub enum HitTarget {
     /// Background region of a workspace pane (clicking empty pane space focuses that pane).
     Pane(Focus),
+    /// Draggable vertical pane divider (`│`).
+    PaneDivider(DividerId),
+    /// Clickable / draggable vertical scrollbar track.
+    Scrollbar { id: ScrollId, geom: ScrollbarGeom },
     /// A row in the left sidebar (`nav_pane`).
     NavRow(usize),
     /// A row in the middle pane file/folder list.

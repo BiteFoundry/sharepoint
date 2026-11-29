@@ -1429,3 +1429,562 @@ async fn theme_picker_live_preview_filter_revert_and_confirm() {
     assert_eq!(session_ui.theme_name.as_deref(), Some("dracula"));
     assert_eq!(cfg.theme_name.as_deref(), Some("nord"));
 }
+
+#[tokio::test]
+async fn timed_double_click_enters_folder_while_slow_reclick_only_focuses() {
+    use std::time::{Duration, Instant};
+
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.active_source = super::ActiveViewSource::Drive {
+        drive_id: "d1".into(),
+        label: "Docs".into(),
+    };
+    let folder = crate::models::DriveItem {
+        id: "fld-projects".into(),
+        drive_id: "d1".into(),
+        name: "Projects".into(),
+        is_folder: true,
+        ..Default::default()
+    };
+    app.current_items = vec![folder];
+    app.active_selected_id = Some("fld-projects".into());
+    ui.list_scroll.selected_idx = Some(0);
+    ui.focus = super::Focus::Nav;
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+
+    let row_rect = ui
+        .hitmap
+        .region_of(super::HitTarget::ListItem(0))
+        .expect("ListItem(0) hit rect");
+    let col = row_rect.x + 2;
+    let row = row_rect.y;
+
+    let t0 = Instant::now();
+
+    // 1. First click on already-selected folder row -> focuses List, MUST NOT enter folder.
+    super::handle_click_at(col, row, t0, &mut app, &mut ui);
+    assert_eq!(ui.focus, super::Focus::List);
+    assert!(
+        app.folder_stack.is_empty(),
+        "single click on already-selected row must not enter folder"
+    );
+
+    // 2. Slow re-click (800ms > 450ms window) -> still MUST NOT enter folder.
+    ui.focus = super::Focus::Inspector;
+    let t_slow = t0 + Duration::from_millis(800);
+    super::handle_click_at(col, row, t_slow, &mut app, &mut ui);
+    assert_eq!(ui.focus, super::Focus::List);
+    assert!(
+        app.folder_stack.is_empty(),
+        "slow re-click (>450ms) on already-selected row must only focus pane, not enter folder"
+    );
+
+    // 3. Fast double-click (150ms <= 450ms window) -> MUST enter folder!
+    let t_fast = t_slow + Duration::from_millis(150);
+    super::handle_click_at(col, row, t_fast, &mut app, &mut ui);
+    assert_eq!(app.folder_stack.len(), 1);
+    assert_eq!(app.folder_stack[0].0, "fld-projects");
+}
+
+#[tokio::test]
+async fn theme_picker_mouse_hover_filter_preview_cancel_and_confirm() {
+    use ratatui::{backend::TestBackend, Terminal};
+
+    use crate::config::EnvVarGuard;
+    use crate::ui::overlays::{Overlay, OverlayKind};
+
+    let _guard = crate::config::TEST_ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg_dir = tmp.path().to_string_lossy().to_string();
+    let _env = EnvVarGuard::set(&[("SHAREPOINT_CONFIG_DIR", Some(cfg_dir.as_str()))]);
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    let original_accent = ui.theme.accent;
+
+    super::dispatch(
+        super::Action::OpenOverlay(OverlayKind::ThemePicker),
+        &mut app,
+        &mut ui,
+    );
+    let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+
+    // Pick a visible unselected row from ThemePickerLayout
+    let initial_selected = match ui.overlays.last() {
+        Some(Overlay::ThemePicker(p)) => p.selected,
+        other => panic!("expected ThemePicker, got {other:?}"),
+    };
+    let (target_idx, target_rect) = ui
+        .theme_picker_layout
+        .row_rects
+        .iter()
+        .copied()
+        .find(|(idx, _)| *idx != initial_selected)
+        .expect("at least one unselected theme row");
+
+    // 1. Hover sets theme_picker_hover
+    super::dispatch(
+        super::Action::MouseMove {
+            column: target_rect.x + 2,
+            row: target_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(ui.theme_picker_hover, Some(target_idx));
+
+    // 2. Clicking filter bar activates typing
+    let filter_rect = ui.theme_picker_layout.filter_area;
+    super::dispatch(
+        super::Action::Click {
+            column: filter_rect.x + 2,
+            row: filter_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.accepts_text_input());
+
+    // 3. Single-click on unselected row live-previews without closing
+    super::dispatch(
+        super::Action::Click {
+            column: target_rect.x + 2,
+            row: target_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(matches!(ui.overlays.last(), Some(Overlay::ThemePicker(_))));
+    match ui.overlays.last() {
+        Some(Overlay::ThemePicker(p)) => assert_eq!(p.selected, target_idx),
+        _ => unreachable!(),
+    }
+
+    // 4. Clicking outside modal reverts theme and closes modal (clearing hover)
+    super::dispatch(
+        super::Action::Click { column: 0, row: 0 },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.overlays.is_empty());
+    assert_eq!(ui.theme_picker_hover, None);
+    assert_eq!(ui.theme.accent, original_accent);
+
+    // 5. Re-open, single-click a row to preview, then click already-selected row to confirm & save
+    super::dispatch(
+        super::Action::OpenOverlay(OverlayKind::ThemePicker),
+        &mut app,
+        &mut ui,
+    );
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    let (confirm_idx, confirm_rect) = ui
+        .theme_picker_layout
+        .row_rects
+        .iter()
+        .copied()
+        .find(|(idx, _)| *idx != initial_selected)
+        .expect("target row");
+    super::dispatch(
+        super::Action::Click {
+            column: confirm_rect.x + 2,
+            row: confirm_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(matches!(ui.overlays.last(), Some(Overlay::ThemePicker(_))));
+    // Second click on now-selected row confirms & saves
+    super::dispatch(
+        super::Action::Click {
+            column: confirm_rect.x + 2,
+            row: confirm_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.overlays.is_empty());
+    assert!(ui.theme_name.is_some());
+    assert!(confirm_idx < 100);
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.starts_with("Theme saved:")));
+}
+
+#[tokio::test]
+async fn image_preview_toolbar_pills_navigate_zoom_fit_and_cycle_protocol() {
+    use ratatui::{backend::TestBackend, Terminal};
+
+    use crate::config::EnvVarGuard;
+    use crate::ui::overlays::Overlay;
+
+    let _guard = crate::config::TEST_ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg_dir = tmp.path().to_string_lossy().to_string();
+    let _env = EnvVarGuard::set(&[("SHAREPOINT_CONFIG_DIR", Some(cfg_dir.as_str()))]);
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.current_items = vec![
+        crate::models::DriveItem {
+            id: "img-1".into(),
+            drive_id: "d1".into(),
+            name: "alpha.png".into(),
+            mime_type: Some("image/png".into()),
+            ..Default::default()
+        },
+        crate::models::DriveItem {
+            id: "img-2".into(),
+            drive_id: "d1".into(),
+            name: "beta.png".into(),
+            mime_type: Some("image/png".into()),
+            ..Default::default()
+        },
+    ];
+    app.active_selected_id = Some("img-1".into());
+
+    super::dispatch(super::Action::OpenImagePreview, &mut app, &mut ui);
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+
+    for btn in [
+        super::ButtonId::ImagePrev,
+        super::ButtonId::ImageNext,
+        super::ButtonId::ImageZoomOut,
+        super::ButtonId::ImageZoomIn,
+        super::ButtonId::ImageZoomFit,
+        super::ButtonId::ImageProtocol,
+    ] {
+        assert!(
+            ui.hitmap.region_of(super::HitTarget::Button(btn)).is_some(),
+            "missing ImagePreview toolbar pill {btn:?}"
+        );
+    }
+
+    let click_btn = |btn: super::ButtonId, app: &mut super::AppState, ui: &mut super::UiState| {
+        let r = ui
+            .hitmap
+            .region_of(super::HitTarget::Button(btn))
+            .expect("button rect");
+        super::dispatch(
+            super::Action::Click {
+                column: r.x + 1,
+                row: r.y,
+            },
+            app,
+            ui,
+        );
+    };
+
+    click_btn(super::ButtonId::ImageNext, &mut app, &mut ui);
+    match ui.overlays.last() {
+        Some(Overlay::ImagePreview(ov)) => assert_eq!(ov.index, 1),
+        other => panic!("expected ImagePreview, got {other:?}"),
+    }
+
+    click_btn(super::ButtonId::ImagePrev, &mut app, &mut ui);
+    match ui.overlays.last() {
+        Some(Overlay::ImagePreview(ov)) => assert_eq!(ov.index, 0),
+        other => panic!("expected ImagePreview, got {other:?}"),
+    }
+
+    click_btn(super::ButtonId::ImageZoomIn, &mut app, &mut ui);
+    match ui.overlays.last() {
+        Some(Overlay::ImagePreview(ov)) => assert_eq!(ov.zoom_pct, 125),
+        other => panic!("expected ImagePreview, got {other:?}"),
+    }
+
+    click_btn(super::ButtonId::ImageZoomOut, &mut app, &mut ui);
+    click_btn(super::ButtonId::ImageZoomOut, &mut app, &mut ui);
+    match ui.overlays.last() {
+        Some(Overlay::ImagePreview(ov)) => assert_eq!(ov.zoom_pct, 75),
+        other => panic!("expected ImagePreview, got {other:?}"),
+    }
+
+    click_btn(super::ButtonId::ImageZoomFit, &mut app, &mut ui);
+    match ui.overlays.last() {
+        Some(Overlay::ImagePreview(ov)) => assert_eq!(ov.zoom_pct, 100),
+        other => panic!("expected ImagePreview, got {other:?}"),
+    }
+
+    let proto_before = ui.graphics_caps.protocol;
+    click_btn(super::ButtonId::ImageProtocol, &mut app, &mut ui);
+    assert_ne!(ui.graphics_caps.protocol, proto_before);
+}
+
+#[tokio::test]
+async fn drag_selection_extracts_buffer_text_emits_osc52_and_toasts() {
+    use ratatui::{backend::TestBackend, style::Modifier, Terminal};
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    let item = crate::models::DriveItem {
+        id: "note-1".into(),
+        drive_id: "d1".into(),
+        name: "notes.txt".into(),
+        size: 64,
+        mime_type: Some("text/plain".into()),
+        ..Default::default()
+    };
+    app.current_items = vec![item];
+    app.active_selected_id = Some("note-1".into());
+    app.set_text_preview("d1", "note-1", "Hello SharePoint Selection!".into());
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+
+    let body = ui.inspector_body_area;
+    assert!(body.width > 10 && body.height > 2);
+
+    // Down inside Inspector body -> Pending
+    super::dispatch(
+        super::Action::Click {
+            column: body.x + 1,
+            row: body.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.drag_selection.is_pending());
+
+    // Drag across first metadata row (>= 2 cells) -> Active
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: body.x + 16,
+            row: body.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.drag_selection.is_active());
+
+    // Render frame while active -> captures buffer & applies highlight
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    assert!(ui.last_frame_buf.is_some());
+    assert!(terminal.backend().buffer()[(body.x + 2, body.y)]
+        .modifier
+        .contains(Modifier::REVERSED));
+
+    // Release -> extracts text, populates pending_osc52, shows toast
+    super::dispatch(
+        super::Action::MouseUp {
+            column: body.x + 16,
+            row: body.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(!ui.drag_selection.is_active());
+    let osc52 = ui
+        .pending_osc52
+        .as_deref()
+        .expect("OSC 52 clipboard sequence must be queued");
+    assert!(osc52.contains("]52;c;"));
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.starts_with("Copied selection (")));
+}
+
+#[tokio::test]
+async fn pane_divider_drag_resizes_and_clamps_sidebar_and_scrollbar_drag_scrolls_inspector() {
+    use ratatui::{backend::TestBackend, Terminal};
+
+    use crate::ui::hitmap::{DividerId, ScrollId};
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    let long_text = (0..80)
+        .map(|i| format!("Line {i:02} of long inspector document"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let item = crate::models::DriveItem {
+        id: "long-1".into(),
+        drive_id: "d1".into(),
+        name: "long.txt".into(),
+        size: 2048,
+        mime_type: Some("text/plain".into()),
+        ..Default::default()
+    };
+    app.current_items = vec![item];
+    app.active_selected_id = Some("long-1".into());
+    app.set_text_preview("d1", "long-1", long_text);
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    assert_eq!(ui.nav_area.width, 26);
+
+    // 1. Grab Nav divider and drag wider (+8 -> 34), clamp high (60), clamp low (16)
+    let div_rect = ui
+        .hitmap
+        .region_of(super::HitTarget::PaneDivider(DividerId::Nav))
+        .expect("Nav PaneDivider hit rect");
+    let div_x = div_rect.x + 1;
+    super::dispatch(
+        super::Action::Click {
+            column: div_x,
+            row: div_rect.y + 3,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(ui.divider_drag.active_id(), Some(DividerId::Nav));
+
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: div_x + 8,
+            row: div_rect.y + 3,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(ui.nav_width_override, Some(34));
+
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: 118,
+            row: div_rect.y + 3,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(ui.nav_width_override, Some(60));
+
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: 0,
+            row: div_rect.y + 3,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(ui.nav_width_override, Some(16));
+
+    super::dispatch(
+        super::Action::MouseUp {
+            column: 0,
+            row: div_rect.y + 3,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(!ui.divider_drag.is_dragging());
+
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    assert_eq!(ui.nav_area.width, 16);
+
+    // 2. Scrollbar track click (PageDown) & thumb drag on Inspector scrollbar
+    let insp_track_x = ui.inspector_body_area.right().saturating_sub(1);
+    let insp_track_y = ui.inspector_body_area.y;
+    let Some(super::HitTarget::Scrollbar {
+        id: ScrollId::Inspector,
+        geom,
+    }) = ui.hitmap.hit(insp_track_y, insp_track_x)
+    else {
+        panic!("expected Inspector scrollbar target");
+    };
+    assert!(geom.is_scrollable());
+
+    // Click below thumb -> PageDown
+    let below_thumb = geom
+        .thumb_top
+        .saturating_add(geom.thumb_len)
+        .min(geom.track.bottom() - 1);
+    super::dispatch(
+        super::Action::Click {
+            column: insp_track_x,
+            row: below_thumb,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.inspector_scroll.offset > 0);
+
+    // Redraw to refresh geom, grab thumb, drag to bottom
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    let Some(super::HitTarget::Scrollbar {
+        id: ScrollId::Inspector,
+        geom: geom2,
+    }) = ui.hitmap.hit(insp_track_y, insp_track_x)
+    else {
+        panic!("expected Inspector scrollbar target after page down");
+    };
+    super::dispatch(
+        super::Action::Click {
+            column: insp_track_x,
+            row: geom2.thumb_top,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(ui.scrollbar_drag.active_id(), Some(ScrollId::Inspector));
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: insp_track_x,
+            row: geom2.track.bottom() + 10,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(ui.inspector_scroll.offset, geom2.max_scroll());
+    super::dispatch(
+        super::Action::MouseUp {
+            column: insp_track_x,
+            row: geom2.track.bottom(),
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(!ui.scrollbar_drag.is_dragging());
+
+    // 3. Alt+M toggles mouse capture cleanly
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let alt_m = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT);
+    assert_eq!(
+        crate::ui::event::key_to_action(alt_m, super::Focus::List, &ui.keymap, false),
+        Some(super::Action::ToggleMouseCapture)
+    );
+    assert!(ui.hover.capture_enabled);
+    super::dispatch(super::Action::ToggleMouseCapture, &mut app, &mut ui);
+    assert!(!ui.hover.capture_enabled);
+    assert!(ui.mouse_capture_dirty);
+    super::dispatch(super::Action::ToggleMouseCapture, &mut app, &mut ui);
+    assert!(ui.hover.capture_enabled);
+}

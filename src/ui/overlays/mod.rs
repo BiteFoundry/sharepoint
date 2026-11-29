@@ -26,7 +26,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::ui::{
     action::Action,
     app::{AppState, UiState},
-    hitmap::{ButtonId, HitMap, HitTarget},
+    hitmap::{ButtonId, HitMap, HitTarget, ScrollId},
     overlays::{
         command_palette::CommandPalette, confirm::ConfirmDialog, context_menu::ContextMenu,
         file_picker::FilePickerOverlay, html_preview::HtmlPreviewOverlay,
@@ -335,18 +335,18 @@ impl Overlay {
                 None
             }
             Overlay::ThemePicker(picker) => {
-                if area.width >= 12 && area.height >= 6 {
-                    let modal_w = area.width.saturating_sub(4).clamp(36.min(area.width), 66);
-                    let modal_h = area.height.saturating_sub(2).clamp(10.min(area.height), 22);
-                    let modal_x = area.x + area.width.saturating_sub(modal_w) / 2;
-                    let modal_y = area.y + area.height.saturating_sub(modal_h) / 2;
-                    hitmap.add(
-                        Rect::new(modal_x, modal_y, modal_w, modal_h),
-                        HitTarget::OverlayBody,
-                    );
-                }
                 let tokens = ui.theme.to_tokens();
-                bitefoundry_theme::draw_theme_picker(frame, area, picker, &tokens);
+                let layout = bitefoundry_theme::draw_theme_picker_layout(
+                    frame,
+                    area,
+                    picker,
+                    &tokens,
+                    ui.theme_picker_hover,
+                );
+                if layout.modal_area.width > 0 && layout.modal_area.height > 0 {
+                    hitmap.add(layout.modal_area, HitTarget::OverlayBody);
+                }
+                ui.theme_picker_layout = layout;
                 None
             }
             Overlay::Search(search) => {
@@ -561,6 +561,19 @@ impl HelpOverlay {
                     .thumb_style(Style::default().fg(theme.accent))
                     .track_style(theme.muted_style());
                 frame.render_stateful_widget(scrollbar, sb_area, &mut sb_state);
+                let geom = bitefoundry_tui_mouse::ScrollbarGeom::new(
+                    sb_area,
+                    total_rows,
+                    inner.height as usize,
+                    self.scroll_y as usize,
+                );
+                hitmap.add(
+                    sb_area,
+                    HitTarget::Scrollbar {
+                        id: ScrollId::Help,
+                        geom,
+                    },
+                );
             }
         } else {
             let all_lines = Self::build_section_lines(&[0, 1, 2, 3], theme);
@@ -597,6 +610,19 @@ impl HelpOverlay {
                     .thumb_style(Style::default().fg(theme.accent))
                     .track_style(theme.muted_style());
                 frame.render_stateful_widget(scrollbar, sb_area, &mut sb_state);
+                let geom = bitefoundry_tui_mouse::ScrollbarGeom::new(
+                    sb_area,
+                    total_rows,
+                    inner.height as usize,
+                    self.scroll_y as usize,
+                );
+                hitmap.add(
+                    sb_area,
+                    HitTarget::Scrollbar {
+                        id: ScrollId::Help,
+                        geom,
+                    },
+                );
             }
         }
     }

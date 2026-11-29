@@ -8,11 +8,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use bitefoundry_tui_mouse::{write_disable_mouse, write_enable_mouse_any};
 #[cfg(not(windows))]
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::event::{
     DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
-    Event as CrosstermEvent, KeyEventKind,
+    Event as CrosstermEvent, KeyEventKind, MouseEventKind,
 };
 use crossterm::event::{
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
@@ -44,24 +45,29 @@ use crate::ui::{
 
 static KITTY_USED_GLOBAL: AtomicBool = AtomicBool::new(false);
 
-/// VT DECSET sequences for X10 + button-motion + SGR mouse reporting.
-/// `crossterm 0.28` skips ANSI mouse codes on Windows, so writing these explicitly
-/// ensures ConPTY / Windows Terminal / xterm.js report mouse wheel events cleanly.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) const VT_ENABLE_MOUSE: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) const VT_DISABLE_MOUSE: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
-
-#[cfg_attr(not(windows), allow(dead_code))]
+/// VT DECSET sequence for X10 + button-motion + any-event hover (`?1003h`) + SGR mouse reporting.
+/// Writing these explicitly ensures ConPTY / Windows Terminal / xterm.js / Unix terminals
+/// report hover motion, drag, and wheel events cleanly.
 pub(crate) fn write_vt_mouse_enable(w: &mut impl io::Write) -> io::Result<()> {
-    w.write_all(VT_ENABLE_MOUSE.as_bytes())?;
-    w.flush()
+    write_enable_mouse_any(w)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn write_vt_mouse_disable(w: &mut impl io::Write) -> io::Result<()> {
-    w.write_all(VT_DISABLE_MOUSE.as_bytes())?;
-    w.flush()
+    write_disable_mouse(w)
+}
+
+fn apply_mouse_capture(enabled: bool, out: &mut impl io::Write) {
+    if enabled {
+        let _ = execute!(out, EnableMouseCapture);
+        let _ = write_vt_mouse_enable(out);
+        #[cfg(windows)]
+        win_console::enforce_windows_mouse_capture();
+    } else {
+        let _ = write_vt_mouse_disable(out);
+        let _ = execute!(out, DisableMouseCapture);
+        #[cfg(windows)]
+        win_console::release_windows_mouse_capture();
+    }
 }
 
 #[cfg(windows)]
@@ -78,6 +84,7 @@ mod win_console {
 
     const ENABLE_WINDOW_INPUT: u32 = 0x0008;
     const ENABLE_MOUSE_INPUT: u32 = 0x0010;
+    const ENABLE_QUICK_EDIT_MODE: u32 = 0x0040;
     pub const ENABLE_EXTENDED_FLAGS: u32 = 0x0080;
 
     /// Raw-mode + ConPTY mouse capture console input mode (`0x0098`):
@@ -86,6 +93,12 @@ mod win_console {
     /// `ENABLE_LINE_INPUT`, `ENABLE_ECHO_INPUT`, and `ENABLE_PROCESSED_INPUT`.
     pub const TUI_MOUSE_CAPTURE_MODE: u32 =
         ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS;
+
+    /// Raw-mode console input with ConPTY QuickEdit restored (`0x00C8`) when mouse capture
+    /// is toggled OFF (`Alt+M`): clears `ENABLE_MOUSE_INPUT` and re-enables
+    /// `ENABLE_QUICK_EDIT_MODE` so native terminal selection works while raw keys remain live.
+    pub const TUI_MOUSE_RELEASED_MODE: u32 =
+        ENABLE_WINDOW_INPUT | ENABLE_QUICK_EDIT_MODE | ENABLE_EXTENDED_FLAGS;
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -155,6 +168,15 @@ mod win_console {
         let _ = with_conin_handle(|h| {
             unsafe {
                 SetConsoleMode(h, TUI_MOUSE_CAPTURE_MODE);
+            }
+            Some(())
+        });
+    }
+
+    pub fn release_windows_mouse_capture() {
+        let _ = with_conin_handle(|h| {
+            unsafe {
+                SetConsoleMode(h, TUI_MOUSE_RELEASED_MODE);
             }
             Some(())
         });
@@ -378,6 +400,8 @@ struct TerminalEventReader {
     tx: mpsc::UnboundedSender<ReaderMsg>,
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
+    peeked: Option<CrosstermEvent>,
+    eof_seen: bool,
 }
 
 impl TerminalEventReader {
@@ -388,6 +412,8 @@ impl TerminalEventReader {
             tx,
             stop: Arc::new(AtomicBool::new(false)),
             handle: None,
+            peeked: None,
+            eof_seen: false,
         };
         reader.resume();
         reader
@@ -403,6 +429,8 @@ impl TerminalEventReader {
             tx,
             stop: Arc::new(AtomicBool::new(true)),
             handle: None,
+            peeked: None,
+            eof_seen: false,
         }
     }
 
@@ -449,10 +477,42 @@ impl TerminalEventReader {
 
     /// Next terminal event; `None` once the terminal input ended or failed.
     async fn recv(&mut self) -> Option<CrosstermEvent> {
+        if let Some(ev) = self.peeked.take() {
+            return Some(ev);
+        }
+        if self.eof_seen {
+            return None;
+        }
         match self.rx.recv().await {
             Some(ReaderMsg::Event(ev)) => Some(ev),
             Some(ReaderMsg::Eof) | None => None,
         }
+    }
+
+    /// Drains any consecutive queued `MouseEventKind::Moved` events, returning the latest one
+    /// and stashing the first non-`Moved` event in `self.peeked` so no input is lost.
+    fn drain_coalesced_moved(
+        &mut self,
+        mut latest: crossterm::event::MouseEvent,
+    ) -> crossterm::event::MouseEvent {
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                ReaderMsg::Event(CrosstermEvent::Mouse(m))
+                    if matches!(m.kind, MouseEventKind::Moved) =>
+                {
+                    latest = m;
+                }
+                ReaderMsg::Event(other) => {
+                    self.peeked = Some(other);
+                    break;
+                }
+                ReaderMsg::Eof => {
+                    self.eof_seen = true;
+                    break;
+                }
+            }
+        }
+        latest
     }
 }
 
@@ -486,13 +546,16 @@ impl TerminalGuard {
         let probed_caps = img_preview::probe_terminal_graphics_caps(image_pref);
 
         #[cfg(not(windows))]
-        execute!(
-            stdout,
-            EnterAlternateScreen,
-            EnableMouseCapture,
-            EnableBracketedPaste,
-            EnableFocusChange
-        )?;
+        {
+            execute!(
+                stdout,
+                EnterAlternateScreen,
+                EnableMouseCapture,
+                EnableBracketedPaste,
+                EnableFocusChange
+            )?;
+            write_vt_mouse_enable(&mut stdout)?;
+        }
         #[cfg(windows)]
         {
             execute!(
@@ -555,13 +618,16 @@ impl TerminalGuard {
             let _ = execute!(stdout, PopKeyboardEnhancementFlags);
         }
         #[cfg(not(windows))]
-        let _ = execute!(
-            stdout,
-            DisableFocusChange,
-            DisableBracketedPaste,
-            DisableMouseCapture,
-            LeaveAlternateScreen
-        );
+        {
+            let _ = write_vt_mouse_disable(&mut stdout);
+            let _ = execute!(
+                stdout,
+                DisableFocusChange,
+                DisableBracketedPaste,
+                DisableMouseCapture,
+                LeaveAlternateScreen
+            );
+        }
         #[cfg(windows)]
         {
             let _ = write_vt_mouse_disable(&mut stdout);
@@ -599,13 +665,16 @@ fn install_panic_hook(keyboard_enhanced: bool, orig_conin_mode: Option<u32>) {
             let _ = execute!(stdout, PopKeyboardEnhancementFlags);
         }
         #[cfg(not(windows))]
-        let _ = execute!(
-            stdout,
-            DisableFocusChange,
-            DisableBracketedPaste,
-            DisableMouseCapture,
-            LeaveAlternateScreen
-        );
+        {
+            let _ = write_vt_mouse_disable(&mut stdout);
+            let _ = execute!(
+                stdout,
+                DisableFocusChange,
+                DisableBracketedPaste,
+                DisableMouseCapture,
+                LeaveAlternateScreen
+            );
+        }
         #[cfg(windows)]
         {
             let _ = write_vt_mouse_disable(&mut stdout);
@@ -687,8 +756,12 @@ pub async fn run_tui(
             {
                 events.pause();
                 img_preview::refresh_cell_pixel_size(&mut ui.graphics_caps);
-                win_console::enforce_windows_mouse_capture();
-                let _ = write_vt_mouse_enable(terminal.backend_mut());
+                if ui.hover.capture_enabled {
+                    win_console::enforce_windows_mouse_capture();
+                    let _ = write_vt_mouse_enable(terminal.backend_mut());
+                } else {
+                    win_console::release_windows_mouse_capture();
+                }
                 events.resume();
             }
             #[cfg(not(windows))]
@@ -722,6 +795,13 @@ pub async fn run_tui(
                     CrosstermEvent::Key(key) if key.kind == KeyEventKind::Press => {
                         event::key_to_action(key, ui.effective_focus(), &ui.keymap, ui.accepts_text_input())
                     }
+                    CrosstermEvent::Mouse(mouse) if matches!(mouse.kind, MouseEventKind::Moved) => {
+                        let latest = events.drain_coalesced_moved(mouse);
+                        if action::handle_mouse_move(latest.column, latest.row, &mut ui) {
+                            dirty = true;
+                        }
+                        None
+                    }
                     CrosstermEvent::Mouse(mouse) => event::mouse_to_action(mouse, &ui.hitmap),
                     CrosstermEvent::Paste(text) => Some(Action::Paste(text)),
                     CrosstermEvent::Resize(w, h) => {
@@ -741,6 +821,15 @@ pub async fn run_tui(
                     dirty = true;
                     if action::dispatch(act, &mut app, &mut ui) {
                         break;
+                    }
+                    if ui.mouse_capture_dirty {
+                        ui.mouse_capture_dirty = false;
+                        apply_mouse_capture(ui.hover.capture_enabled, terminal.backend_mut());
+                    }
+                    if let Some(seq) = ui.pending_osc52.take() {
+                        let out = terminal.backend_mut();
+                        let _ = out.write_all(seq.as_bytes());
+                        let _ = out.flush();
                     }
                 }
             }
@@ -1255,6 +1344,11 @@ mod tests {
         assert_eq!(win_console::TUI_MOUSE_CAPTURE_MODE, 0x0098);
         assert_eq!(win_console::TUI_MOUSE_CAPTURE_MODE & 0x0040, 0); // QuickEdit cleared
         assert_eq!(win_console::TUI_MOUSE_CAPTURE_MODE & 0x0200, 0); // VTInput cleared
+
+        // 0x00C8 = ENABLE_WINDOW_INPUT (0x0008) | ENABLE_QUICK_EDIT_MODE (0x0040) | ENABLE_EXTENDED_FLAGS (0x0080)
+        assert_eq!(win_console::TUI_MOUSE_RELEASED_MODE, 0x00C8);
+        assert_ne!(win_console::TUI_MOUSE_RELEASED_MODE & 0x0040, 0); // QuickEdit restored
+        assert_eq!(win_console::TUI_MOUSE_RELEASED_MODE & 0x0010, 0); // MouseInput cleared
     }
 
     #[test]
@@ -1314,14 +1408,48 @@ mod tests {
         write_vt_mouse_enable(&mut enable_buf).unwrap();
         assert_eq!(
             String::from_utf8(enable_buf).unwrap(),
-            "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+            bitefoundry_tui_mouse::VT_ENABLE_MOUSE_ANY
         );
+        assert!(bitefoundry_tui_mouse::VT_ENABLE_MOUSE_ANY.contains("\x1b[?1003h"));
 
         let mut disable_buf = Vec::new();
         write_vt_mouse_disable(&mut disable_buf).unwrap();
         assert_eq!(
             String::from_utf8(disable_buf).unwrap(),
-            "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
+            bitefoundry_tui_mouse::VT_DISABLE_MOUSE
         );
+        assert!(bitefoundry_tui_mouse::VT_DISABLE_MOUSE.contains("\x1b[?1003l"));
+    }
+
+    #[tokio::test]
+    async fn coalesces_burst_of_mouse_moved_events_without_dropping_next_key() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut reader = TerminalEventReader::from_channel(tx.clone(), rx);
+        let mk_move = |col: u16, row: u16| MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        tx.send(ReaderMsg::Event(CrosstermEvent::Mouse(mk_move(10, 4))))
+            .unwrap();
+        tx.send(ReaderMsg::Event(CrosstermEvent::Mouse(mk_move(11, 4))))
+            .unwrap();
+        tx.send(ReaderMsg::Event(CrosstermEvent::Mouse(mk_move(15, 7))))
+            .unwrap();
+        let key = CrosstermEvent::Key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT));
+        tx.send(ReaderMsg::Event(key.clone())).unwrap();
+
+        let first = reader.recv().await.unwrap();
+        let CrosstermEvent::Mouse(m0) = first else {
+            panic!("expected initial mouse move");
+        };
+        let coalesced = reader.drain_coalesced_moved(m0);
+        assert_eq!((coalesced.column, coalesced.row), (15, 7));
+
+        let next = reader.recv().await.unwrap();
+        assert_eq!(next, key, "following non-Moved event must not be dropped");
     }
 }

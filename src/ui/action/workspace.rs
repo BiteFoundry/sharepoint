@@ -191,6 +191,11 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
         | Action::OpenContextMenuHere
         | Action::OpenContextMenuAt { .. }
         | Action::Click { .. }
+        | Action::MouseDrag { .. }
+        | Action::MouseUp { .. }
+        | Action::MouseMove { .. }
+        | Action::MouseZoom { .. }
+        | Action::ToggleMouseCapture
         | Action::Quit
         | Action::QuitConfirm
         | Action::Noop

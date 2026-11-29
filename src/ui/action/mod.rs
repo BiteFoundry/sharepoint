@@ -26,7 +26,11 @@ use super::{
 };
 
 #[cfg(test)]
+use self::mouse::handle_click_at;
+#[cfg(test)]
 use self::navigation::site_row_activation;
+
+pub use self::mouse::handle_move as handle_mouse_move;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -159,6 +163,22 @@ pub enum Action {
         column: u16,
         row: u16,
     },
+    MouseDrag {
+        column: u16,
+        row: u16,
+    },
+    MouseUp {
+        column: u16,
+        row: u16,
+    },
+    MouseMove {
+        column: u16,
+        row: u16,
+    },
+    MouseZoom {
+        delta: i32,
+    },
+    ToggleMouseCapture,
     ShowToast(String),
     CheckForUpdates,
 }
@@ -170,8 +190,25 @@ pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
         return true;
     }
 
+    if matches!(action, Action::ToggleMouseCapture) {
+        return mouse::handle_toggle_capture(ui);
+    }
+
     if let Action::Click { column, row } = action {
         return mouse::handle_click(column, row, app, ui);
+    }
+
+    if let Action::MouseDrag { column, row } = action {
+        return mouse::handle_drag(column, row, app, ui);
+    }
+
+    if let Action::MouseUp { column, row } = action {
+        return mouse::handle_up(column, row, app, ui);
+    }
+
+    if let Action::MouseMove { column, row } = action {
+        mouse::handle_move(column, row, ui);
+        return false;
     }
 
     if let Action::OpenContextMenuAt { column, row } = action {
@@ -233,9 +270,16 @@ pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
 
     // Route through top overlay first when any overlay is open
     if let Some(mut top) = ui.overlays.pop() {
+        let is_theme_picker = matches!(top, Overlay::ThemePicker(_));
         let outcome = top.handle(&action, app, ui);
         match &outcome {
-            OverlayOutcome::Close | OverlayOutcome::CloseAndDispatch(_) => {}
+            OverlayOutcome::Close | OverlayOutcome::CloseAndDispatch(_) => {
+                ui.clicks.reset();
+                if is_theme_picker {
+                    ui.theme_picker_hover = None;
+                    ui.theme_picker_layout = bitefoundry_theme::ThemePickerLayout::default();
+                }
+            }
             _ => ui.overlays.push(top),
         }
         match outcome {

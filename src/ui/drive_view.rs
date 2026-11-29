@@ -15,7 +15,7 @@ use crate::{
     ui::{
         app::{AppState, Focus, PendingPixelGraphic, UiState},
         chrome::{truncate_width, wrap_lines_to_width, wrapped_line_count},
-        hitmap::{ButtonId, HitMap, HitTarget},
+        hitmap::{ButtonId, HitMap, HitTarget, ScrollId},
         markup::{self, CachedMarkupPreview, MarkupCacheKey, MarkupKind},
     },
 };
@@ -180,8 +180,10 @@ pub fn draw_list(
     if list_h == 0 {
         return;
     }
+    ui.list_body_area = Rect::new(area.x, list_start_y, area.width, list_h as u16);
 
     let items = app.sorted_visible_items();
+    ui.list_scroll.total_lines = items.len();
     if items.is_empty() {
         if app.loading_folder {
             frame.render_widget(
@@ -528,6 +530,7 @@ pub fn draw_inspector(
     if body_area.height == 0 {
         return;
     }
+    ui.inspector_body_area = body_area;
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(meta_line("Path", &item.display_path(), theme));
@@ -827,6 +830,97 @@ pub fn draw_inspector(
     }
 
     frame.render_widget(Paragraph::new(visible_lines), body_area);
+
+    if visual_lines > avail_h && body_area.width > 2 {
+        let track = Rect::new(
+            body_area.right().saturating_sub(1),
+            body_area.y,
+            1,
+            body_area.height,
+        );
+        let geom = bitefoundry_tui_mouse::ScrollbarGeom::new(
+            track,
+            visual_lines,
+            avail_h,
+            ui.inspector_scroll.offset,
+        );
+        hitmap.add(
+            track,
+            HitTarget::Scrollbar {
+                id: ScrollId::Inspector,
+                geom,
+            },
+        );
+        if ui.scrollbar_drag.active_id() == Some(ScrollId::Inspector) || ui.hover.is_hovered(track)
+        {
+            render_hover_scrollbar(frame, geom, &ui.theme);
+        }
+    }
+}
+
+/// Registers the clickable/draggable file-list scrollbar track (and draws a subtle visual
+/// indicator while hovered or actively dragged so idle frames keep snapshots byte-identical).
+pub fn register_list_scrollbar(
+    frame: &mut Frame,
+    area: Rect,
+    app: &AppState,
+    ui: &UiState,
+    hitmap: &mut HitMap,
+) {
+    let body = ui.list_body_area;
+    if body.width <= 2 || body.height == 0 {
+        return;
+    }
+    let total = app.current_items.len();
+    let visible_items = list_visible_items(area, ui.density);
+    if total <= visible_items {
+        return;
+    }
+    let selected = ui
+        .list_scroll
+        .selected_idx
+        .unwrap_or(0)
+        .min(total.saturating_sub(1));
+    let skip = selected.saturating_sub(visible_items.saturating_sub(1));
+    let track = Rect::new(body.right().saturating_sub(1), body.y, 1, body.height);
+    let geom = bitefoundry_tui_mouse::ScrollbarGeom::new(track, total, visible_items, skip);
+    hitmap.add(
+        track,
+        HitTarget::Scrollbar {
+            id: ScrollId::List,
+            geom,
+        },
+    );
+    if ui.scrollbar_drag.active_id() == Some(ScrollId::List) || ui.hover.is_hovered(track) {
+        render_hover_scrollbar(frame, geom, &ui.theme);
+    }
+}
+
+fn render_hover_scrollbar(
+    frame: &mut Frame,
+    geom: bitefoundry_tui_mouse::ScrollbarGeom,
+    theme: &crate::ui::theme::Theme,
+) {
+    let track = geom.track;
+    let thumb_end = geom.thumb_top.saturating_add(geom.thumb_len);
+    let thumb_style = if theme.no_color {
+        Style::default().add_modifier(Modifier::REVERSED)
+    } else {
+        Style::default().fg(theme.accent)
+    };
+    let track_style = theme.muted_style();
+    let buf = frame.buffer_mut();
+    for y in track.top()..track.bottom() {
+        if let Some(cell) = buf.cell_mut((track.x, y)) {
+            if y >= geom.thumb_top && y < thumb_end {
+                cell.set_symbol("┃");
+                cell.set_style(thumb_style);
+            } else {
+                cell.set_symbol("│");
+                cell.set_style(track_style);
+            }
+        }
+    }
 }
 
 /// Narrowest breadcrumb worth keeping beside the short truncation note.

@@ -5,6 +5,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bitefoundry_html::NativeHtmlServer;
+use bitefoundry_theme::ThemePickerLayout;
+use bitefoundry_tui_mouse::{
+    ClickTracker, DragSelectionState, HoverState, PaneDividerDrag, ScrollbarDrag,
+};
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 
@@ -21,7 +26,7 @@ use crate::models::{
 use crate::storage::Storage;
 use crate::sync::{SyncController, FOLDER_PAGE_SIZE};
 
-use super::super::hitmap::HitMap;
+use super::super::hitmap::{DividerId, HitMap, ScrollId};
 use super::super::keymap::Keymap;
 use super::super::markup::CachedMarkupPreview;
 use super::super::overlays::Overlay;
@@ -255,6 +260,21 @@ pub struct UiState {
     pub term_width: u16,
     pub term_height: u16,
     pub spinner_tick: usize,
+    // Wave M0+M1 mouse & theme-picker interaction state
+    pub clicks: ClickTracker,
+    pub drag_selection: DragSelectionState,
+    pub divider_drag: PaneDividerDrag<DividerId>,
+    pub scrollbar_drag: ScrollbarDrag<ScrollId>,
+    pub hover: HoverState,
+    pub theme_picker_layout: ThemePickerLayout,
+    pub theme_picker_hover: Option<usize>,
+    pub nav_width_override: Option<u16>,
+    pub list_width_override: Option<u16>,
+    pub list_body_area: Rect,
+    pub inspector_body_area: Rect,
+    pub last_frame_buf: Option<Buffer>,
+    pub pending_osc52: Option<String>,
+    pub mouse_capture_dirty: bool,
 }
 
 impl UiState {
@@ -313,6 +333,20 @@ impl UiState {
             term_width: 120,
             term_height: 36,
             spinner_tick: 0,
+            clicks: ClickTracker::new(),
+            drag_selection: DragSelectionState::default(),
+            divider_drag: PaneDividerDrag::new(),
+            scrollbar_drag: ScrollbarDrag::new(),
+            hover: HoverState::new(),
+            theme_picker_layout: ThemePickerLayout::default(),
+            theme_picker_hover: None,
+            nav_width_override: None,
+            list_width_override: None,
+            list_body_area: Rect::default(),
+            inspector_body_area: Rect::default(),
+            last_frame_buf: None,
+            pending_osc52: None,
+            mouse_capture_dirty: false,
         }
     }
 
@@ -342,11 +376,18 @@ impl UiState {
     }
 
     pub fn push_overlay(&mut self, overlay: Overlay) {
+        self.clicks.reset();
         self.overlays.push(overlay);
     }
 
     pub fn pop_overlay(&mut self) -> Option<Overlay> {
-        self.overlays.pop()
+        let popped = self.overlays.pop();
+        self.clicks.reset();
+        if matches!(popped, Some(Overlay::ThemePicker(_))) {
+            self.theme_picker_hover = None;
+            self.theme_picker_layout = ThemePickerLayout::default();
+        }
+        popped
     }
 
     pub fn toast(&mut self, message: impl Into<String>, kind: ToastKind) {

@@ -21,7 +21,7 @@ use crate::{
     ui::{
         action::Action,
         app::{AppState, PendingPixelGraphic, UiState},
-        hitmap::{ButtonId, HitMap, HitTarget},
+        hitmap::{ButtonId, HitMap, HitTarget, ScrollId},
         overlays::{centered_rect, OverlayOutcome},
     },
 };
@@ -167,6 +167,16 @@ impl ImagePreviewOverlay {
                 self.scroll_x = 0;
                 OverlayOutcome::Dispatch(Action::LoadPreviewImage)
             }
+            Action::MouseZoom { delta } => {
+                if *delta > 0 {
+                    self.zoom_pct = (self.zoom_pct + 25).min(300);
+                } else if *delta < 0 {
+                    self.zoom_pct = self.zoom_pct.saturating_sub(25).max(25);
+                    self.scroll_y = 0;
+                    self.scroll_x = 0;
+                }
+                OverlayOutcome::Dispatch(Action::LoadPreviewImage)
+            }
             Action::Input('p') => OverlayOutcome::Dispatch(Action::CycleImageProtocol),
             Action::Input('d') | Action::DownloadSelected => {
                 OverlayOutcome::Dispatch(Action::DownloadPreviewImage)
@@ -233,6 +243,38 @@ impl ImagePreviewOverlay {
                 close_w,
                 HitTarget::Button(ButtonId::ConfirmCancel),
             );
+        }
+
+        // Bottom-border clickable toolbar pills: [←] [→] [-] [+] [Fit] [Protocol]
+        if rect.height >= 3 && rect.width >= 12 {
+            let toolbar_y = rect.bottom().saturating_sub(1);
+            let pills: [(&str, ButtonId); 6] = [
+                ("[←]", ButtonId::ImagePrev),
+                ("[→]", ButtonId::ImageNext),
+                ("[-]", ButtonId::ImageZoomOut),
+                ("[+]", ButtonId::ImageZoomIn),
+                ("[Fit]", ButtonId::ImageZoomFit),
+                ("[Protocol]", ButtonId::ImageProtocol),
+            ];
+            let mut cur_x = rect.x.saturating_add(2);
+            let max_x = rect.right().saturating_sub(2);
+            for (idx, (label, btn)) in pills.iter().enumerate() {
+                let w = label.width() as u16;
+                let sep: u16 = if idx > 0 { 1 } else { 0 };
+                if cur_x.saturating_add(sep).saturating_add(w) > max_x {
+                    break;
+                }
+                cur_x = cur_x.saturating_add(sep);
+                let pill_rect = Rect::new(cur_x, toolbar_y, w, 1);
+                let style = if ui.hover.is_hovered(pill_rect) {
+                    theme.selection()
+                } else {
+                    Style::default().fg(theme.fg).bg(theme.bg_elevated)
+                };
+                frame.render_widget(Paragraph::new(Span::styled(*label, style)), pill_rect);
+                hitmap.add_line(cur_x, toolbar_y, w, HitTarget::Button(*btn));
+                cur_x = cur_x.saturating_add(w);
+            }
         }
 
         if inner.width == 0 || inner.height == 0 {
@@ -361,6 +403,19 @@ impl ImagePreviewOverlay {
                     .thumb_style(Style::default().fg(theme.accent))
                     .track_style(theme.muted_style());
                 frame.render_stateful_widget(scrollbar, sb_area, &mut sb_state);
+                let geom = bitefoundry_tui_mouse::ScrollbarGeom::new(
+                    sb_area,
+                    total_rows as usize,
+                    avail_h as usize,
+                    sy as usize,
+                );
+                hitmap.add(
+                    sb_area,
+                    HitTarget::Scrollbar {
+                        id: ScrollId::ImagePreview,
+                        geom,
+                    },
+                );
             }
         } else if let Some(err) = self.error.as_deref().or_else(|| {
             app.preview_errors

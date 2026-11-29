@@ -53,10 +53,28 @@ pub fn mouse_to_action(mouse: MouseEvent, _hitmap: &HitMap) -> Option<Action> {
             column: mouse.column,
             row: mouse.row,
         }),
+        MouseEventKind::Drag(MouseButton::Left) => Some(Action::MouseDrag {
+            column: mouse.column,
+            row: mouse.row,
+        }),
+        MouseEventKind::Up(MouseButton::Left) => Some(Action::MouseUp {
+            column: mouse.column,
+            row: mouse.row,
+        }),
+        MouseEventKind::Moved => Some(Action::MouseMove {
+            column: mouse.column,
+            row: mouse.row,
+        }),
         MouseEventKind::Down(MouseButton::Right) => Some(Action::OpenContextMenuAt {
             column: mouse.column,
             row: mouse.row,
         }),
+        MouseEventKind::ScrollUp if mouse.modifiers.contains(KeyModifiers::CONTROL) => {
+            Some(Action::MouseZoom { delta: 1 })
+        }
+        MouseEventKind::ScrollDown if mouse.modifiers.contains(KeyModifiers::CONTROL) => {
+            Some(Action::MouseZoom { delta: -1 })
+        }
         MouseEventKind::ScrollUp => Some(Action::MouseScroll {
             delta: -3,
             column: mouse.column,

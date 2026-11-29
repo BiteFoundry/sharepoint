@@ -127,6 +127,13 @@ impl Keymap {
         map.bind(any, Char('v'), M::CONTROL, Action::UploadClipboardImage);
         map.bind(any, Char('f'), M::CONTROL, Action::OpenFilePicker);
         map.bind(any, Char('d'), M::CONTROL, Action::ToggleDensity);
+        map.bind(any, Char('m'), M::ALT, Action::ToggleMouseCapture);
+        map.bind(
+            any,
+            Char('M'),
+            M::ALT | M::SHIFT,
+            Action::ToggleMouseCapture,
+        );
         map.bind(any, Char('r'), M::CONTROL, Action::RefreshAll);
         map.bind(any, F(5), M::NONE, Action::RefreshAll);
         map.bind(any, Char('b'), M::CONTROL, Action::ToggleNavRail);

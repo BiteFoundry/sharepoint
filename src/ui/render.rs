@@ -13,7 +13,7 @@ use super::{
     app::{AppState, NarrowPane, UiState},
     chrome::truncate_width,
     drive_view,
-    hitmap::{ButtonId, HitMap, HitTarget},
+    hitmap::{ButtonId, DividerId, HitMap, HitTarget},
     nav_pane,
     toast::ToastKind,
 };
@@ -44,7 +44,9 @@ pub struct LayoutPlan {
     pub mode: Option<LayoutMode>,
     pub compact_bar: Option<Rect>,
     pub nav: Option<Rect>,
+    pub nav_divider: Option<Rect>,
     pub list: Option<Rect>,
+    pub list_divider: Option<Rect>,
     pub inspector: Option<Rect>,
     pub status: Rect,
 }
@@ -52,6 +54,16 @@ pub struct LayoutPlan {
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub fn compute_layout(area: Rect, show_nav_rail: bool, narrow_pane: NarrowPane) -> LayoutPlan {
+    compute_layout_with_widths(area, show_nav_rail, narrow_pane, None, None)
+}
+
+pub fn compute_layout_with_widths(
+    area: Rect,
+    show_nav_rail: bool,
+    narrow_pane: NarrowPane,
+    nav_width_override: Option<u16>,
+    list_width_override: Option<u16>,
+) -> LayoutPlan {
     if area.width < 10 || area.height < 4 {
         return LayoutPlan {
             status: Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
@@ -69,10 +81,21 @@ pub fn compute_layout(area: Rect, show_nav_rail: bool, narrow_pane: NarrowPane) 
 
     match mode {
         LayoutMode::Wide => {
-            let nav_w = if show_nav_rail { 26 } else { 0 };
+            let max_nav_w = (area.width / 2).max(16);
+            let nav_w = if show_nav_rail {
+                nav_width_override
+                    .map(|w| w.clamp(16, max_nav_w))
+                    .unwrap_or(26)
+            } else {
+                0
+            };
             let nav_sep = if nav_w > 0 { 1 } else { 0 };
             let remaining = area.width.saturating_sub(nav_w + nav_sep);
-            let list_w = remaining.saturating_sub(36).clamp(32, 54);
+            let default_list_w = remaining.saturating_sub(36).clamp(32, 54);
+            let max_list_w = remaining.saturating_sub(1 + 28).max(24);
+            let list_w = list_width_override
+                .map(|w| w.clamp(24, max_list_w))
+                .unwrap_or(default_list_w);
 
             let cols = Layout::default()
                 .direction(Direction::Horizontal)
@@ -89,13 +112,22 @@ pub fn compute_layout(area: Rect, show_nav_rail: bool, narrow_pane: NarrowPane) 
                 mode: Some(mode),
                 compact_bar: None,
                 nav: (nav_w > 0).then_some(cols[0]),
+                nav_divider: (nav_sep > 0).then_some(cols[1]),
                 list: Some(cols[2]),
+                list_divider: Some(cols[3]),
                 inspector: Some(cols[4]),
                 status,
             }
         }
         LayoutMode::Medium => {
-            let nav_w = if show_nav_rail { 22 } else { 0 };
+            let max_nav_w = (area.width / 2).max(16);
+            let nav_w = if show_nav_rail {
+                nav_width_override
+                    .map(|w| w.clamp(16, max_nav_w))
+                    .unwrap_or(22)
+            } else {
+                0
+            };
             let nav_sep = if nav_w > 0 { 1 } else { 0 };
             let cols = Layout::default()
                 .direction(Direction::Horizontal)
@@ -120,7 +152,9 @@ pub fn compute_layout(area: Rect, show_nav_rail: bool, narrow_pane: NarrowPane) 
                 mode: Some(mode),
                 compact_bar: None,
                 nav: (nav_w > 0).then_some(cols[0]),
+                nav_divider: (nav_sep > 0).then_some(cols[1]),
                 list: Some(split[0]),
+                list_divider: None,
                 inspector: Some(split[2]),
                 status,
             }
@@ -138,7 +172,9 @@ pub fn compute_layout(area: Rect, show_nav_rail: bool, narrow_pane: NarrowPane) 
                     mode: Some(mode),
                     compact_bar,
                     nav: Some(content),
+                    nav_divider: None,
                     list: None,
+                    list_divider: None,
                     inspector: None,
                     status,
                 },
@@ -146,7 +182,9 @@ pub fn compute_layout(area: Rect, show_nav_rail: bool, narrow_pane: NarrowPane) 
                     mode: Some(mode),
                     compact_bar,
                     nav: None,
+                    nav_divider: None,
                     list: Some(content),
+                    list_divider: None,
                     inspector: None,
                     status,
                 },
@@ -154,7 +192,9 @@ pub fn compute_layout(area: Rect, show_nav_rail: bool, narrow_pane: NarrowPane) 
                     mode: Some(mode),
                     compact_bar,
                     nav: None,
+                    nav_divider: None,
                     list: None,
+                    list_divider: None,
                     inspector: Some(content),
                     status,
                 },
@@ -178,10 +218,18 @@ pub fn draw(frame: &mut Frame, app: &mut AppState, ui: &mut UiState) -> Option<(
     };
     frame.render_widget(Paragraph::new("").style(base_bg), area);
 
-    let plan = compute_layout(area, ui.show_nav_rail, ui.narrow_pane);
+    let plan = compute_layout_with_widths(
+        area,
+        ui.show_nav_rail,
+        ui.narrow_pane,
+        ui.nav_width_override,
+        ui.list_width_override,
+    );
     ui.nav_area = plan.nav.unwrap_or_default();
     ui.list_scroll.area = Rect::default();
     ui.inspector_scroll.area = Rect::default();
+    ui.list_body_area = Rect::default();
+    ui.inspector_body_area = Rect::default();
 
     let mut hitmap = HitMap::default();
 
@@ -201,6 +249,16 @@ pub fn draw(frame: &mut Frame, app: &mut AppState, ui: &mut UiState) -> Option<(
         drive_view::draw_inspector(frame, insp_area, app, ui, &mut hitmap);
     }
 
+    if let Some(div) = plan.nav_divider {
+        register_and_draw_divider(frame, div, DividerId::Nav, ui, &mut hitmap);
+    }
+    if let Some(div) = plan.list_divider {
+        register_and_draw_divider(frame, div, DividerId::List, ui, &mut hitmap);
+    }
+    if let Some(list_area) = plan.list {
+        drive_view::register_list_scrollbar(frame, list_area, app, ui, &mut hitmap);
+    }
+
     draw_status_bar(frame, plan.status, app, ui, &mut hitmap);
     draw_toasts(frame, area, ui);
 
@@ -218,7 +276,49 @@ pub fn draw(frame: &mut Frame, app: &mut AppState, ui: &mut UiState) -> Option<(
     }
     ui.overlays = overlays;
     ui.hitmap = hitmap;
+
+    if ui.drag_selection.is_active() {
+        ui.last_frame_buf = Some(frame.buffer_mut().clone());
+        if let Some((pane, anchor, cursor)) = ui.drag_selection.active_range() {
+            bitefoundry_tui_mouse::render_selection_highlight(
+                frame.buffer_mut(),
+                pane,
+                anchor,
+                cursor,
+                Style::default(),
+            );
+        }
+    }
+
     cursor_pos
+}
+
+fn register_and_draw_divider(
+    frame: &mut Frame,
+    div: Rect,
+    id: DividerId,
+    ui: &UiState,
+    hitmap: &mut HitMap,
+) {
+    if div.width == 0 || div.height == 0 {
+        return;
+    }
+    let hit = bitefoundry_tui_mouse::divider_hit_rect(div.x, div.y, div.height, 1);
+    hitmap.add(hit, HitTarget::PaneDivider(id));
+    if ui.divider_drag.active_id() == Some(id) || ui.hover.is_hovered(hit) {
+        let style = if ui.theme.no_color {
+            Style::default().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default().fg(ui.theme.accent).bg(ui.theme.bg_canvas)
+        };
+        let buf = frame.buffer_mut();
+        for y in div.top()..div.bottom() {
+            if let Some(cell) = buf.cell_mut((div.x, y)) {
+                cell.set_symbol("│");
+                cell.set_style(style);
+            }
+        }
+    }
 }
 
 fn draw_compact_bar(frame: &mut Frame, area: Rect, ui: &UiState, hitmap: &mut HitMap) {
