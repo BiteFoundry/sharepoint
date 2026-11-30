@@ -3,7 +3,7 @@
   "name": "io.github.BiteFoundry/sharepoint",
   "title": "SharePoint & OneDrive (TUI, CLI & MCP)",
   "description": "SharePoint & OneDrive MCP server, CLI, and TUI in Rust with list rows & conditional uploads.",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "websiteUrl": "https://bitefoundry.dev/#app-sharepoint",
   "repository": {
     "url": "https://github.com/BiteFoundry/sharepoint",
