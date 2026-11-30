@@ -413,6 +413,12 @@ pub struct HelpOverlay {
 }
 
 impl HelpOverlay {
+    /// Builds all formatted `?` Help lines from [`crate::ui::action::SHAREPOINT_ACTIONS`].
+    pub fn build_help_lines(ui: &UiState) -> Vec<Line<'static>> {
+        let groups = crate::ui::action::SHAREPOINT_ACTIONS.help_groups();
+        Self::build_group_lines(&groups, &ui.theme)
+    }
+
     fn build_group_lines(
         groups: &[(
             &str,

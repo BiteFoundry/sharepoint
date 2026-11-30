@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950?style=flat-square)](LICENSE)
 [![BiteFoundry/sharepoint MCP server](https://glama.ai/mcp/servers/BiteFoundry/sharepoint/badges/score.svg)](https://glama.ai/mcp/servers/BiteFoundry/sharepoint)
 
-[BiteFoundry](https://bitefoundry.dev/#app-sharepoint) · [Latest release notes](https://github.com/BiteFoundry/sharepoint/releases/latest)
+[BiteFoundry](https://bitefoundry.dev/#app-sharepoint) · [Latest release notes](https://github.com/BiteFoundry/sharepoint/releases/latest) · [Engineering design](docs/design.md)
 
 <br />
 
@@ -117,24 +117,33 @@ sharepoint whoami --json
 
 ## Keybindings Cheat Sheet
 
+All TUI keybindings are sourced from the single `SHAREPOINT_ACTIONS` registry (shared by `?` Help, docked `which-key` leader popups, scoped footer hints, and Command Palette). Destructive remote mutations (deleting files/folders or overwriting existing remote files) require explicit `Shift+Y` (or Korean `Shift+ㅛ`) confirmation with a blast-radius summary.
+
 | Key | Action |
 | --- | --- |
-| `Tab` / `Shift+Tab` | Cycle focus (Sidebar → File List → Inspector) |
+| `Tab / Shift+Tab` | Cycle focus (Sidebar → File List → Inspector) |
+| `g s` · `g f` · `g p` | Docked `which-key` Go menu: jump to Sidebar, Files list, or Inspector preview |
+| `g g` / `G` | Jump to top / jump to bottom |
 | `j` / `k` · `↑` / `↓` | Move selection / scroll Inspector preview |
 | `Enter` · `→` / `l` | Open folder or site (sidebar: `→` / `l` expand, `←` / `h` collapse or go to parent) |
-| `Backspace` · `←` | Parent folder; at the top of a shared or recent folder, back to that list |
+| `Backspace / ←` | Parent folder; at the top of a shared or recent folder, back to that list |
 | `Space` / `PgDn` / `PgUp` | Page the focused file list or inspector |
-| `S` | Cycle sort order (Name / Modified / Size / Type) |
-| `Ctrl+F` | Upload file via interactive File Picker (`z` for `zoxide` jump) |
+| `J` / `K` | Scroll Inspector preview down / up 3 lines without leaving the file list |
+| `Ctrl+D` / `Ctrl+U` | Scroll Inspector preview half-page down / up (in Inspector focus, `Ctrl+D` toggles Cozy / Compact list density) |
+| `S` / `L` | Cycle sort order (Name / Modified / Size / Type) / Load more items in folder |
+| `y l` · `y p` · `y i` · `y y` | Docked `which-key` Yank menu: copy Share/Web URL, file path, item ID, or quick copy |
+| `Ctrl+F` | Upload file via interactive File Picker (`z` for `zoxide` jump; overwrites require `Shift+Y`) |
 | `Ctrl+V` | Encode clipboard image as PNG & upload to current folder |
-| `d` / `n` / `r` / `x` | Download file / new folder / rename / delete (with confirm) |
-| `s` / `o` / `p` | Create & copy share link / open in browser / pin target |
-| `v` / `u` / `h` | HD image preview / Link Extractor / toggle inline `href` URLs |
+| `d` / `n` / `r` / `x / Del` | Download file / new folder / rename / delete (`Shift+Y` destructive confirmation) |
+| `s` / `o` / `p` | Create & copy share link / open in browser (or serve HTML locally) / pin target |
+| `v / Alt+v` / `m` / `u` / `h` | HD image or interactive HTML preview / toggle Markdown/HTML render / Link Extractor / toggle inline `href` URLs |
 | `/` | Hybrid local FTS5 + Microsoft Graph file search |
-| `Ctrl+P` / `Ctrl+K` | Unified Command Palette & Library Omni-Switcher |
-| `.` / Right-click | Context Menu |
+| `z` | Toggle focused pane zoom (expand Sidebar, File List, or Inspector full-width) |
+| `Ctrl+P / Ctrl+K` | Unified Command Palette & Library Omni-Switcher |
+| `. / Right-click` | Context Menu |
+| `Ctrl+R / F5` | Sync / Refresh all |
 | `Ctrl+T` / `T` | **Live-Preview Theme Picker** (14 built-in + custom `.toml` themes, `/` filter, `Esc` revert) |
-| `Ctrl+,` / `Ctrl+B` / `?` | Settings / Toggle sidebar / Keyboard shortcuts help |
+| `Ctrl+,` / `Ctrl+B` / `?` / `Ctrl+Q` | Settings / Toggle sidebar / Keyboard shortcuts help / Quit |
 
 ### Themes & Customization
 
@@ -144,6 +153,9 @@ Press `Ctrl+T` or `T` inside the TUI to browse **14 built-in themes** with live 
 # Override theme for a single session
 sharepoint --theme tokyo-night
 bitefoundry-onedrive --theme default   # inherit terminal background & foreground
+
+# Use pure 7-bit ASCII icons (also enabled automatically by BITEFOUNDRY_ASCII=1 or TERM=dumb)
+sharepoint --no-nerd-fonts
 ```
 
 Drop custom `.toml` theme files into `~/.config/sharepoint-cli/themes/*.toml` (or `~/.config/bitefoundry/themes/*.toml` to share across all BiteFoundry apps) — they appear automatically in the Theme Picker with a `[User]` badge.
@@ -158,17 +170,27 @@ Drop custom `.toml` theme files into `~/.config/sharepoint-cli/themes/*.toml` (o
 sharepoint sites --json
 sharepoint drives --site "Acme Engineering" --json
 bitefoundry-onedrive ls /Projects/Platform-v4 --json --compact
+bitefoundry-onedrive tree /Projects/Platform-v4 --depth 3
 bitefoundry-onedrive info /Projects/Platform-v4/deploy-pipeline.yaml --versions --versions-limit 5 --json
-bitefoundry-onedrive cat /Projects/Platform-v4/deploy-pipeline.yaml
+bitefoundry-onedrive info /Projects/Platform-v4/deploy-pipeline.yaml -p       # styled ANSI output (--print / --pager)
+bitefoundry-onedrive cat /Projects/Platform-v4/deploy-pipeline.yaml --pager
 sharepoint upload ./q4-architecture-deck.pdf /RFCs --site "Acme Engineering" --json
 sharepoint share /api-gateway-rfc.md --site "Acme Engineering" --type view --scope organization --json
 sharepoint search "gateway" --remote --json
 ```
 
+**Global flags**: `--theme <NAME>` (session color theme override) and `--no-nerd-fonts` (pure 7-bit ASCII chrome glyphs; also enabled by `BITEFOUNDRY_ASCII=1` or `TERM=dumb`).
+
+**Top-level subcommands**:
+- **Auth & diagnostics**: `login`, `logout`, `whoami`, `doctor`, `update`
+- **Browse & inspect**: `sites`, `drives`, `lists`, `ls`, `tree`, `info` (`-p` / `--print`, `--pager`, `--json`), `cat` (`-p` / `--print`, `--pager`, `--json`), `recent`, `shared`, `search`, `preview`, `preview-file`
+- **File mutations**: `download`, `upload`, `mkdir`, `mv`, `rm`, `share`
+- **Interfaces & services**: `tui`, `daemon` (`start` / `status` / `stop` / `restart`), `serve`, `mcp`
+
 `sharepoint --help` and `bitefoundry-onedrive --help` list the commands that support `--json`.
 `info --json` defaults to compact output with `drive_id`, `id`, `name`, `parent_path`,
 `is_folder`, `size`, `last_modified_at`, `e_tag`, `omitted`, and `hint`. Pass `--json --full`
-for every item field; `--compact` remains a compatibility alias. For `ls`, `--json --compact`
+for every item field; `--compact` remains a compatibility alias. Both `info` and `cat` also support `-p` / `--print` for styled ANSI rendering outside alternate-screen mode (respecting `NO_COLOR=1`) and `--pager` to pipe styled output through `$PAGER`. For `ls`, `--json --compact`
 returns `{ "id": "…" }` for `drive` and core item fields as before, and `ls --json` includes
 `returned`, `has_more`, and `source` (`"remote"` or `"cache"`). `info --versions` is online-only
 (cannot be combined with `--offline`), reads all available history by default, and adds
@@ -251,6 +273,8 @@ Full route reference & OpenAPI 3.1 spec: [docs/API.md](docs/API.md) · [docs/ope
 ### Model Context Protocol (`sharepoint mcp`)
 
 Add to Claude Desktop, Claude Code, Cursor, or Codex (`20` tools over stdio JSON-RPC 2.0):
+
+Exposes 20 SharePoint & OneDrive tools: `whoami`, `list_sites`, `list_drives`, `list_files`, `get_file_info`, `read_text_file`, `download_file`, `upload_file`, `create_folder`, `move_or_rename_item`, `delete_item`, `search_files`, `create_share_link`, `list_recent`, `list_shared_with_me`, `list_versions`, `list_lists`, `list_items`, `list_columns`, `update_list_item_field`.
 
 ```json
 {

@@ -1,6 +1,6 @@
 # `@bitefoundry/sharepoint` Local HTTP JSON API
 
-Run locally on port `8790` (default):
+Run locally on `127.0.0.1:8790` (default):
 
 ```bash
 # A random Bearer key is generated and printed once to stderr
