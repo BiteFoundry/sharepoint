@@ -64,19 +64,7 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
     let theme_override = cli.theme;
     let no_nerd_fonts = cli.no_nerd_fonts;
     match cli.command {
-        None => {
-            let (auth, graph, storage) = init_runtime(&config, false).await?;
-            tui::run_tui(
-                config,
-                auth,
-                graph,
-                storage,
-                persona,
-                theme_override,
-                no_nerd_fonts,
-            )
-            .await
-        }
+        None => run_tui_with_persona(config, persona, theme_override, no_nerd_fonts).await,
         Some(Command::Tui {
             persona: override_p,
         }) => {
@@ -84,19 +72,50 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
                 .as_deref()
                 .and_then(Persona::parse_str)
                 .unwrap_or(persona);
-            let (auth, graph, storage) = init_runtime(&config, false).await?;
-            tui::run_tui(
-                config,
-                auth,
-                graph,
-                storage,
-                effective,
-                theme_override,
-                no_nerd_fonts,
-            )
-            .await
+            run_tui_with_persona(config, effective, theme_override, no_nerd_fonts).await
         }
-        Some(Command::Login {
+        Some(cmd) => match dispatch_system_and_site_cmd(cmd, &config, persona).await {
+            Ok(res) => res,
+            Err(cmd) => {
+                dispatch_file_cmd(
+                    *cmd,
+                    &config,
+                    persona,
+                    theme_override.as_deref(),
+                    no_nerd_fonts,
+                )
+                .await
+            }
+        },
+    }
+}
+
+async fn run_tui_with_persona(
+    config: AppConfig,
+    persona: Persona,
+    theme_override: Option<String>,
+    no_nerd_fonts: bool,
+) -> Result<()> {
+    let (auth, graph, storage) = init_runtime(&config, false).await?;
+    tui::run_tui(
+        config,
+        auth,
+        graph,
+        storage,
+        persona,
+        theme_override,
+        no_nerd_fonts,
+    )
+    .await
+}
+
+async fn dispatch_system_and_site_cmd(
+    cmd: Command,
+    config: &AppConfig,
+    persona: Persona,
+) -> std::result::Result<Result<()>, Box<Command>> {
+    let res = match cmd {
+        Command::Login {
             client_id,
             tenant_id,
             device_code,
@@ -105,9 +124,9 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             token_file,
             port,
             json: as_json,
-        }) => {
+        } => {
             system::cmd_login(
-                &config,
+                config,
                 client_id,
                 tenant_id,
                 device_code,
@@ -119,33 +138,83 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             )
             .await
         }
-        Some(Command::Logout { json: as_json }) => system::cmd_logout(config, as_json).await,
-        Some(Command::Whoami { json: as_json }) => {
-            system::cmd_whoami(&config, persona, as_json).await
-        }
-        Some(Command::Doctor {
+        Command::Logout { json: as_json } => system::cmd_logout(config.clone(), as_json).await,
+        Command::Whoami { json: as_json } => system::cmd_whoami(config, persona, as_json).await,
+        Command::Doctor {
             online,
             json: as_json,
-        }) => system::cmd_doctor(&config, persona, online, as_json).await,
-        Some(Command::Sites {
+        } => system::cmd_doctor(config, persona, online, as_json).await,
+        Command::Sites {
             search,
             limit,
             refresh,
             offline,
             cached,
             json: as_json,
-        }) => sites::cmd_sites(&config, search, limit, refresh, offline, cached, as_json).await,
-        Some(Command::Drives {
+        } => sites::cmd_sites(config, search, limit, refresh, offline, cached, as_json).await,
+        Command::Drives {
             site,
             refresh,
             offline,
             cached,
             json: as_json,
-        }) => sites::cmd_drives(&config, site, refresh, offline, cached, as_json).await,
-        Some(Command::Lists { json, action }) => {
-            lists::run_list_action(&config, action, json).await
+        } => sites::cmd_drives(config, site, refresh, offline, cached, as_json).await,
+        Command::Lists { json, action } => lists::run_list_action(config, action, json).await,
+        Command::Recent {
+            limit,
+            offline,
+            cached,
+            json: as_json,
+        } => sites::cmd_recent(config, limit, offline, cached, as_json).await,
+        Command::Shared {
+            limit,
+            offline,
+            cached,
+            json: as_json,
+        } => sites::cmd_shared(config, limit, offline, cached, as_json).await,
+        Command::Daemon { action } => system::cmd_daemon(config.clone(), action).await,
+        Command::Serve {
+            bind,
+            port,
+            api_key,
+            allow_keyless,
+            allow_local_paths,
+            allowed_hosts,
+            cors_origins,
+        } => {
+            system::cmd_serve(
+                config.clone(),
+                bind,
+                port,
+                api_key,
+                allow_keyless,
+                allow_local_paths,
+                allowed_hosts,
+                cors_origins,
+            )
+            .await
         }
-        Some(Command::Ls {
+        Command::Mcp => system::cmd_mcp(config.clone()).await,
+        Command::Update {
+            check,
+            force,
+            repo,
+            json: as_json,
+        } => system::cmd_update(config, check, force, repo, as_json).await,
+        other => return Err(Box::new(other)),
+    };
+    Ok(res)
+}
+
+async fn dispatch_file_cmd(
+    cmd: Command,
+    config: &AppConfig,
+    persona: Persona,
+    theme_override: Option<&str>,
+    no_nerd_fonts: bool,
+) -> Result<()> {
+    match cmd {
+        Command::Ls {
             path_or_id,
             drive,
             site,
@@ -155,21 +224,21 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             cached,
             json: as_json,
             compact,
-        }) => {
+        } => {
             files::cmd_ls(
-                &config, persona, path_or_id, drive, site, limit, refresh, offline, cached,
-                as_json, compact,
+                config, persona, path_or_id, drive, site, limit, refresh, offline, cached, as_json,
+                compact,
             )
             .await
         }
-        Some(Command::Tree {
+        Command::Tree {
             path_or_id,
             drive,
             site,
             depth,
             json: as_json,
-        }) => files::cmd_tree(&config, persona, path_or_id, drive, site, depth, as_json).await,
-        Some(Command::Info {
+        } => files::cmd_tree(config, persona, path_or_id, drive, site, depth, as_json).await,
+        Command::Info {
             item_or_path,
             drive,
             site,
@@ -181,9 +250,9 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             full,
             print,
             pager,
-        }) => {
+        } => {
             files::cmd_info(
-                &config,
+                config,
                 persona,
                 item_or_path,
                 drive,
@@ -195,12 +264,12 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
                 full,
                 print,
                 pager,
-                theme_override.as_deref(),
+                theme_override,
                 no_nerd_fonts,
             )
             .await
         }
-        Some(Command::Cat {
+        Command::Cat {
             item_or_path,
             drive,
             site,
@@ -208,9 +277,9 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             json: as_json,
             print,
             pager,
-        }) => {
+        } => {
             files::cmd_cat(
-                &config,
+                config,
                 persona,
                 item_or_path,
                 drive,
@@ -219,19 +288,19 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
                 as_json,
                 print,
                 pager,
-                theme_override.as_deref(),
+                theme_override,
                 no_nerd_fonts,
             )
             .await
         }
-        Some(Command::Download {
+        Command::Download {
             item_or_path,
             drive,
             site,
             dir,
             json: as_json,
-        }) => files::cmd_download(&config, persona, item_or_path, drive, site, dir, as_json).await,
-        Some(Command::Upload {
+        } => files::cmd_download(config, persona, item_or_path, drive, site, dir, as_json).await,
+        Command::Upload {
             local_path,
             dest_folder,
             drive,
@@ -241,9 +310,9 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             if_match,
             conflict,
             json: as_json,
-        }) => {
+        } => {
             files::cmd_upload(
-                &config,
+                config,
                 persona,
                 local_path,
                 dest_folder,
@@ -257,23 +326,23 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             )
             .await
         }
-        Some(Command::Mkdir {
+        Command::Mkdir {
             name,
             drive,
             site,
             parent,
             json: as_json,
-        }) => files::cmd_mkdir(&config, persona, name, drive, site, parent, as_json).await,
-        Some(Command::Mv {
+        } => files::cmd_mkdir(config, persona, name, drive, site, parent, as_json).await,
+        Command::Mv {
             item_or_path,
             drive,
             site,
             name,
             parent,
             json: as_json,
-        }) => {
+        } => {
             files::cmd_mv(
-                &config,
+                config,
                 persona,
                 item_or_path,
                 drive,
@@ -284,22 +353,22 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             )
             .await
         }
-        Some(Command::Rm {
+        Command::Rm {
             item_or_path,
             drive,
             site,
             yes,
             json: as_json,
-        }) => files::cmd_rm(&config, persona, item_or_path, drive, site, yes, as_json).await,
-        Some(Command::Search {
+        } => files::cmd_rm(config, persona, item_or_path, drive, site, yes, as_json).await,
+        Command::Search {
             query,
             drive,
             site,
             remote,
             limit,
             json: as_json,
-        }) => files::cmd_search(&config, persona, query, drive, site, remote, limit, as_json).await,
-        Some(Command::Share {
+        } => files::cmd_search(config, persona, query, drive, site, remote, limit, as_json).await,
+        Command::Share {
             item_or_path,
             drive,
             site,
@@ -307,9 +376,9 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             scope,
             expires,
             json: as_json,
-        }) => {
+        } => {
             files::cmd_share(
-                &config,
+                config,
                 persona,
                 item_or_path,
                 drive,
@@ -321,28 +390,16 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             )
             .await
         }
-        Some(Command::Recent {
-            limit,
-            offline,
-            cached,
-            json: as_json,
-        }) => sites::cmd_recent(&config, limit, offline, cached, as_json).await,
-        Some(Command::Shared {
-            limit,
-            offline,
-            cached,
-            json: as_json,
-        }) => sites::cmd_shared(&config, limit, offline, cached, as_json).await,
-        Some(Command::Preview {
+        Command::Preview {
             item_or_path,
             drive,
             site,
             cols,
             rows,
             protocol,
-        }) => {
+        } => {
             files::cmd_preview(
-                &config,
+                config,
                 persona,
                 item_or_path,
                 drive,
@@ -353,40 +410,12 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             )
             .await
         }
-        Some(Command::PreviewFile {
+        Command::PreviewFile {
             image_path,
             cols,
             rows,
             protocol,
-        }) => files::cmd_preview_file(&config, image_path, cols, rows, protocol),
-        Some(Command::Daemon { action }) => system::cmd_daemon(config, action).await,
-        Some(Command::Serve {
-            bind,
-            port,
-            api_key,
-            allow_keyless,
-            allow_local_paths,
-            allowed_hosts,
-            cors_origins,
-        }) => {
-            system::cmd_serve(
-                config,
-                bind,
-                port,
-                api_key,
-                allow_keyless,
-                allow_local_paths,
-                allowed_hosts,
-                cors_origins,
-            )
-            .await
-        }
-        Some(Command::Mcp) => system::cmd_mcp(config).await,
-        Some(Command::Update {
-            check,
-            force,
-            repo,
-            json: as_json,
-        }) => system::cmd_update(&config, check, force, repo, as_json).await,
+        } => files::cmd_preview_file(config, image_path, cols, rows, protocol),
+        _ => unreachable!("non-file commands are dispatched before dispatch_file_cmd"),
     }
 }

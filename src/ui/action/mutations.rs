@@ -18,137 +18,11 @@ pub(super) fn try_dispatch(
     ui: &mut UiState,
 ) -> Result<bool, Action> {
     match action {
-        Action::DownloadSelected => {
-            if let Some(item) = app.active_item() {
-                if item.is_folder {
-                    ui.toast(
-                        "Cannot download a folder; open it and select a file",
-                        ToastKind::Warning,
-                    );
-                } else {
-                    spawn_download_item(app, &item);
-                    ui.toast(format!("Downloading {}...", item.name), ToastKind::Info);
-                }
-            }
-        }
-        Action::OpenFilePicker => {
-            ui.push_overlay(Overlay::file_picker());
-        }
-        Action::UploadLocalFile(local_path) => {
-            if app.active_drive_id().is_none() {
-                ui.toast(
-                    "Select a drive or folder before uploading",
-                    ToastKind::Warning,
-                );
-                return Ok(false);
-            }
-            let fname = local_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("file")
-                .to_string();
-            if let Some(existing) = app
-                .current_items
-                .iter()
-                .find(|it| !it.is_folder && it.name.eq_ignore_ascii_case(&fname))
-            {
-                let blast_radius = vec![
-                    ("File".to_string(), existing.name.clone()),
-                    (
-                        "Existing Size".to_string(),
-                        format_human_size(existing.size),
-                    ),
-                    ("Path".to_string(), existing.display_path()),
-                    ("Action".to_string(), "Overwrite remote file".to_string()),
-                ];
-                ui.push_overlay(Overlay::confirm_destructive(
-                    "Overwrite Remote File",
-                    format!("Overwrite existing remote file '{}'?", existing.name),
-                    blast_radius,
-                    Some(Action::ExecuteUploadLocalFile(local_path)),
-                ));
-                return Ok(false);
-            }
-            return try_dispatch(Action::ExecuteUploadLocalFile(local_path), app, ui);
-        }
+        Action::DownloadSelected => handle_download_selected(app, ui),
+        Action::OpenFilePicker => ui.push_overlay(Overlay::file_picker()),
+        Action::UploadLocalFile(local_path) => handle_upload_local_file(local_path, app, ui),
         Action::ExecuteUploadLocalFile(local_path) => {
-            let Some(drive_id) = app.active_drive_id() else {
-                ui.toast(
-                    "Select a drive or folder before uploading",
-                    ToastKind::Warning,
-                );
-                return Ok(false);
-            };
-            let parent_id = app.active_parent_id();
-            let graph = app.graph.clone();
-            let storage = app.storage.clone();
-            let tx = app.ui_tx.clone();
-            let fname = local_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("file")
-                .to_string();
-            ui.toast(format!("Uploading {fname}..."), ToastKind::Info);
-            tokio::spawn(async move {
-                let opts = resolve_upload_options_for_local_file(
-                    &storage,
-                    &drive_id,
-                    parent_id.as_deref(),
-                    None,
-                    None,
-                    &local_path,
-                    None,
-                    None,
-                );
-                match graph
-                    .upload_local_file_with_options(
-                        &drive_id,
-                        parent_id.as_deref(),
-                        None,
-                        &local_path,
-                        &opts,
-                    )
-                    .await
-                {
-                    Ok(item) => {
-                        let _ = storage.upsert_drive_items(std::slice::from_ref(&item));
-                        refresh_download_baseline_after_upload(&storage, &local_path, &item, &opts);
-                        let local_preview = if !item.is_folder
-                            && item.is_text_previewable()
-                            && item.size <= DEFAULT_TEXT_PREVIEW_MAX_BYTES as u64
-                        {
-                            tokio::fs::read(&local_path)
-                                .await
-                                .ok()
-                                .filter(|b| b.len() <= DEFAULT_TEXT_PREVIEW_MAX_BYTES)
-                                .and_then(|b| crate::graph::media::decode_text_file(&b).ok())
-                                .map(LocalUploadPreview::Text)
-                        } else if !item.is_folder
-                            && item.is_image()
-                            && item.size <= crate::img_preview::MAX_IMAGE_CACHE_BYTES as u64
-                        {
-                            tokio::fs::read(&local_path)
-                                .await
-                                .ok()
-                                .filter(|b| b.len() <= crate::img_preview::MAX_IMAGE_CACHE_BYTES)
-                                .map(|b| LocalUploadPreview::Image(std::sync::Arc::from(b)))
-                        } else {
-                            None
-                        };
-                        let _ = tx.send(UiMsg::ItemUploaded {
-                            item,
-                            parent_id,
-                            local_preview,
-                        });
-                    }
-                    Err(err) => {
-                        let _ = tx.send(UiMsg::TaskError {
-                            label: "Upload".into(),
-                            error: format!("{err:#}"),
-                        });
-                    }
-                }
-            });
+            handle_execute_upload_local_file(local_path, app, ui);
         }
         Action::UploadClipboardImage => {
             ui.toast("Reading clipboard image...", ToastKind::Info);
@@ -157,33 +31,7 @@ pub(super) fn try_dispatch(
         Action::OpenNewFolder => {
             ui.push_overlay(Overlay::quick_input(QuickInputOverlay::new_folder()));
         }
-        Action::CreateFolder { name } => {
-            let Some(drive_id) = app.active_drive_id() else {
-                ui.toast("No active drive selected", ToastKind::Warning);
-                return Ok(false);
-            };
-            let parent_id = app.active_parent_id();
-            let graph = app.graph.clone();
-            let storage = app.storage.clone();
-            let tx = app.ui_tx.clone();
-            tokio::spawn(async move {
-                match graph
-                    .create_folder(&drive_id, parent_id.as_deref(), &name)
-                    .await
-                {
-                    Ok(folder) => {
-                        let _ = storage.upsert_drive_items(std::slice::from_ref(&folder));
-                        let _ = tx.send(UiMsg::FolderCreated { folder, parent_id });
-                    }
-                    Err(err) => {
-                        let _ = tx.send(UiMsg::TaskError {
-                            label: "Create folder".into(),
-                            error: format!("{err:#}"),
-                        });
-                    }
-                }
-            });
-        }
+        Action::CreateFolder { name } => handle_create_folder(name, app, ui),
         Action::OpenRenameItem => {
             if let Some(item) = app.active_item() {
                 ui.push_overlay(Overlay::quick_input(QuickInputOverlay::rename_item(
@@ -197,161 +45,324 @@ pub(super) fn try_dispatch(
             drive_id,
             item_id,
             new_name,
-        } => {
-            let raw_pair = app
-                .current_items
-                .iter()
-                .find(|it| {
-                    (it.effective_drive_id() == drive_id && it.effective_item_id() == item_id)
-                        || (it.drive_id == drive_id && it.id == item_id)
-                })
-                .map(|it| (it.drive_id.clone(), it.id.clone()));
-            let graph = app.graph.clone();
-            let storage = app.storage.clone();
-            let tx = app.ui_tx.clone();
-            tokio::spawn(async move {
-                match rename_or_move_item_cached(
-                    &graph,
-                    &storage,
-                    &drive_id,
-                    &item_id,
-                    None,
-                    Some(&new_name),
-                    None,
-                )
-                .await
-                {
-                    Ok(updated) => {
-                        if let Some((raw_did, raw_iid)) = raw_pair {
-                            if raw_did != updated.drive_id || raw_iid != updated.id {
-                                if let Ok(Some(mut shortcut)) =
-                                    storage.get_drive_item(&raw_did, &raw_iid)
-                                {
-                                    shortcut.name = updated.name.clone();
-                                    let _ =
-                                        storage.upsert_drive_items(std::slice::from_ref(&shortcut));
-                                }
-                            }
-                        }
-                        let _ = tx.send(UiMsg::ItemRenamed(updated));
-                    }
-                    Err(err) => {
-                        let _ = tx.send(UiMsg::TaskError {
-                            label: "Rename".into(),
-                            error: format!("{err:#}"),
-                        });
-                    }
-                }
-            });
-        }
-        Action::ConfirmDeleteSelected => {
-            if let Some(item) = app.active_item() {
-                let kind_label = if item.is_folder {
-                    "Folder (and contents)".to_string()
-                } else {
-                    format!("File ({})", format_human_size(item.size))
-                };
-                let blast_radius = vec![
-                    ("Item".to_string(), item.name.clone()),
-                    ("Type".to_string(), kind_label),
-                    ("Path".to_string(), item.display_path()),
-                    (
-                        "Action".to_string(),
-                        "Delete from SharePoint / OneDrive".to_string(),
-                    ),
-                ];
-                let summary = format!("Permanently delete '{}'?", item.name);
-                ui.push_overlay(Overlay::confirm_destructive(
-                    "Delete Item",
-                    summary,
-                    blast_radius,
-                    Some(Action::ExecuteDelete {
-                        drive_id: item.effective_drive_id().to_string(),
-                        item_id: item.effective_item_id().to_string(),
-                        name: item.name,
-                    }),
-                ));
-            }
-        }
+        } => handle_rename_item(drive_id, item_id, new_name, app),
+        Action::ConfirmDeleteSelected => handle_confirm_delete_selected(app, ui),
         Action::ExecuteDelete {
             drive_id,
             item_id,
             name,
-        } => {
-            let raw_pair = app
-                .current_items
-                .iter()
-                .find(|it| {
-                    (it.effective_drive_id() == drive_id && it.effective_item_id() == item_id)
-                        || (it.drive_id == drive_id && it.id == item_id)
-                })
-                .map(|it| (it.drive_id.clone(), it.id.clone()));
-            let graph = app.graph.clone();
-            let storage = app.storage.clone();
-            let tx = app.ui_tx.clone();
-            tokio::spawn(async move {
-                match graph.delete_item(&drive_id, &item_id).await {
-                    Ok(()) => {
-                        let _ = storage.delete_drive_item(&drive_id, &item_id);
-                        let (raw_drive_id, raw_item_id) = match raw_pair {
-                            Some((raw_did, raw_iid))
-                                if raw_did != drive_id || raw_iid != item_id =>
-                            {
-                                let _ = storage.delete_drive_item(&raw_did, &raw_iid);
-                                (Some(raw_did), Some(raw_iid))
-                            }
-                            _ => (None, None),
-                        };
-                        let _ = tx.send(UiMsg::ItemDeleted {
-                            drive_id,
-                            item_id,
-                            raw_drive_id,
-                            raw_item_id,
-                            name,
-                        });
-                    }
-                    Err(err) => {
-                        let _ = tx.send(UiMsg::TaskError {
-                            label: "Delete".into(),
-                            error: format!("{err:#}"),
-                        });
-                    }
-                }
-            });
-        }
-        Action::CreateAndCopyShareLink => {
-            if let Some(item) = app.active_item() {
-                let graph = app.graph.clone();
-                let tx = app.ui_tx.clone();
-                let did = item.effective_drive_id().to_string();
-                let iid = item.effective_item_id().to_string();
-                let item_id = item.id.clone();
-                ui.toast(
-                    format!("Creating share link for {}...", item.name),
-                    ToastKind::Info,
-                );
-                tokio::spawn(async move {
-                    match graph
-                        .create_share_link(&did, &iid, "view", "organization", None)
-                        .await
-                    {
-                        Ok(link) => {
-                            let _ = tx.send(UiMsg::ShareLinkCreated { item_id, link });
-                        }
-                        Err(err) => {
-                            let _ = tx.send(UiMsg::TaskError {
-                                label: "Share link".into(),
-                                error: format!("{err:#}"),
-                            });
-                        }
-                    }
-                });
-            }
-        }
+        } => handle_execute_delete(drive_id, item_id, name, app),
+        Action::CreateAndCopyShareLink => handle_create_share_link(app, ui),
         other => return Err(other),
     }
 
     Ok(false)
+}
+
+fn handle_download_selected(app: &AppState, ui: &mut UiState) {
+    if let Some(item) = app.active_item() {
+        if item.is_folder {
+            ui.toast(
+                "Cannot download a folder; open it and select a file",
+                ToastKind::Warning,
+            );
+        } else {
+            spawn_download_item(app, &item);
+            ui.toast(format!("Downloading {}...", item.name), ToastKind::Info);
+        }
+    }
+}
+
+fn handle_upload_local_file(local_path: std::path::PathBuf, app: &mut AppState, ui: &mut UiState) {
+    if app.active_drive_id().is_none() {
+        ui.toast(
+            "Select a drive or folder before uploading",
+            ToastKind::Warning,
+        );
+        return;
+    }
+    let fname = local_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file")
+        .to_string();
+    if let Some(existing) = app
+        .current_items
+        .iter()
+        .find(|it| !it.is_folder && it.name.eq_ignore_ascii_case(&fname))
+    {
+        let blast_radius = vec![
+            ("File".to_string(), existing.name.clone()),
+            (
+                "Existing Size".to_string(),
+                format_human_size(existing.size),
+            ),
+            ("Path".to_string(), existing.display_path()),
+            ("Action".to_string(), "Overwrite remote file".to_string()),
+        ];
+        ui.push_overlay(Overlay::confirm_destructive(
+            "Overwrite Remote File",
+            format!("Overwrite existing remote file '{}'?", existing.name),
+            blast_radius,
+            Some(Action::ExecuteUploadLocalFile(local_path)),
+        ));
+        return;
+    }
+    handle_execute_upload_local_file(local_path, app, ui);
+}
+
+fn handle_execute_upload_local_file(
+    local_path: std::path::PathBuf,
+    app: &AppState,
+    ui: &mut UiState,
+) {
+    let Some(drive_id) = app.active_drive_id() else {
+        ui.toast(
+            "Select a drive or folder before uploading",
+            ToastKind::Warning,
+        );
+        return;
+    };
+    let parent_id = app.active_parent_id();
+    let graph = app.graph.clone();
+    let storage = app.storage.clone();
+    let tx = app.ui_tx.clone();
+    let fname = local_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file")
+        .to_string();
+    ui.toast(format!("Uploading {fname}..."), ToastKind::Info);
+    tokio::spawn(async move {
+        let opts = resolve_upload_options_for_local_file(
+            &storage,
+            &drive_id,
+            parent_id.as_deref(),
+            None,
+            None,
+            &local_path,
+            None,
+            None,
+        );
+        match graph
+            .upload_local_file_with_options(
+                &drive_id,
+                parent_id.as_deref(),
+                None,
+                &local_path,
+                &opts,
+            )
+            .await
+        {
+            Ok(item) => {
+                let _ = storage.upsert_drive_items(std::slice::from_ref(&item));
+                refresh_download_baseline_after_upload(&storage, &local_path, &item, &opts);
+                let local_preview = if !item.is_folder
+                    && item.is_text_previewable()
+                    && item.size <= DEFAULT_TEXT_PREVIEW_MAX_BYTES as u64
+                {
+                    tokio::fs::read(&local_path)
+                        .await
+                        .ok()
+                        .filter(|b| b.len() <= DEFAULT_TEXT_PREVIEW_MAX_BYTES)
+                        .and_then(|b| crate::graph::media::decode_text_file(&b).ok())
+                        .map(LocalUploadPreview::Text)
+                } else if !item.is_folder
+                    && item.is_image()
+                    && item.size <= crate::img_preview::MAX_IMAGE_CACHE_BYTES as u64
+                {
+                    tokio::fs::read(&local_path)
+                        .await
+                        .ok()
+                        .filter(|b| b.len() <= crate::img_preview::MAX_IMAGE_CACHE_BYTES)
+                        .map(|b| LocalUploadPreview::Image(std::sync::Arc::from(b)))
+                } else {
+                    None
+                };
+                let _ = tx.send(UiMsg::ItemUploaded {
+                    item,
+                    parent_id,
+                    local_preview,
+                });
+            }
+            Err(err) => {
+                let _ = tx.send(UiMsg::TaskError {
+                    label: "Upload".into(),
+                    error: format!("{err:#}"),
+                });
+            }
+        }
+    });
+}
+
+fn handle_create_folder(name: String, app: &AppState, ui: &mut UiState) {
+    let Some(drive_id) = app.active_drive_id() else {
+        ui.toast("No active drive selected", ToastKind::Warning);
+        return;
+    };
+    let parent_id = app.active_parent_id();
+    let graph = app.graph.clone();
+    let storage = app.storage.clone();
+    let tx = app.ui_tx.clone();
+    tokio::spawn(async move {
+        match graph
+            .create_folder(&drive_id, parent_id.as_deref(), &name)
+            .await
+        {
+            Ok(folder) => {
+                let _ = storage.upsert_drive_items(std::slice::from_ref(&folder));
+                let _ = tx.send(UiMsg::FolderCreated { folder, parent_id });
+            }
+            Err(err) => {
+                let _ = tx.send(UiMsg::TaskError {
+                    label: "Create folder".into(),
+                    error: format!("{err:#}"),
+                });
+            }
+        }
+    });
+}
+
+fn find_raw_item_pair(app: &AppState, drive_id: &str, item_id: &str) -> Option<(String, String)> {
+    app.current_items
+        .iter()
+        .find(|it| {
+            (it.effective_drive_id() == drive_id && it.effective_item_id() == item_id)
+                || (it.drive_id == drive_id && it.id == item_id)
+        })
+        .map(|it| (it.drive_id.clone(), it.id.clone()))
+}
+
+fn handle_rename_item(drive_id: String, item_id: String, new_name: String, app: &AppState) {
+    let raw_pair = find_raw_item_pair(app, &drive_id, &item_id);
+    let graph = app.graph.clone();
+    let storage = app.storage.clone();
+    let tx = app.ui_tx.clone();
+    tokio::spawn(async move {
+        match rename_or_move_item_cached(
+            &graph,
+            &storage,
+            &drive_id,
+            &item_id,
+            None,
+            Some(&new_name),
+            None,
+        )
+        .await
+        {
+            Ok(updated) => {
+                if let Some((raw_did, raw_iid)) = raw_pair {
+                    if raw_did != updated.drive_id || raw_iid != updated.id {
+                        if let Ok(Some(mut shortcut)) = storage.get_drive_item(&raw_did, &raw_iid) {
+                            shortcut.name = updated.name.clone();
+                            let _ = storage.upsert_drive_items(std::slice::from_ref(&shortcut));
+                        }
+                    }
+                }
+                let _ = tx.send(UiMsg::ItemRenamed(updated));
+            }
+            Err(err) => {
+                let _ = tx.send(UiMsg::TaskError {
+                    label: "Rename".into(),
+                    error: format!("{err:#}"),
+                });
+            }
+        }
+    });
+}
+
+fn handle_confirm_delete_selected(app: &AppState, ui: &mut UiState) {
+    if let Some(item) = app.active_item() {
+        let kind_label = if item.is_folder {
+            "Folder (and contents)".to_string()
+        } else {
+            format!("File ({})", format_human_size(item.size))
+        };
+        let blast_radius = vec![
+            ("Item".to_string(), item.name.clone()),
+            ("Type".to_string(), kind_label),
+            ("Path".to_string(), item.display_path()),
+            (
+                "Action".to_string(),
+                "Delete from SharePoint / OneDrive".to_string(),
+            ),
+        ];
+        let summary = format!("Permanently delete '{}'?", item.name);
+        ui.push_overlay(Overlay::confirm_destructive(
+            "Delete Item",
+            summary,
+            blast_radius,
+            Some(Action::ExecuteDelete {
+                drive_id: item.effective_drive_id().to_string(),
+                item_id: item.effective_item_id().to_string(),
+                name: item.name,
+            }),
+        ));
+    }
+}
+
+fn handle_execute_delete(drive_id: String, item_id: String, name: String, app: &AppState) {
+    let raw_pair = find_raw_item_pair(app, &drive_id, &item_id);
+    let graph = app.graph.clone();
+    let storage = app.storage.clone();
+    let tx = app.ui_tx.clone();
+    tokio::spawn(async move {
+        match graph.delete_item(&drive_id, &item_id).await {
+            Ok(()) => {
+                let _ = storage.delete_drive_item(&drive_id, &item_id);
+                let (raw_drive_id, raw_item_id) = match raw_pair {
+                    Some((raw_did, raw_iid)) if raw_did != drive_id || raw_iid != item_id => {
+                        let _ = storage.delete_drive_item(&raw_did, &raw_iid);
+                        (Some(raw_did), Some(raw_iid))
+                    }
+                    _ => (None, None),
+                };
+                let _ = tx.send(UiMsg::ItemDeleted {
+                    drive_id,
+                    item_id,
+                    raw_drive_id,
+                    raw_item_id,
+                    name,
+                });
+            }
+            Err(err) => {
+                let _ = tx.send(UiMsg::TaskError {
+                    label: "Delete".into(),
+                    error: format!("{err:#}"),
+                });
+            }
+        }
+    });
+}
+
+fn handle_create_share_link(app: &AppState, ui: &mut UiState) {
+    if let Some(item) = app.active_item() {
+        let graph = app.graph.clone();
+        let tx = app.ui_tx.clone();
+        let did = item.effective_drive_id().to_string();
+        let iid = item.effective_item_id().to_string();
+        let item_id = item.id.clone();
+        ui.toast(
+            format!("Creating share link for {}...", item.name),
+            ToastKind::Info,
+        );
+        tokio::spawn(async move {
+            match graph
+                .create_share_link(&did, &iid, "view", "organization", None)
+                .await
+            {
+                Ok(link) => {
+                    let _ = tx.send(UiMsg::ShareLinkCreated { item_id, link });
+                }
+                Err(err) => {
+                    let _ = tx.send(UiMsg::TaskError {
+                        label: "Share link".into(),
+                        error: format!("{err:#}"),
+                    });
+                }
+            }
+        });
+    }
 }
 
 pub(super) fn spawn_download_item(app: &AppState, item: &DriveItem) {

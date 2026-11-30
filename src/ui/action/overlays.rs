@@ -20,8 +20,23 @@ pub(super) fn try_dispatch(
     app: &mut AppState,
     ui: &mut UiState,
 ) -> Result<bool, Action> {
+    let action = match try_dispatch_previews_and_links(action, app, ui) {
+        Ok(done) => return Ok(done),
+        Err(other) => other,
+    };
+    let action = match try_dispatch_search(action, app, ui) {
+        Ok(done) => return Ok(done),
+        Err(other) => other,
+    };
+    try_dispatch_overlay_lifecycle(action, app, ui)
+}
+
+fn try_dispatch_previews_and_links(
+    action: Action,
+    app: &mut AppState,
+    ui: &mut UiState,
+) -> Result<bool, Action> {
     match action {
-        // Links & preview toggles
         Action::OpenLinkExtractor => {
             if let Some(item) = app.active_item() {
                 let share = app.created_share_links.get(&item.id).map(String::as_str);
@@ -80,86 +95,8 @@ pub(super) fn try_dispatch(
                 ui.toast("No images in current folder", ToastKind::Info);
             }
         }
-        Action::OpenHtmlPreview => {
-            let Some(item) = app.active_item() else {
-                ui.toast("No HTML file selected", ToastKind::Info);
-                return Ok(false);
-            };
-            if item.markup_kind() != Some(MarkupKind::Html) {
-                ui.toast("Selected item is not an HTML file", ToastKind::Info);
-                return Ok(false);
-            }
-            if let Some(html) = app.text_preview_for(&item).map(str::to_string) {
-                ui.push_overlay(Overlay::HtmlPreview(Box::new(
-                    HtmlPreviewOverlay::new(item.name.clone(), html, Some(item.id.clone()))
-                        .with_source(item.effective_drive_id(), item.content_revision()),
-                )));
-            } else {
-                ui.toast(
-                    format!("Loading interactive HTML: {}...", item.name),
-                    ToastKind::Info,
-                );
-                app.spawn_shared_text_fetch(&item, true);
-            }
-        }
-        Action::ServeActiveHtml => {
-            let Some(item) = app.active_item() else {
-                ui.toast("No HTML file selected", ToastKind::Info);
-                return Ok(false);
-            };
-            if item.markup_kind() != Some(MarkupKind::Html) {
-                ui.toast("Selected item is not an HTML file", ToastKind::Info);
-                return Ok(false);
-            }
-            if let Some(html) = app.text_preview_for(&item).map(str::to_string) {
-                return Ok(dispatch_workspace(
-                    Action::ServeHtmlInBrowser {
-                        title: item.name,
-                        html,
-                    },
-                    app,
-                    ui,
-                ));
-            }
-            let graph = app.graph.clone();
-            let server = app.html_server.clone();
-            let tx = app.ui_tx.clone();
-            let did = item.effective_drive_id().to_string();
-            let iid = item.effective_item_id().to_string();
-            let dl = item.download_url.clone();
-            let title = item.name.clone();
-            ui.toast(
-                format!("Preparing local server for {}...", item.name),
-                ToastKind::Info,
-            );
-            tokio::spawn(async move {
-                match graph
-                    .download_item_bytes(&did, &iid, dl.as_deref(), DEFAULT_TEXT_PREVIEW_MAX_BYTES)
-                    .await
-                {
-                    Ok(bytes) => {
-                        let html = String::from_utf8_lossy(&bytes).into_owned();
-                        match server.serve_html(&title, &html).await {
-                            Ok(url) => {
-                                let _ = tx.send(UiMsg::HtmlServed { url });
-                            }
-                            Err(err) => {
-                                let _ = tx.send(UiMsg::TaskError {
-                                    label: "Serve HTML".into(),
-                                    error: format!("{err:#}"),
-                                });
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        let _ = tx.send(UiMsg::TaskError {
-                            label: "Serve HTML".into(),
-                            error: format!("{err:#}"),
-                        });
-                    }
-                }
-            });
-        }
+        Action::OpenHtmlPreview => handle_open_html_preview(app, ui),
+        Action::ServeActiveHtml => return Ok(handle_serve_active_html(app, ui)),
         Action::ServeHtmlInBrowser { title, html } => {
             let server = app.html_server.clone();
             let tx = app.ui_tx.clone();
@@ -216,8 +153,100 @@ pub(super) fn try_dispatch(
                 }
             }
         }
+        other => return Err(other),
+    }
+    Ok(false)
+}
 
-        // Search
+fn handle_open_html_preview(app: &mut AppState, ui: &mut UiState) {
+    let Some(item) = app.active_item() else {
+        ui.toast("No HTML file selected", ToastKind::Info);
+        return;
+    };
+    if item.markup_kind() != Some(MarkupKind::Html) {
+        ui.toast("Selected item is not an HTML file", ToastKind::Info);
+        return;
+    }
+    if let Some(html) = app.text_preview_for(&item).map(str::to_string) {
+        ui.push_overlay(Overlay::HtmlPreview(Box::new(
+            HtmlPreviewOverlay::new(item.name.clone(), html, Some(item.id.clone()))
+                .with_source(item.effective_drive_id(), item.content_revision()),
+        )));
+    } else {
+        ui.toast(
+            format!("Loading interactive HTML: {}...", item.name),
+            ToastKind::Info,
+        );
+        app.spawn_shared_text_fetch(&item, true);
+    }
+}
+
+fn handle_serve_active_html(app: &mut AppState, ui: &mut UiState) -> bool {
+    let Some(item) = app.active_item() else {
+        ui.toast("No HTML file selected", ToastKind::Info);
+        return false;
+    };
+    if item.markup_kind() != Some(MarkupKind::Html) {
+        ui.toast("Selected item is not an HTML file", ToastKind::Info);
+        return false;
+    }
+    if let Some(html) = app.text_preview_for(&item).map(str::to_string) {
+        return dispatch_workspace(
+            Action::ServeHtmlInBrowser {
+                title: item.name,
+                html,
+            },
+            app,
+            ui,
+        );
+    }
+    let graph = app.graph.clone();
+    let server = app.html_server.clone();
+    let tx = app.ui_tx.clone();
+    let did = item.effective_drive_id().to_string();
+    let iid = item.effective_item_id().to_string();
+    let dl = item.download_url.clone();
+    let title = item.name.clone();
+    ui.toast(
+        format!("Preparing local server for {}...", item.name),
+        ToastKind::Info,
+    );
+    tokio::spawn(async move {
+        match graph
+            .download_item_bytes(&did, &iid, dl.as_deref(), DEFAULT_TEXT_PREVIEW_MAX_BYTES)
+            .await
+        {
+            Ok(bytes) => {
+                let html = String::from_utf8_lossy(&bytes).into_owned();
+                match server.serve_html(&title, &html).await {
+                    Ok(url) => {
+                        let _ = tx.send(UiMsg::HtmlServed { url });
+                    }
+                    Err(err) => {
+                        let _ = tx.send(UiMsg::TaskError {
+                            label: "Serve HTML".into(),
+                            error: format!("{err:#}"),
+                        });
+                    }
+                }
+            }
+            Err(err) => {
+                let _ = tx.send(UiMsg::TaskError {
+                    label: "Serve HTML".into(),
+                    error: format!("{err:#}"),
+                });
+            }
+        }
+    });
+    false
+}
+
+fn try_dispatch_search(
+    action: Action,
+    app: &mut AppState,
+    ui: &mut UiState,
+) -> Result<bool, Action> {
+    match action {
         Action::OpenSearch => {
             app.next_search_seq();
             app.search_results.clear();
@@ -289,8 +318,17 @@ pub(super) fn try_dispatch(
                 app.ensure_inspector_loaded(ui);
             }
         }
+        other => return Err(other),
+    }
+    Ok(false)
+}
 
-        // Overlays & toast
+fn try_dispatch_overlay_lifecycle(
+    action: Action,
+    app: &mut AppState,
+    ui: &mut UiState,
+) -> Result<bool, Action> {
+    match action {
         Action::OpenOverlay(kind) => match kind {
             OverlayKind::CommandPalette => ui.push_overlay(Overlay::command_palette()),
             OverlayKind::Settings => ui.push_overlay(Overlay::settings()),
@@ -331,6 +369,5 @@ pub(super) fn try_dispatch(
         Action::ShowToast(msg) => ui.toast(msg, ToastKind::Info),
         other => return Err(other),
     }
-
     Ok(false)
 }

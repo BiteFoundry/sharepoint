@@ -12,6 +12,22 @@ use super::super::toast::ToastKind;
 use super::{dispatch_workspace, Action};
 
 pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
+    let action = match try_dispatch_prefs_and_theme(action, app, ui) {
+        Ok(done) => return done,
+        Err(other) => other,
+    };
+    let action = match try_dispatch_links_and_yank(action, app, ui) {
+        Ok(done) => return done,
+        Err(other) => other,
+    };
+    dispatch_sync_and_updates(action, app, ui)
+}
+
+fn try_dispatch_prefs_and_theme(
+    action: Action,
+    app: &mut AppState,
+    ui: &mut UiState,
+) -> Result<bool, Action> {
     match action {
         Action::ToggleNotify => {
             ui.notify = !ui.notify;
@@ -40,11 +56,7 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
                 format!("Theme: {}", ui.theme_preset.label()),
                 ToastKind::Info,
             );
-            if matches!(ui.overlays.last(), Some(Overlay::ImagePreview(_))) {
-                return dispatch_workspace(Action::LoadPreviewImage, app, ui);
-            } else {
-                app.ensure_inspector_loaded(ui);
-            }
+            return Ok(refresh_after_theme_change(app, ui));
         }
         Action::PreviewTheme(tokens) => {
             ui.theme = Theme::from_tokens(&tokens);
@@ -57,11 +69,7 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
             app.rendered_images.clear();
             app.save_theme_name(&id);
             ui.toast(format!("Theme saved: {label}"), ToastKind::Info);
-            if matches!(ui.overlays.last(), Some(Overlay::ImagePreview(_))) {
-                return dispatch_workspace(Action::LoadPreviewImage, app, ui);
-            } else {
-                app.ensure_inspector_loaded(ui);
-            }
+            return Ok(refresh_after_theme_change(app, ui));
         }
         Action::RevertThemePreview { original_tokens } => {
             ui.theme = if ui.theme_name.is_some() {
@@ -86,15 +94,35 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
                 ToastKind::Info,
             );
         }
+        other => return Err(other),
+    }
+    Ok(false)
+}
+
+fn refresh_after_theme_change(app: &mut AppState, ui: &mut UiState) -> bool {
+    if matches!(ui.overlays.last(), Some(Overlay::ImagePreview(_))) {
+        dispatch_workspace(Action::LoadPreviewImage, app, ui)
+    } else {
+        app.ensure_inspector_loaded(ui);
+        false
+    }
+}
+
+fn try_dispatch_links_and_yank(
+    action: Action,
+    app: &mut AppState,
+    ui: &mut UiState,
+) -> Result<bool, Action> {
+    match action {
         Action::OpenActiveWebUrl => {
             if let Some(item) = app.active_item() {
                 if item.markup_kind() == Some(MarkupKind::Html)
                     && app.text_preview_for(&item).is_some()
                 {
-                    return dispatch_workspace(Action::ServeActiveHtml, app, ui);
+                    return Ok(dispatch_workspace(Action::ServeActiveHtml, app, ui));
                 }
                 if let Some(url) = item.web_url {
-                    return dispatch_workspace(Action::OpenUrl(url), app, ui);
+                    return Ok(dispatch_workspace(Action::OpenUrl(url), app, ui));
                 }
             }
             ui.toast("No web URL available for selected item", ToastKind::Warning);
@@ -156,6 +184,13 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
                 yank_value("path", &path, ui);
             }
         }
+        other => return Err(other),
+    }
+    Ok(false)
+}
+
+fn dispatch_sync_and_updates(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
+    match action {
         Action::RefreshAll => {
             app.invalidate_active_item_caches(ui);
             let active_sid = app.active_site_id();
@@ -312,7 +347,21 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
         | Action::JumpToSearchHit(_)
         | Action::OpenOverlay(_)
         | Action::CloseOverlay
-        | Action::ShowToast(_) => {}
+        | Action::ShowToast(_)
+        | Action::ToggleNotify
+        | Action::ToggleDensity
+        | Action::CycleTheme
+        | Action::PreviewTheme(_)
+        | Action::ApplyTheme { .. }
+        | Action::RevertThemePreview { .. }
+        | Action::ShowDownloadDir
+        | Action::OpenActiveWebUrl
+        | Action::OpenUrl(_)
+        | Action::CopyUrlToClipboard(_)
+        | Action::YankSelectedLink
+        | Action::YankSelectedPath
+        | Action::YankSelectedId
+        | Action::YankSelectedQuick => {}
     }
 
     false

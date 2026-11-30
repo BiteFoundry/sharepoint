@@ -17,8 +17,23 @@ pub(super) fn try_dispatch(
     app: &mut AppState,
     ui: &mut UiState,
 ) -> Result<bool, Action> {
+    let action = match try_dispatch_focus_and_layout(action, app, ui) {
+        Ok(done) => return Ok(done),
+        Err(other) => other,
+    };
+    let action = match try_dispatch_movement(action, app, ui) {
+        Ok(done) => return Ok(done),
+        Err(other) => other,
+    };
+    try_dispatch_sources_and_pins(action, app, ui)
+}
+
+fn try_dispatch_focus_and_layout(
+    action: Action,
+    app: &mut AppState,
+    ui: &mut UiState,
+) -> Result<bool, Action> {
     match action {
-        // Focus & layout
         Action::Focus(f) => ui.focus = f,
         Action::NextFocus => {
             ui.focus = match ui.focus {
@@ -143,8 +158,17 @@ pub(super) fn try_dispatch(
                 ToastKind::Info,
             );
         }
+        other => return Err(other),
+    }
+    Ok(false)
+}
 
-        // Movement & activation
+fn try_dispatch_movement(
+    action: Action,
+    app: &mut AppState,
+    ui: &mut UiState,
+) -> Result<bool, Action> {
+    match action {
         Action::MoveUp => match ui.focus {
             Focus::Nav => {
                 let rows = build_nav_rows(app, ui);
@@ -263,6 +287,17 @@ pub(super) fn try_dispatch(
                 collapse_nav_row(ui.nav_selected, app, ui);
             }
         }
+        other => return Err(other),
+    }
+    Ok(false)
+}
+
+fn try_dispatch_sources_and_pins(
+    action: Action,
+    app: &mut AppState,
+    ui: &mut UiState,
+) -> Result<bool, Action> {
+    match action {
         Action::NavigateUp => {
             if app.folder_stack.pop().is_some() {
                 // Leaving the top folder of a hop into another drive returns to the view the
@@ -278,85 +313,69 @@ pub(super) fn try_dispatch(
                 ui.narrow_pane = NarrowPane::Files;
             }
         }
-        Action::OpenOneDriveRoot => {
-            app.initial_persona_library_selected = true;
-            app.active_source = ActiveViewSource::OneDriveRoot;
-            app.origin_source = None;
-            app.folder_stack.clear();
-            ui.focus = Focus::List;
-            app.navigate_to_active_folder(ui);
-        }
-        Action::OpenRecent => {
-            app.initial_persona_library_selected = true;
-            app.active_source = ActiveViewSource::Recent;
-            app.origin_source = None;
-            app.folder_stack.clear();
-            ui.focus = Focus::List;
-            app.navigate_to_active_folder(ui);
-        }
-        Action::OpenSharedWithMe => {
-            app.initial_persona_library_selected = true;
-            app.active_source = ActiveViewSource::SharedWithMe;
-            app.origin_source = None;
-            app.folder_stack.clear();
-            ui.focus = Focus::List;
-            app.navigate_to_active_folder(ui);
-        }
+        Action::OpenOneDriveRoot => switch_top_source(ActiveViewSource::OneDriveRoot, app, ui),
+        Action::OpenRecent => switch_top_source(ActiveViewSource::Recent, app, ui),
+        Action::OpenSharedWithMe => switch_top_source(ActiveViewSource::SharedWithMe, app, ui),
         Action::SelectDrive { drive_id, label } => {
-            app.initial_persona_library_selected = true;
-            app.active_source = ActiveViewSource::Drive { drive_id, label };
-            app.origin_source = None;
-            app.folder_stack.clear();
-            ui.focus = Focus::List;
-            app.navigate_to_active_folder(ui);
+            switch_top_source(ActiveViewSource::Drive { drive_id, label }, app, ui);
         }
-        Action::TogglePinCurrent => {
-            let target: Option<(String, String, Option<String>, String)> =
-                if let Some(item) = app.active_item().filter(|it| it.is_folder) {
-                    let eff_drive = item.effective_drive_id().to_string();
-                    let eff_id = item.effective_item_id().to_string();
-                    Some((
-                        format!("folder:{eff_drive}:{eff_id}"),
-                        eff_drive,
-                        Some(eff_id),
-                        item.name.clone(),
-                    ))
-                } else if let Some(drive_id) = app.active_drive_id() {
-                    let parent_id = app.active_parent_id();
-                    let scope = parent_id.as_deref().unwrap_or("root");
-                    Some((
-                        format!("folder:{drive_id}:{scope}"),
-                        drive_id,
-                        parent_id,
-                        app.breadcrumb_label(),
-                    ))
-                } else {
-                    None
-                };
-            if let Some((key, pin_drive_id, item_id, label)) = target {
-                if app.pins.iter().any(|p| p.key == key) {
-                    let _ = app.storage.remove_pin(&key);
-                    app.pins.retain(|p| p.key != key);
-                    ui.toast(format!("Unpinned '{label}'"), ToastKind::Info);
-                } else {
-                    let pin = PinnedTarget {
-                        key,
-                        kind: "folder".into(),
-                        drive_id: Some(pin_drive_id),
-                        item_id,
-                        site_id: None,
-                        label: label.clone(),
-                    };
-                    let _ = app.storage.upsert_pin(&pin);
-                    app.pins.push(pin);
-                    ui.toast(format!("Pinned '{label}'"), ToastKind::Success);
-                }
-            }
-        }
+        Action::TogglePinCurrent => toggle_pin_current(app, ui),
         other => return Err(other),
     }
-
     Ok(false)
+}
+
+fn switch_top_source(source: ActiveViewSource, app: &mut AppState, ui: &mut UiState) {
+    app.initial_persona_library_selected = true;
+    app.active_source = source;
+    app.origin_source = None;
+    app.folder_stack.clear();
+    ui.focus = Focus::List;
+    app.navigate_to_active_folder(ui);
+}
+
+fn toggle_pin_current(app: &mut AppState, ui: &mut UiState) {
+    let target: Option<(String, String, Option<String>, String)> =
+        if let Some(item) = app.active_item().filter(|it| it.is_folder) {
+            let eff_drive = item.effective_drive_id().to_string();
+            let eff_id = item.effective_item_id().to_string();
+            Some((
+                format!("folder:{eff_drive}:{eff_id}"),
+                eff_drive,
+                Some(eff_id),
+                item.name.clone(),
+            ))
+        } else if let Some(drive_id) = app.active_drive_id() {
+            let parent_id = app.active_parent_id();
+            let scope = parent_id.as_deref().unwrap_or("root");
+            Some((
+                format!("folder:{drive_id}:{scope}"),
+                drive_id,
+                parent_id,
+                app.breadcrumb_label(),
+            ))
+        } else {
+            None
+        };
+    if let Some((key, pin_drive_id, item_id, label)) = target {
+        if app.pins.iter().any(|p| p.key == key) {
+            let _ = app.storage.remove_pin(&key);
+            app.pins.retain(|p| p.key != key);
+            ui.toast(format!("Unpinned '{label}'"), ToastKind::Info);
+        } else {
+            let pin = PinnedTarget {
+                key,
+                kind: "folder".into(),
+                drive_id: Some(pin_drive_id),
+                item_id,
+                site_id: None,
+                label: label.clone(),
+            };
+            let _ = app.storage.upsert_pin(&pin);
+            app.pins.push(pin);
+            ui.toast(format!("Pinned '{label}'"), ToastKind::Success);
+        }
+    }
 }
 
 fn open_folder_item(item: &DriveItem, app: &mut AppState, ui: &mut UiState) {

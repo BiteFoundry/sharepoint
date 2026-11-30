@@ -40,6 +40,16 @@ fn write_tool(
 }
 
 pub(super) fn tool_defs() -> Vec<McpToolDef> {
+    let mut defs = Vec::with_capacity(20);
+    defs.extend(site_and_drive_tools());
+    defs.extend(file_read_tools());
+    defs.extend(file_write_tools());
+    defs.extend(file_discovery_and_history_tools());
+    defs.extend(sharepoint_list_tools());
+    defs
+}
+
+fn site_and_drive_tools() -> Vec<McpToolDef> {
     vec![
         read_tool(
             "whoami",
@@ -81,6 +91,11 @@ pub(super) fn tool_defs() -> Vec<McpToolDef> {
                 "additionalProperties": false
             }),
         ),
+    ]
+}
+
+fn file_read_tools() -> Vec<McpToolDef> {
+    vec![
         read_tool(
             "list_files",
             "List Drive Files and Folders",
@@ -136,6 +151,11 @@ pub(super) fn tool_defs() -> Vec<McpToolDef> {
                 "additionalProperties": false
             }),
         ),
+    ]
+}
+
+fn file_write_tools() -> Vec<McpToolDef> {
+    vec![
         write_tool(
             "download_file",
             "Download File to Disk",
@@ -231,6 +251,11 @@ pub(super) fn tool_defs() -> Vec<McpToolDef> {
                 .with_open_world(true),
         )
         .with_requires_confirm(true),
+    ]
+}
+
+fn file_discovery_and_history_tools() -> Vec<McpToolDef> {
+    vec![
         read_tool(
             "search_files",
             "Search Files",
@@ -313,6 +338,11 @@ pub(super) fn tool_defs() -> Vec<McpToolDef> {
                 "additionalProperties": false
             }),
         ),
+    ]
+}
+
+fn sharepoint_list_tools() -> Vec<McpToolDef> {
+    vec![
         read_tool(
             "list_lists",
             "List SharePoint Lists",
