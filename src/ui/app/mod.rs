@@ -14,5 +14,6 @@ pub(crate) mod tests;
 pub use helpers::{copy_text_to_clipboard, ui_pref_updates};
 pub use state::{
     ActiveViewSource, AppState, Focus, LoadMoreOutcome, LocalUploadPreview, NarrowPane,
-    PendingPixelGraphic, ScrollState, SortMode, UiMsg, UiState,
+    PendingPixelGraphic, ScrollState, SharePointDragPayload, SharePointDropTarget, SortMode, UiMsg,
+    UiState,
 };

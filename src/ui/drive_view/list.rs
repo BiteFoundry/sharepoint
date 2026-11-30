@@ -94,10 +94,9 @@ fn draw_list_header(
     // the pills stay where they are; the path gives way before the note does.
     let hint = truncation_hint_for_budget(app, &breadcrumb, bc_budget);
     let hint_w = unicode_width::UnicodeWidthStr::width(hint.as_str());
-    let bc_text = format!(
-        " {}",
-        truncate_width(&breadcrumb, bc_budget.saturating_sub(hint_w))
-    );
+    let bc_truncated = truncate_width(&breadcrumb, bc_budget.saturating_sub(hint_w));
+    let bc_rendered_w = unicode_width::UnicodeWidthStr::width(bc_truncated.as_str()) as u16;
+    let bc_text = format!(" {bc_truncated}");
     let bc_w = (unicode_width::UnicodeWidthStr::width(bc_text.as_str()) + hint_w) as u16;
     let pad = area.width.saturating_sub(bc_w + pills_total) as usize;
 
@@ -120,6 +119,50 @@ fn draw_list_header(
         Paragraph::new(Line::from(header_spans)).style(header_bg),
         Rect::new(area.x, area.y, area.width, 1),
     );
+
+    let bc_end_x = area
+        .x
+        .saturating_add(1)
+        .saturating_add(bc_rendered_w)
+        .min(area.right());
+    if !app.folder_stack.is_empty() {
+        hitmap.add_line(
+            area.x,
+            area.y,
+            bc_end_x.saturating_sub(area.x),
+            HitTarget::BreadcrumbUp,
+        );
+    }
+    let root_label = app.breadcrumb_root_label();
+    let mut seg_x = area.x.saturating_add(1);
+    let root_w = unicode_width::UnicodeWidthStr::width(root_label.as_str()) as u16;
+    let clipped_root_w = root_w.min(bc_end_x.saturating_sub(seg_x));
+    if clipped_root_w > 0 {
+        hitmap.add_line(
+            seg_x,
+            area.y,
+            clipped_root_w,
+            HitTarget::BreadcrumbSegment(0),
+        );
+    }
+    seg_x = seg_x.saturating_add(root_w);
+    for (idx, (_, folder_name)) in app.folder_stack.iter().enumerate() {
+        seg_x = seg_x.saturating_add(3); // " > "
+        if seg_x >= bc_end_x {
+            break;
+        }
+        let seg_w = unicode_width::UnicodeWidthStr::width(folder_name.as_str()) as u16;
+        let clipped_w = seg_w.min(bc_end_x.saturating_sub(seg_x));
+        if clipped_w > 0 {
+            hitmap.add_line(
+                seg_x,
+                area.y,
+                clipped_w,
+                HitTarget::BreadcrumbSegment(idx + 1),
+            );
+        }
+        seg_x = seg_x.saturating_add(seg_w);
+    }
 
     let mut pill_x = area.x + area.width.saturating_sub(pills_total);
     hitmap.add_line(
@@ -145,9 +188,6 @@ fn draw_list_header(
             refresh_w,
             HitTarget::Button(ButtonId::Refresh),
         );
-    }
-    if !app.folder_stack.is_empty() {
-        hitmap.add_line(area.x, area.y, 12.min(area.width), HitTarget::BreadcrumbUp);
     }
 }
 

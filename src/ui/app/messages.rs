@@ -114,6 +114,23 @@ impl AppState {
                 self.handle_folder_created(folder, parent_id, ui);
             }
             UiMsg::ItemRenamed(item) => self.handle_item_renamed(item, ui),
+            UiMsg::ItemMoved { item, dest_label } => self.handle_item_moved(item, dest_label, ui),
+            UiMsg::ItemMoveFailed {
+                item_name,
+                dest_label,
+                original_item,
+                source_drive_id,
+                source_parent_id,
+                error,
+            } => self.handle_item_move_failed(
+                item_name,
+                dest_label,
+                original_item,
+                source_drive_id,
+                source_parent_id,
+                error,
+                ui,
+            ),
             UiMsg::ItemDeleted {
                 drive_id,
                 item_id,
@@ -566,6 +583,44 @@ impl AppState {
         self.reconcile_selection_after_items_update(ui);
         self.refresh_open_overlays_for_items(ui);
         self.load_active_folder(ui);
+    }
+
+    fn handle_item_moved(&mut self, item: DriveItem, dest_label: String, ui: &mut UiState) {
+        ui.toast(
+            format!("Moved '{}' -> '{dest_label}'", item.name),
+            ToastKind::Success,
+        );
+        self.reconcile_selection_after_items_update(ui);
+        self.refresh_open_overlays_for_items(ui);
+        self.ensure_inspector_loaded(ui);
+        self.load_active_folder(ui);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn handle_item_move_failed(
+        &mut self,
+        item_name: String,
+        dest_label: String,
+        original_item: Option<DriveItem>,
+        source_drive_id: String,
+        source_parent_id: Option<String>,
+        error: String,
+        ui: &mut UiState,
+    ) {
+        if let Some(orig) = original_item {
+            if self.active_folder_target() == Some((source_drive_id, source_parent_id))
+                && !self.current_items.iter().any(|it| it.id == orig.id)
+            {
+                self.current_items.push(orig);
+                self.reconcile_selection_after_items_update(ui);
+                self.refresh_open_overlays_for_items(ui);
+                self.ensure_inspector_loaded(ui);
+            }
+        }
+        ui.toast(
+            format!("Move '{item_name}' -> '{dest_label}' failed: {error}"),
+            ToastKind::Error,
+        );
     }
 
     fn handle_item_deleted(

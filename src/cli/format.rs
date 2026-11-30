@@ -348,12 +348,23 @@ pub async fn wrap_graph_permission_error(graph: &GraphClient, err: anyhow::Error
     err
 }
 
+fn is_unauthenticated_error_message(message: &str) -> bool {
+    message.starts_with("Not logged in")
+        || message.starts_with("No stored token found")
+        || message.starts_with("Token expired")
+        || message.starts_with("Shared Teams token expired")
+        || message.starts_with("Shared Microsoft 365 session expired")
+        || message.starts_with("External token file is expired")
+        || message.starts_with("Shared Teams token file was rejected or expired")
+        || message.starts_with("Cannot refresh token (no refresh_token)")
+}
+
 pub(super) fn json_error_value(err: &anyhow::Error) -> Value {
     let message = format!("{err:#}");
     let http_status = crate::graph::graph_error_status(err);
     let ambiguous = err.downcast_ref::<resolver::AmbiguousMatch>();
 
-    let code = if message.starts_with("Not logged in") || http_status == Some(401) {
+    let code = if is_unauthenticated_error_message(&message) || http_status == Some(401) {
         "not_authenticated"
     } else if ambiguous.is_some() {
         "ambiguous"

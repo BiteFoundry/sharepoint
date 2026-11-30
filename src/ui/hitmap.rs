@@ -85,6 +85,8 @@ pub enum HitTarget {
     ListItem(usize),
     /// Breadcrumb parent navigation button (`..` / Backspace).
     BreadcrumbUp,
+    /// Clickable / droppable breadcrumb path segment (`0` = drive root `"root"`, `1..` = `folder_stack[seg - 1]`).
+    BreadcrumbSegment(usize),
     /// Clickable `[Open in Browser]` link in Inspector pane.
     WebLinkUrl,
     /// Clickable `[HD Preview]` chip in Inspector pane.

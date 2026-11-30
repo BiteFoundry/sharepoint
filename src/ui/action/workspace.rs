@@ -275,6 +275,7 @@ fn dispatch_sync_and_updates(action: Action, app: &mut AppState, ui: &mut UiStat
         | Action::OpenContextMenuHere
         | Action::OpenContextMenuAt { .. }
         | Action::Click { .. }
+        | Action::AltClick { .. }
         | Action::MouseDrag { .. }
         | Action::MouseUp { .. }
         | Action::MouseMove { .. }
@@ -326,6 +327,7 @@ fn dispatch_sync_and_updates(action: Action, app: &mut AppState, ui: &mut UiStat
         | Action::CreateFolder { .. }
         | Action::OpenRenameItem
         | Action::RenameItem { .. }
+        | Action::MoveItem { .. }
         | Action::ConfirmDeleteSelected
         | Action::ExecuteDelete { .. }
         | Action::CreateAndCopyShareLink

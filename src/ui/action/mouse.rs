@@ -12,7 +12,7 @@ use super::super::hitmap::{ButtonId, DividerId, HitTarget, ScrollId};
 use super::super::nav_pane::build_nav_rows;
 use super::super::overlays::{Overlay, OverlayKind, OverlayOutcome};
 use super::super::toast::ToastKind;
-use super::{dispatch, dispatch_workspace, navigation, Action};
+use super::{dispatch, dispatch_workspace, drag_drop, navigation, Action};
 
 pub(super) fn try_dispatch(
     action: Action,
@@ -64,6 +64,7 @@ pub(super) fn try_dispatch(
 pub(super) fn handle_toggle_capture(ui: &mut UiState) -> bool {
     let enabled = ui.hover.toggle_capture();
     if !enabled {
+        ui.item_drag.cancel();
         ui.drag_selection.clear();
         ui.divider_drag.cancel();
         ui.scrollbar_drag.cancel();
@@ -135,12 +136,17 @@ pub(super) fn handle_drag(column: u16, row: u16, app: &mut AppState, ui: &mut Ui
         return false;
     }
 
-    // 3. Universal buffer drag text selection
+    // 3. Native file/folder drag-and-drop
+    if drag_drop::handle_drag(column, row, app, ui) {
+        return false;
+    }
+
+    // 4. Universal buffer drag text selection
     let _ = ui.drag_selection.on_drag(Position::new(column, row));
     false
 }
 
-pub(super) fn handle_up(column: u16, row: u16, _app: &mut AppState, ui: &mut UiState) -> bool {
+pub(super) fn handle_up(column: u16, row: u16, app: &mut AppState, ui: &mut UiState) -> bool {
     // 1. Finish pane divider drag
     if let Some(div_id) = ui.divider_drag.active_id() {
         if let Some(final_w) = ui.divider_drag.end() {
@@ -157,7 +163,12 @@ pub(super) fn handle_up(column: u16, row: u16, _app: &mut AppState, ui: &mut UiS
         return false;
     }
 
-    // 3. Finish buffer drag text selection -> copy to system clipboard + OSC 52 + toast
+    // 3. Finish file/folder drag-and-drop
+    if let Some(should_quit) = drag_drop::handle_up(column, row, app, ui) {
+        return should_quit;
+    }
+
+    // 4. Finish buffer drag text selection -> copy to system clipboard + OSC 52 + toast
     if let Some((pane, anchor, cursor)) = ui.drag_selection.on_up(Position::new(column, row)) {
         if let Some(buf) = ui.last_frame_buf.take() {
             let text = extract_selection_text(&buf, pane, anchor, cursor);
@@ -178,9 +189,19 @@ pub(super) fn handle_up(column: u16, row: u16, _app: &mut AppState, ui: &mut UiS
 }
 
 pub(super) fn handle_click(column: u16, row: u16, app: &mut AppState, ui: &mut UiState) -> bool {
-    handle_click_at(column, row, Instant::now(), app, ui)
+    handle_click_at_with_alt(column, row, false, Instant::now(), app, ui)
 }
 
+pub(super) fn handle_alt_click(
+    column: u16,
+    row: u16,
+    app: &mut AppState,
+    ui: &mut UiState,
+) -> bool {
+    handle_click_at_with_alt(column, row, true, Instant::now(), app, ui)
+}
+
+#[cfg(test)]
 pub(super) fn handle_click_at(
     column: u16,
     row: u16,
@@ -188,8 +209,20 @@ pub(super) fn handle_click_at(
     app: &mut AppState,
     ui: &mut UiState,
 ) -> bool {
-    // Any fresh click clears stale pending drag selection
+    handle_click_at_with_alt(column, row, false, now, app, ui)
+}
+
+fn handle_click_at_with_alt(
+    column: u16,
+    row: u16,
+    alt: bool,
+    now: Instant,
+    app: &mut AppState,
+    ui: &mut UiState,
+) -> bool {
+    // Any fresh click clears stale pending drag selection & item drag
     ui.drag_selection.clear();
+    ui.item_drag.cancel();
 
     let hit = ui.hitmap.hit(row, column);
 
@@ -293,11 +326,24 @@ pub(super) fn handle_click_at(
             if click_kind.is_double() && already_sel {
                 return dispatch(Action::Activate, app, ui);
             }
-            let pane = drag_pane_for_focus(Focus::List, ui);
-            ui.drag_selection.on_down(pane, pos);
+            if alt || !drag_drop::arm_list_item_drag(idx, pos, app, ui) {
+                let pane = drag_pane_for_focus(Focus::List, ui);
+                ui.drag_selection.on_down(pane, pos);
+            }
         }
         Some(HitTarget::BreadcrumbUp) => {
             return dispatch(Action::NavigateUp, app, ui);
+        }
+        Some(HitTarget::BreadcrumbSegment(seg)) => {
+            if seg < app.folder_stack.len() {
+                app.folder_stack.truncate(seg);
+                if app.folder_stack.is_empty() {
+                    if let Some(origin) = app.origin_source.take() {
+                        app.active_source = origin;
+                    }
+                }
+                app.navigate_to_active_folder(ui);
+            }
         }
         Some(HitTarget::PreviewImageChip) => {
             return dispatch(Action::OpenImagePreview, app, ui);

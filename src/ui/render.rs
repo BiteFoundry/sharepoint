@@ -324,6 +324,39 @@ pub fn draw(frame: &mut Frame, app: &mut AppState, ui: &mut UiState) -> Option<(
         }
     }
 
+    // Active drag-and-drop drop indicator & floating ghost (after workspace panes, BEFORE modals).
+    if ui.item_drag.is_active() {
+        let (accent_style, ghost_style, invalid_style) = if ui.theme.no_color {
+            (
+                Style::default().add_modifier(Modifier::REVERSED),
+                Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+                Style::default().add_modifier(Modifier::REVERSED | Modifier::DIM),
+            )
+        } else {
+            (
+                Style::default()
+                    .bg(ui.theme.bg_selected)
+                    .fg(ui.theme.accent)
+                    .add_modifier(Modifier::BOLD),
+                Style::default()
+                    .bg(ui.theme.accent)
+                    .fg(ui.theme.bg_canvas)
+                    .add_modifier(Modifier::BOLD),
+                Style::default()
+                    .bg(ui.theme.bg_elevated)
+                    .fg(ui.theme.error)
+                    .add_modifier(Modifier::BOLD),
+            )
+        };
+        bitefoundry_tui_mouse::render_drag_drop_overlay(
+            frame.buffer_mut(),
+            &ui.item_drag,
+            accent_style,
+            ghost_style,
+            invalid_style,
+        );
+    }
+
     let mut cursor_pos = None;
     let mut overlays = std::mem::take(&mut ui.overlays);
     let overlay_count = overlays.len();

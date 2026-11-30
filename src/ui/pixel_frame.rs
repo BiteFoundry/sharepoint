@@ -2,14 +2,16 @@
 //! backed by `bitefoundry_media::pixel_layer` and `bitefoundry_tui_chrome::guard`.
 
 use std::borrow::Cow;
-use std::io::{self, BufWriter, Stdout, Write};
+use std::io::{self, BufWriter, Stdout};
 
 use anyhow::Result;
 use bitefoundry_media::pixel_layer::{
     parse_pixel_key, reconcile_and_emit_pixels, PixelLayerTracker,
 };
-use bitefoundry_tui_chrome::{is_safe_terminal_area, mark_always_update_rects, SyncGuard};
-use ratatui::backend::CrosstermBackend;
+use bitefoundry_tui_chrome::{
+    is_safe_terminal_area, mark_always_update_rects, SafeCursorBackend, SyncGuard,
+};
+use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::layout::{Position, Rect};
 use ratatui::Terminal;
 
@@ -21,7 +23,7 @@ use crate::ui::{
 };
 
 pub const TERMINAL_WRITE_BUFFER: usize = 64 * 1024;
-pub type TuiBackend = CrosstermBackend<BufWriter<Stdout>>;
+pub type TuiBackend = SafeCursorBackend<CrosstermBackend<BufWriter<Stdout>>>;
 
 #[derive(Default)]
 pub struct DrawState {

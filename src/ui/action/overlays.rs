@@ -356,7 +356,9 @@ fn try_dispatch_overlay_lifecycle(
             _ => {}
         },
         Action::CloseOverlay => {
-            if ui.pop_overlay().is_none() {
+            if ui.item_drag.cancel() {
+                // Active/pending item drag cancelled.
+            } else if ui.pop_overlay().is_none() {
                 if ui.leader.take().is_some() {
                     // Pending leader dismissed.
                 } else if ui.zoomed_pane.is_some() {

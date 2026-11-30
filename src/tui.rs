@@ -9,11 +9,10 @@ use anyhow::Result;
 use bitefoundry_media::pixel_layer::flush_kitty_cleanup_if_used;
 use bitefoundry_tui_chrome::{
     event_invalidates_hitmap, install_panic_hook, is_actionable_key, next_loop_deadline,
-    refresh_cell_px_paused, register_panic_cleanup, EventReader, FramePacer, PasteBurstDetector,
-    TermEventBacklog, TerminalGuard, TerminalOptions, BATCH_EVENT_CAP, BATCH_TIME_CAP,
-    WHICH_KEY_TIMEOUT,
+    open_resilient_terminal, refresh_cell_px_paused, register_panic_cleanup, EventReader,
+    FramePacer, PasteBurstDetector, TermEventBacklog, TerminalGuard, TerminalOptions,
+    BATCH_EVENT_CAP, BATCH_TIME_CAP, WHICH_KEY_TIMEOUT,
 };
-use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{Event as CrosstermEvent, MouseEvent, MouseEventKind};
 use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use ratatui::Terminal;
@@ -58,11 +57,10 @@ fn enter_terminal(
         focus_change: true,
         keyboard_enhancement: true,
     })?;
-    let backend = CrosstermBackend::new(BufWriter::with_capacity(
+    let mut terminal = open_resilient_terminal(BufWriter::with_capacity(
         TERMINAL_WRITE_BUFFER,
         io::stdout(),
-    ));
-    let mut terminal = Terminal::new(backend)?;
+    ))?;
     terminal.hide_cursor()?;
     terminal.clear()?;
     Ok((guard, terminal, probed_caps))
@@ -400,7 +398,7 @@ pub async fn run_tui(
             let _ = guard.set_mouse_capture(ui.hover.capture_enabled);
         }
         if let Some(seq) = ui.pending_osc52.take() {
-            let out = terminal.backend_mut();
+            let out = terminal.backend_mut().inner_mut();
             let _ = out.write_all(seq.as_bytes());
             let _ = out.flush();
         }

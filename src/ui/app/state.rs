@@ -8,7 +8,7 @@ use bitefoundry_html::NativeHtmlServer;
 use bitefoundry_theme::ThemePickerLayout;
 use bitefoundry_tui_chrome::{IconSet, LeaderState};
 use bitefoundry_tui_mouse::{
-    ClickTracker, DragSelectionState, HoverState, PaneDividerDrag, ScrollbarDrag,
+    ClickTracker, DragDropState, DragSelectionState, HoverState, PaneDividerDrag, ScrollbarDrag,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -125,6 +125,22 @@ pub struct PendingPixelGraphic {
     pub payload: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharePointDragPayload {
+    pub item_id: String,
+    pub name: String,
+    pub drive_id: String,
+    pub is_folder: bool,
+    pub current_parent_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharePointDropTarget {
+    pub drive_id: String,
+    pub dest_parent_id: String,
+    pub label: String,
+}
+
 pub enum LocalUploadPreview {
     Text(String),
     Image(Arc<[u8]>),
@@ -206,6 +222,18 @@ pub enum UiMsg {
         parent_id: Option<String>,
     },
     ItemRenamed(DriveItem),
+    ItemMoved {
+        item: DriveItem,
+        dest_label: String,
+    },
+    ItemMoveFailed {
+        item_name: String,
+        dest_label: String,
+        original_item: Option<DriveItem>,
+        source_drive_id: String,
+        source_parent_id: Option<String>,
+        error: String,
+    },
     ItemDeleted {
         drive_id: String,
         item_id: String,
@@ -266,6 +294,7 @@ pub struct UiState {
     pub spinner_tick: usize,
     // Wave M0+M1 mouse & theme-picker interaction state
     pub clicks: ClickTracker,
+    pub item_drag: DragDropState<SharePointDragPayload, SharePointDropTarget>,
     pub drag_selection: DragSelectionState,
     pub divider_drag: PaneDividerDrag<DividerId>,
     pub scrollbar_drag: ScrollbarDrag<ScrollId>,
@@ -351,6 +380,7 @@ impl UiState {
             term_height: 36,
             spinner_tick: 0,
             clicks: ClickTracker::new(),
+            item_drag: DragDropState::new(),
             drag_selection: DragSelectionState::default(),
             divider_drag: PaneDividerDrag::new(),
             scrollbar_drag: ScrollbarDrag::new(),
@@ -399,6 +429,7 @@ impl UiState {
     pub fn push_overlay(&mut self, overlay: Overlay) {
         self.leader = None;
         self.clicks.reset();
+        self.item_drag.cancel();
         self.overlays.push(overlay);
     }
 

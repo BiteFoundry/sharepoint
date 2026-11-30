@@ -125,8 +125,8 @@ impl AppState {
         }
     }
 
-    pub fn breadcrumb_label(&self) -> String {
-        let root = match &self.active_source {
+    pub fn breadcrumb_root_label(&self) -> String {
+        match &self.active_source {
             ActiveViewSource::OneDriveRoot => "OneDrive > My Files".to_string(),
             ActiveViewSource::Recent => "OneDrive > Recent".to_string(),
             ActiveViewSource::SharedWithMe => "OneDrive > Shared with Me".to_string(),
@@ -151,7 +151,11 @@ impl AppState {
                 }
             },
             ActiveViewSource::SearchResult { label, .. } => label.clone(),
-        };
+        }
+    }
+
+    pub fn breadcrumb_label(&self) -> String {
+        let root = self.breadcrumb_root_label();
         if self.folder_stack.is_empty() {
             root
         } else {

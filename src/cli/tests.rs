@@ -849,3 +849,30 @@ fn wave_s2_ansi_print_emits_truecolor_sgr_and_zero_esc_for_no_color() {
     assert!(info_nc.contains("item-42"));
     assert!(info_nc.contains("v2.0"));
 }
+
+#[test]
+fn qa5_unauthenticated_cli_errors_standardize_to_not_authenticated_code() {
+    for msg in [
+        "Not logged in. Run 'sharepoint login' first.",
+        "No stored token found. Run 'sharepoint login' first.",
+        "Token expired (exp: 2026-01-01 00:00:00, auth_mode=token_file) — refresh your token and retry.",
+        "Shared Teams token expired (exp: 2026-01-01 00:00:00, auth_mode=shared_teams_token_file)",
+        "Shared Microsoft 365 session expired. Run 'sharepoint login' first.",
+        "External token file is expired or was rejected.",
+        "Shared Teams token file was rejected or expired.",
+        "Cannot refresh token (no refresh_token). Run 'sharepoint login' again.",
+    ] {
+        let err = anyhow::anyhow!("{msg}");
+        let val = format::json_error_value(&err);
+        assert_eq!(
+            val["error"]["code"], "not_authenticated",
+            "expected not_authenticated for message: {msg}"
+        );
+    }
+
+    let err_401 = anyhow::anyhow!(
+        "Graph API error (GET /me/drive): 401 Unauthorized InvalidAuthenticationToken"
+    );
+    let val_401 = format::json_error_value(&err_401);
+    assert_eq!(val_401["error"]["code"], "not_authenticated");
+}

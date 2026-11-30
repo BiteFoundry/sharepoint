@@ -2474,3 +2474,748 @@ async fn wave_s2_color_tiers_and_ascii_icons_render_matrix() {
         );
     }
 }
+
+#[tokio::test]
+async fn wave_dd_file_to_folder_and_breadcrumb_root_drop_and_rollback() {
+    use std::sync::{Arc, Mutex};
+
+    use axum::{
+        extract::Path as AxumPath,
+        http::StatusCode,
+        routing::{get, patch},
+        Json, Router,
+    };
+    use ratatui::{backend::TestBackend, Terminal};
+    use serde_json::{json, Value};
+    use tokio::net::TcpListener;
+
+    use crate::{
+        auth::{AuthManager, StoredTokens},
+        config::{AppConfig, Persona},
+        graph::GraphClient,
+        models::{DriveInfo, DriveItem},
+        storage::Storage,
+        sync::{FocusTarget, SyncCommand, SyncController},
+    };
+
+    let patch_log: Arc<Mutex<Vec<(String, String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let log_for_route = Arc::clone(&patch_log);
+    let router = Router::new()
+        .route(
+            "/v1.0/drives/{drive_id}/root",
+            get(|AxumPath(drive_id): AxumPath<String>| async move {
+                Json(json!({
+                    "id": format!("root-id-{drive_id}"),
+                    "name": "root",
+                    "folder": { "childCount": 0 }
+                }))
+            }),
+        )
+        .route(
+            "/v1.0/drives/{drive_id}/items/{item_id}",
+        patch(
+            move |AxumPath((drive_id, item_id)): AxumPath<(String, String)>,
+                  Json(body): Json<Value>| {
+                let log = Arc::clone(&log_for_route);
+                async move {
+                    log.lock()
+                        .unwrap()
+                        .push((drive_id.clone(), item_id.clone(), body.clone()));
+                    if item_id == "fail-file" {
+                        return (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({ "error": { "code": "generalException", "message": "boom" } })),
+                        );
+                    }
+                    let new_parent = body["parentReference"]["id"]
+                        .as_str()
+                        .unwrap_or("root")
+                        .to_string();
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "id": item_id,
+                            "name": if item_id == "file-1" { "report.md" } else { "nested.txt" },
+                            "size": 42,
+                            "file": { "mimeType": "text/plain" },
+                            "parentReference": {
+                                "driveId": drive_id,
+                                "id": new_parent,
+                                "path": format!("/drive/root:/{new_parent}")
+                            }
+                        })),
+                    )
+                }
+            },
+        ),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}/v1.0", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let cfg = AppConfig {
+        graph_base_url: base_url,
+        ..AppConfig::default()
+    };
+    let auth = AuthManager::from_tokens(
+        cfg.clone(),
+        StoredTokens {
+            access_token: "test-token".into(),
+            refresh_token: None,
+            expires_at: chrono::Utc::now().timestamp() + 3600,
+            client_id: "cid".into(),
+            tenant_id: "tid".into(),
+            user_id: Some("u1".into()),
+            user_display_name: None,
+            user_email: None,
+            auth_mode: "test".into(),
+        },
+    );
+    let graph = GraphClient::new(cfg.clone(), auth.clone()).unwrap();
+    let storage = Storage::open_in_memory().unwrap();
+    let (focus_tx, _focus_rx) = tokio::sync::watch::channel(FocusTarget::default());
+    let (nudge_tx, _nudge_rx) = tokio::sync::mpsc::unbounded_channel::<SyncCommand>();
+    let sync_ctrl = SyncController::from_channels(focus_tx, nudge_tx);
+    let (ui_tx, mut ui_rx) = tokio::sync::mpsc::unbounded_channel::<super::UiMsg>();
+    let mut ui = super::UiState::from_config(&cfg);
+    let mut app = super::AppState::new(
+        cfg,
+        Persona::SharePoint,
+        auth,
+        graph,
+        storage,
+        sync_ctrl,
+        ui_tx,
+    );
+    app.my_drive = Some(DriveInfo {
+        id: "d1".into(),
+        name: "OneDrive".into(),
+        drive_type: "business".into(),
+        ..Default::default()
+    });
+    app.active_source = super::ActiveViewSource::OneDriveRoot;
+
+    // 1. File -> Folder drop
+    let archive_fld = DriveItem {
+        id: "fld-dest".into(),
+        drive_id: "d1".into(),
+        name: "Archive".into(),
+        is_folder: true,
+        ..Default::default()
+    };
+    let report = DriveItem {
+        id: "file-1".into(),
+        drive_id: "d1".into(),
+        name: "report.md".into(),
+        size: 42,
+        ..Default::default()
+    };
+    app.storage
+        .upsert_drive_items(&[archive_fld.clone(), report.clone()])
+        .unwrap();
+    app.current_items = vec![archive_fld, report];
+    app.active_selected_id = Some("file-1".into());
+
+    let mut term = Terminal::new(TestBackend::new(130, 32)).unwrap();
+    term.draw(|f| {
+        crate::ui::draw(f, &mut app, &mut ui);
+    })
+    .unwrap();
+
+    // Sorted order: folders first -> idx 0 = Archive/, idx 1 = report.md
+    let fld_rect = ui.hitmap.region_of(super::HitTarget::ListItem(0)).unwrap();
+    let file_rect = ui.hitmap.region_of(super::HitTarget::ListItem(1)).unwrap();
+
+    // Left down on file -> arms item_drag (Pending), NOT drag_selection!
+    super::dispatch(
+        super::Action::Click {
+            column: file_rect.x + 2,
+            row: file_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_pending());
+    assert!(!ui.drag_selection.is_pending() && !ui.drag_selection.is_active());
+
+    // Drag onto Archive folder -> Active + valid feedback
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: fld_rect.x + 4,
+            row: fld_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_active());
+    let fb = ui.item_drag.active_feedback().expect("valid drop feedback");
+    assert!(fb.valid);
+    assert_eq!(fb.label, "Archive");
+    assert_eq!(fb.position.target().dest_parent_id, "fld-dest");
+
+    // Rendering while active draws ghost and drop indicator without panic
+    term.draw(|f| {
+        crate::ui::draw(f, &mut app, &mut ui);
+    })
+    .unwrap();
+    let frame_text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(
+        frame_text.contains("report.md"),
+        "ghost should render dragged file name"
+    );
+    assert!(
+        frame_text.contains("Drop"),
+        "drop indicator badge should render on folder row"
+    );
+
+    // Release -> optimistically removes file-1 and sends Graph PATCH
+    super::dispatch(
+        super::Action::MouseUp {
+            column: fld_rect.x + 4,
+            row: fld_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_idle());
+    assert!(
+        !app.current_items.iter().any(|it| it.id == "file-1"),
+        "moved item must be optimistically removed from current listing"
+    );
+
+    async fn recv_move_msg(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<super::UiMsg>,
+    ) -> super::UiMsg {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let msg = tokio::time::timeout_at(deadline, rx.recv())
+                .await
+                .expect("timed out waiting for ItemMoved / ItemMoveFailed")
+                .expect("ui_rx closed");
+            if matches!(
+                msg,
+                super::UiMsg::ItemMoved { .. } | super::UiMsg::ItemMoveFailed { .. }
+            ) {
+                return msg;
+            }
+        }
+    }
+
+    let msg = recv_move_msg(&mut ui_rx).await;
+    assert!(matches!(msg, super::UiMsg::ItemMoved { .. }));
+    app.apply_ui_msg(msg, &mut ui);
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.contains("Moved 'report.md' -> 'Archive'")));
+
+    {
+        let calls = patch_log.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "d1");
+        assert_eq!(calls[0].1, "file-1");
+        assert_eq!(calls[0].2["parentReference"]["id"], "fld-dest");
+    }
+
+    // 2. File -> Breadcrumb root drop
+    app.folder_stack = vec![("fld-sub".into(), "SubFolder".into())];
+    let nested = DriveItem {
+        id: "file-2".into(),
+        drive_id: "d1".into(),
+        parent_id: Some("fld-sub".into()),
+        name: "nested.txt".into(),
+        size: 16,
+        ..Default::default()
+    };
+    app.current_items = vec![nested];
+    app.active_selected_id = Some("file-2".into());
+    term.draw(|f| {
+        crate::ui::draw(f, &mut app, &mut ui);
+    })
+    .unwrap();
+
+    let root_seg = ui
+        .hitmap
+        .region_of(super::HitTarget::BreadcrumbSegment(0))
+        .expect("BreadcrumbSegment(0) must be registered");
+    let sub_seg = ui
+        .hitmap
+        .region_of(super::HitTarget::BreadcrumbSegment(1))
+        .expect("BreadcrumbSegment(1) must be registered");
+    let nested_rect = ui.hitmap.region_of(super::HitTarget::ListItem(0)).unwrap();
+
+    super::dispatch(
+        super::Action::Click {
+            column: nested_rect.x + 2,
+            row: nested_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    // Hovering current folder breadcrumb segment (1) is invalid ("Same folder")
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: sub_seg.x + 1,
+            row: sub_seg.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    let same_fb = ui
+        .item_drag
+        .active_feedback()
+        .expect("same folder feedback");
+    assert!(!same_fb.valid);
+    assert_eq!(same_fb.label, "Same folder");
+
+    // Dragging onto root breadcrumb segment (0) is valid ("root")
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: root_seg.x + 2,
+            row: root_seg.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    let root_fb = ui.item_drag.active_feedback().expect("root drop feedback");
+    assert!(root_fb.valid);
+    assert_eq!(root_fb.position.target().dest_parent_id, "root");
+
+    super::dispatch(
+        super::Action::MouseUp {
+            column: root_seg.x + 2,
+            row: root_seg.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    let msg2 = recv_move_msg(&mut ui_rx).await;
+    assert!(matches!(msg2, super::UiMsg::ItemMoved { .. }));
+    app.apply_ui_msg(msg2, &mut ui);
+    {
+        let calls = patch_log.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].1, "file-2");
+        assert_eq!(calls[1].2["parentReference"]["id"], "root-id-d1");
+    }
+
+    // 3. Move failure rolls back optimistically removed item & shows error toast
+    let fail_item = DriveItem {
+        id: "fail-file".into(),
+        drive_id: "d1".into(),
+        parent_id: Some("fld-sub".into()),
+        name: "locked.docx".into(),
+        size: 100,
+        ..Default::default()
+    };
+    app.current_items = vec![fail_item];
+    app.active_selected_id = Some("fail-file".into());
+    super::dispatch(
+        super::Action::MoveItem {
+            drive_id: "d1".into(),
+            item_id: "fail-file".into(),
+            item_name: "locked.docx".into(),
+            dest_parent_id: "root".into(),
+            dest_label: "My Files".into(),
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(app.current_items.is_empty(), "optimistically removed");
+    let fail_msg = recv_move_msg(&mut ui_rx).await;
+    assert!(matches!(fail_msg, super::UiMsg::ItemMoveFailed { .. }));
+    app.apply_ui_msg(fail_msg, &mut ui);
+    assert_eq!(
+        app.current_items.len(),
+        1,
+        "failed move must roll back optimistically removed item"
+    );
+    assert_eq!(app.current_items[0].id, "fail-file");
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.level == super::ToastKind::Error && t.message.contains("failed")));
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn wave_dd_rejects_self_non_folder_cross_drive_and_cancels_on_esc_and_preserves_inspector_selection(
+) {
+    use ratatui::{backend::TestBackend, Terminal};
+
+    use crate::models::{DriveInfo, DriveItem, SharePointSite};
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.my_drive = Some(DriveInfo {
+        id: "d1".into(),
+        name: "OneDrive".into(),
+        drive_type: "business".into(),
+        ..Default::default()
+    });
+    app.sites = vec![SharePointSite {
+        id: "site-2".into(),
+        name: "eng".into(),
+        display_name: "Engineering".into(),
+        is_followed: true,
+        ..Default::default()
+    }];
+    app.site_drives.insert(
+        "site-2".into(),
+        vec![DriveInfo {
+            id: "d2".into(),
+            name: "EngDocs".into(),
+            drive_type: "documentLibrary".into(),
+            site_id: Some("site-2".into()),
+            site_name: Some("Engineering".into()),
+            ..Default::default()
+        }],
+    );
+    app.active_source = super::ActiveViewSource::OneDriveRoot;
+    let own_folder = DriveItem {
+        id: "fld-a".into(),
+        drive_id: "d1".into(),
+        name: "Alpha".into(),
+        is_folder: true,
+        ..Default::default()
+    };
+    let remote_folder = DriveItem {
+        id: "shortcut-b".into(),
+        drive_id: "d1".into(),
+        remote_drive_id: Some("d2".into()),
+        remote_item_id: Some("remote-fld".into()),
+        name: "BetaRemote".into(),
+        is_folder: true,
+        ..Default::default()
+    };
+    let file_a = DriveItem {
+        id: "file-a".into(),
+        drive_id: "d1".into(),
+        name: "notes.txt".into(),
+        size: 64,
+        mime_type: Some("text/plain".into()),
+        ..Default::default()
+    };
+    let file_b = DriveItem {
+        id: "file-b".into(),
+        drive_id: "d1".into(),
+        name: "readme.md".into(),
+        size: 64,
+        ..Default::default()
+    };
+    app.current_items = vec![own_folder, remote_folder, file_a, file_b];
+    app.active_selected_id = Some("file-a".into());
+    app.set_text_preview("d1", "file-a", "Inspector selectable content".into());
+
+    let mut term = Terminal::new(TestBackend::new(130, 32)).unwrap();
+    term.draw(|f| {
+        crate::ui::draw(f, &mut app, &mut ui);
+    })
+    .unwrap();
+
+    // Sorted order: 0=Alpha/, 1=BetaRemote/, 2=notes.txt, 3=readme.md
+    let fld_a_rect = ui.hitmap.region_of(super::HitTarget::ListItem(0)).unwrap();
+    let fld_remote_rect = ui.hitmap.region_of(super::HitTarget::ListItem(1)).unwrap();
+    let file_a_rect = ui.hitmap.region_of(super::HitTarget::ListItem(2)).unwrap();
+    let file_b_rect = ui.hitmap.region_of(super::HitTarget::ListItem(3)).unwrap();
+
+    // Locate EngDocs (d2) sidebar row
+    let nav_rows = super::build_nav_rows(&app, &ui);
+    let d2_nav_idx = nav_rows
+        .iter()
+        .position(
+            |r| matches!(r, super::NavRow::SharePointLibrary { drive_id, .. } if drive_id == "d2"),
+        )
+        .expect("d2 library row in nav");
+    let d2_nav_rect = ui
+        .hitmap
+        .region_of(super::HitTarget::NavRow(d2_nav_idx))
+        .expect("d2 NavRow rect");
+
+    // 1. Self-drop on folder Alpha -> invalid "Same folder"
+    super::dispatch(
+        super::Action::Click {
+            column: fld_a_rect.x + 2,
+            row: fld_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: fld_a_rect.x + 6,
+            row: fld_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    let self_fb = ui.item_drag.active_feedback().expect("self feedback");
+    assert!(!self_fb.valid);
+    assert_eq!(self_fb.label, "Same folder");
+
+    // 2. Non-folder drop (Alpha -> notes.txt) -> invalid "Not a folder"
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: file_a_rect.x + 2,
+            row: file_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    let non_fld_fb = ui.item_drag.active_feedback().expect("non-folder feedback");
+    assert!(!non_fld_fb.valid);
+    assert_eq!(non_fld_fb.label, "Not a folder");
+
+    // 3. Cross-drive folder drop (Alpha in d1 -> BetaRemote in d2) -> invalid "Different drive"
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: fld_remote_rect.x + 2,
+            row: fld_remote_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    let remote_fb = ui
+        .item_drag
+        .active_feedback()
+        .expect("cross-drive feedback");
+    assert!(!remote_fb.valid);
+    assert_eq!(remote_fb.label, "Different drive");
+
+    // 4. Cross-drive sidebar library drop (Alpha in d1 -> EngDocs in d2) -> invalid "Different drive"
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: d2_nav_rect.x + 2,
+            row: d2_nav_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    let nav_fb = ui
+        .item_drag
+        .active_feedback()
+        .expect("cross-drive nav feedback");
+    assert!(!nav_fb.valid);
+    assert_eq!(nav_fb.label, "Different drive");
+
+    // Release over invalid target -> cancels cleanly without mutating items
+    let before_count = app.current_items.len();
+    super::dispatch(
+        super::Action::MouseUp {
+            column: d2_nav_rect.x + 2,
+            row: d2_nav_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_idle());
+    assert_eq!(app.current_items.len(), before_count);
+
+    // 5. Esc cancels active drag cleanly without unzooming or moving item
+    ui.zoomed_pane = Some(super::Focus::List);
+    super::dispatch(
+        super::Action::Click {
+            column: file_a_rect.x + 2,
+            row: file_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: fld_a_rect.x + 2,
+            row: fld_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_active());
+    super::dispatch(super::Action::CloseOverlay, &mut app, &mut ui);
+    assert!(ui.item_drag.is_idle());
+    assert_eq!(
+        ui.zoomed_pane,
+        Some(super::Focus::List),
+        "Esc cancelling drag must not unzoom"
+    );
+    // Releasing after Esc cancel is a no-op
+    super::dispatch(
+        super::Action::MouseUp {
+            column: fld_a_rect.x + 2,
+            row: fld_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert_eq!(app.current_items.len(), before_count);
+    ui.zoomed_pane = None;
+
+    // 6. Right-click cancels active drag without opening context menu
+    super::dispatch(
+        super::Action::Click {
+            column: file_a_rect.x + 2,
+            row: file_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: fld_a_rect.x + 2,
+            row: fld_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_active());
+    super::dispatch(
+        super::Action::OpenContextMenuAt {
+            column: fld_a_rect.x + 2,
+            row: fld_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_idle());
+    assert!(ui.overlays.is_empty());
+
+    // 6b. Opening an overlay cancels active drag
+    super::dispatch(
+        super::Action::Click {
+            column: file_a_rect.x + 2,
+            row: file_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: fld_a_rect.x + 2,
+            row: fld_a_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_active());
+    ui.push_overlay(super::Overlay::help());
+    assert!(ui.item_drag.is_idle());
+    ui.pop_overlay();
+
+    // 6c. Same-drive sidebar OneDriveMyFiles drop when inside a subfolder is VALID
+    app.folder_stack = vec![("fld-a".into(), "Alpha".into())];
+    term.draw(|f| {
+        crate::ui::draw(f, &mut app, &mut ui);
+    })
+    .unwrap();
+    let my_files_idx = super::build_nav_rows(&app, &ui)
+        .iter()
+        .position(|r| matches!(r, super::NavRow::OneDriveMyFiles))
+        .expect("OneDriveMyFiles row");
+    let my_files_rect = ui
+        .hitmap
+        .region_of(super::HitTarget::NavRow(my_files_idx))
+        .expect("OneDriveMyFiles rect");
+    let file_a_rect2 = ui.hitmap.region_of(super::HitTarget::ListItem(2)).unwrap();
+    super::dispatch(
+        super::Action::Click {
+            column: file_a_rect2.x + 2,
+            row: file_a_rect2.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: my_files_rect.x + 2,
+            row: my_files_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    let my_files_fb = ui
+        .item_drag
+        .active_feedback()
+        .expect("same-drive sidebar feedback");
+    assert!(my_files_fb.valid);
+    assert_eq!(my_files_fb.position.target().dest_parent_id, "root");
+    assert_eq!(my_files_fb.position.target().drive_id, "d1");
+    ui.item_drag.cancel();
+    app.folder_stack.clear();
+
+    // 7. Alt+Drag on ListItem still uses DragSelectionState (NOT item_drag)
+    super::dispatch(
+        super::Action::AltClick {
+            column: file_b_rect.x + 1,
+            row: file_b_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_idle());
+    assert!(ui.drag_selection.is_pending());
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: file_b_rect.x + 10,
+            row: file_b_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.drag_selection.is_active());
+    super::dispatch(
+        super::Action::MouseUp {
+            column: file_b_rect.x + 10,
+            row: file_b_rect.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(!ui.drag_selection.is_active());
+
+    // 8. Inspector pane text selection remains completely unaffected
+    term.draw(|f| {
+        crate::ui::draw(f, &mut app, &mut ui);
+    })
+    .unwrap();
+    let insp = ui.inspector_body_area;
+    assert!(insp.width > 10 && insp.height > 2);
+    super::dispatch(
+        super::Action::Click {
+            column: insp.x + 1,
+            row: insp.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_idle());
+    assert!(ui.drag_selection.is_pending());
+    super::dispatch(
+        super::Action::MouseDrag {
+            column: insp.x + 12,
+            row: insp.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.drag_selection.is_active());
+    term.draw(|f| {
+        crate::ui::draw(f, &mut app, &mut ui);
+    })
+    .unwrap();
+    ui.pending_osc52 = None;
+    super::dispatch(
+        super::Action::MouseUp {
+            column: insp.x + 12,
+            row: insp.y,
+        },
+        &mut app,
+        &mut ui,
+    );
+    assert!(!ui.drag_selection.is_active());
+    assert!(ui.pending_osc52.is_some());
+}

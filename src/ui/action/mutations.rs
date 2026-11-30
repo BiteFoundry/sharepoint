@@ -46,6 +46,21 @@ pub(super) fn try_dispatch(
             item_id,
             new_name,
         } => handle_rename_item(drive_id, item_id, new_name, app),
+        Action::MoveItem {
+            drive_id,
+            item_id,
+            item_name,
+            dest_parent_id,
+            dest_label,
+        } => handle_move_item(
+            drive_id,
+            item_id,
+            item_name,
+            dest_parent_id,
+            dest_label,
+            app,
+            ui,
+        ),
         Action::ConfirmDeleteSelected => handle_confirm_delete_selected(app, ui),
         Action::ExecuteDelete {
             drive_id,
@@ -264,6 +279,78 @@ fn handle_rename_item(drive_id: String, item_id: String, new_name: String, app: 
             Err(err) => {
                 let _ = tx.send(UiMsg::TaskError {
                     label: "Rename".into(),
+                    error: format!("{err:#}"),
+                });
+            }
+        }
+    });
+}
+
+fn handle_move_item(
+    drive_id: String,
+    item_id: String,
+    item_name: String,
+    dest_parent_id: String,
+    dest_label: String,
+    app: &mut AppState,
+    ui: &mut UiState,
+) {
+    let original_item = app
+        .current_items
+        .iter()
+        .find(|it| {
+            (it.effective_drive_id() == drive_id && it.effective_item_id() == item_id)
+                || (it.drive_id == drive_id && it.id == item_id)
+        })
+        .cloned();
+    let (source_drive_id, source_parent_id) = app
+        .active_folder_target()
+        .unwrap_or_else(|| (drive_id.clone(), None));
+
+    // Optimistically remove the moved item from the active listing.
+    if let Some(ref orig) = original_item {
+        if app.active_selected_id.as_deref() == Some(orig.id.as_str()) {
+            app.clear_inspector_preview(ui);
+        }
+        app.current_items.retain(|it| it.id != orig.id);
+        app.reconcile_selection_after_items_update(ui);
+        app.refresh_open_overlays_for_items(ui);
+        app.ensure_inspector_loaded(ui);
+    }
+
+    ui.toast(
+        format!("Moving '{item_name}' -> '{dest_label}'..."),
+        ToastKind::Info,
+    );
+
+    let graph = app.graph.clone();
+    let storage = app.storage.clone();
+    let tx = app.ui_tx.clone();
+    tokio::spawn(async move {
+        match rename_or_move_item_cached(
+            &graph,
+            &storage,
+            &drive_id,
+            &item_id,
+            original_item.as_ref(),
+            None,
+            Some(&dest_parent_id),
+        )
+        .await
+        {
+            Ok(updated) => {
+                let _ = tx.send(UiMsg::ItemMoved {
+                    item: updated,
+                    dest_label,
+                });
+            }
+            Err(err) => {
+                let _ = tx.send(UiMsg::ItemMoveFailed {
+                    item_name,
+                    dest_label,
+                    original_item,
+                    source_drive_id,
+                    source_parent_id,
                     error: format!("{err:#}"),
                 });
             }

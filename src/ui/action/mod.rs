@@ -1,5 +1,6 @@
 //! Central `Action` enum and `dispatch(action, app, ui) -> bool` router.
 
+mod drag_drop;
 mod mouse;
 mod mutations;
 mod navigation;
@@ -122,6 +123,13 @@ pub enum Action {
         item_id: String,
         new_name: String,
     },
+    MoveItem {
+        drive_id: String,
+        item_id: String,
+        item_name: String,
+        dest_parent_id: String,
+        dest_label: String,
+    },
     ConfirmDeleteSelected,
     ExecuteDelete {
         drive_id: String,
@@ -183,6 +191,10 @@ pub enum Action {
         column: u16,
         row: u16,
     },
+    AltClick {
+        column: u16,
+        row: u16,
+    },
     MouseDrag {
         column: u16,
         row: u16,
@@ -218,6 +230,10 @@ pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
         return mouse::handle_click(column, row, app, ui);
     }
 
+    if let Action::AltClick { column, row } = action {
+        return mouse::handle_alt_click(column, row, app, ui);
+    }
+
     if let Action::MouseDrag { column, row } = action {
         return mouse::handle_drag(column, row, app, ui);
     }
@@ -231,7 +247,16 @@ pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
         return false;
     }
 
+    if matches!(action, Action::CloseOverlay) && ui.item_drag.cancel() {
+        return false;
+    }
+
     if let Action::OpenContextMenuAt { column, row } = action {
+        if ui.item_drag.is_active() {
+            ui.item_drag.cancel();
+            return false;
+        }
+        ui.item_drag.cancel();
         if !ui.overlays.is_empty() {
             if matches!(ui.overlays.last(), Some(Overlay::ContextMenu(_))) {
                 ui.pop_overlay();
