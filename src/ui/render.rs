@@ -10,7 +10,7 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use super::{
-    app::{AppState, NarrowPane, UiState},
+    app::{AppState, Focus, NarrowPane, UiState},
     chrome::truncate_width,
     drive_view,
     hitmap::{ButtonId, DividerId, HitMap, HitTarget},
@@ -51,10 +51,53 @@ pub struct LayoutPlan {
     pub status: Rect,
 }
 
-const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-
 pub fn compute_layout(area: Rect, show_nav_rail: bool, narrow_pane: NarrowPane) -> LayoutPlan {
     compute_layout_with_widths(area, show_nav_rail, narrow_pane, None, None)
+}
+
+pub fn compute_layout_with_zoom(
+    area: Rect,
+    show_nav_rail: bool,
+    narrow_pane: NarrowPane,
+    nav_width_override: Option<u16>,
+    list_width_override: Option<u16>,
+    zoomed_pane: Option<Focus>,
+) -> LayoutPlan {
+    let Some(zoom_target) = zoomed_pane else {
+        return compute_layout_with_widths(
+            area,
+            show_nav_rail,
+            narrow_pane,
+            nav_width_override,
+            list_width_override,
+        );
+    };
+    if area.width < 10 || area.height < 4 {
+        return LayoutPlan {
+            status: Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
+            ..Default::default()
+        };
+    }
+
+    let mode = layout_mode(area.width);
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(3), Constraint::Length(1)])
+        .split(area);
+    let body = rows[0];
+    let status = rows[1];
+
+    let zoom_inspector = zoom_target == Focus::Inspector;
+    LayoutPlan {
+        mode: Some(mode),
+        compact_bar: None,
+        nav: None,
+        nav_divider: None,
+        list: (!zoom_inspector).then_some(body),
+        list_divider: None,
+        inspector: zoom_inspector.then_some(body),
+        status,
+    }
 }
 
 pub fn compute_layout_with_widths(
@@ -218,12 +261,13 @@ pub fn draw(frame: &mut Frame, app: &mut AppState, ui: &mut UiState) -> Option<(
     };
     frame.render_widget(Paragraph::new("").style(base_bg), area);
 
-    let plan = compute_layout_with_widths(
+    let plan = compute_layout_with_zoom(
         area,
         ui.show_nav_rail,
         ui.narrow_pane,
         ui.nav_width_override,
         ui.list_width_override,
+        ui.zoomed_pane,
     );
     ui.nav_area = plan.nav.unwrap_or_default();
     ui.list_scroll.area = Rect::default();
@@ -261,6 +305,24 @@ pub fn draw(frame: &mut Frame, app: &mut AppState, ui: &mut UiState) -> Option<(
 
     draw_status_bar(frame, plan.status, app, ui, &mut hitmap);
     draw_toasts(frame, area, ui);
+
+    // Docked `which-key` leader popup when awaiting follow-up chord (`g`, `y`).
+    if ui.overlays.is_empty() {
+        if let Some(leader) = ui.leader {
+            let scope = super::action::SharePointActionScope::from_focus(ui.focus);
+            let title = super::action::leader_title(leader.leader);
+            let popup_area = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
+            let _ = bitefoundry_tui_chrome::render_which_key_for_leader(
+                frame.buffer_mut(),
+                popup_area,
+                &super::action::SHAREPOINT_ACTIONS,
+                leader.leader,
+                scope,
+                title,
+                &ui.theme.styles,
+            );
+        }
+    }
 
     let mut cursor_pos = None;
     let mut overlays = std::mem::take(&mut ui.overlays);
@@ -312,9 +374,10 @@ fn register_and_draw_divider(
             Style::default().fg(ui.theme.accent).bg(ui.theme.bg_canvas)
         };
         let buf = frame.buffer_mut();
+        let glyph = if ui.icons.is_ascii() { "|" } else { "│" };
         for y in div.top()..div.bottom() {
             if let Some(cell) = buf.cell_mut((div.x, y)) {
-                cell.set_symbol("│");
+                cell.set_symbol(glyph);
                 cell.set_style(style);
             }
         }
@@ -364,13 +427,13 @@ fn draw_status_bar(
         Style::default().bg(theme.bg_header).fg(theme.fg_secondary)
     };
     let spinner = if app.sync_busy || !ui.tasks.is_empty() {
-        let ch = SPINNER_FRAMES[ui.spinner_tick % SPINNER_FRAMES.len()];
+        let ch = ui.icons.spinner_frame(ui.spinner_tick);
         format!("{ch} ")
     } else {
         String::new()
     };
 
-    let pills: [(&str, ButtonId); 6] = [
+    let mut pills: Vec<(&str, ButtonId)> = vec![
         ("[/ Search]", ButtonId::Search),
         ("[Ctrl+P Palette]", ButtonId::CommandPalette),
         ("[Ctrl+F Upload]", ButtonId::UploadFile),
@@ -378,13 +441,27 @@ fn draw_status_bar(
         ("[Ctrl+, Prefs]", ButtonId::Settings),
         ("[? Help]", ButtonId::Help),
     ];
+    if ui.zoomed_pane.is_some() {
+        pills.push(("[z] Unzoom", ButtonId::ZoomToggle));
+    }
 
-    let left_prefix = format!(
-        " {} · {}{}  ",
-        app.persona.display_name(),
-        spinner,
-        app.sync_summary
-    );
+    let sep = if ui.icons.is_ascii() { " | " } else { " · " };
+    let left_prefix = if ui.zoomed_pane.is_some() {
+        format!(
+            " {}{sep}[{} ZOOM]{sep}{}{}  ",
+            app.persona.display_name(),
+            ui.icons.zoom,
+            spinner,
+            app.sync_summary
+        )
+    } else {
+        format!(
+            " {}{sep}{}{}  ",
+            app.persona.display_name(),
+            spinner,
+            app.sync_summary
+        )
+    };
 
     let mut chosen: Vec<(&str, ButtonId, u16)> = Vec::new();
     let mut right_w: u16 = 0;

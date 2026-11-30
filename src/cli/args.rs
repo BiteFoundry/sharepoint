@@ -50,6 +50,9 @@ pub struct Cli {
     /// tokyo-night, nord, dracula, warm-paper, or custom .toml theme name)
     #[arg(long, global = true, value_name = "NAME")]
     pub theme: Option<String>,
+    /// Use pure 7-bit ASCII glyphs instead of Unicode icons (also enabled by BITEFOUNDRY_ASCII=1 or TERM=dumb)
+    #[arg(long, global = true)]
+    pub no_nerd_fonts: bool,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -194,6 +197,12 @@ pub enum Command {
         /// Return every item field in JSON
         #[arg(long, requires = "json", conflicts_with = "compact")]
         full: bool,
+        /// Render styled ANSI terminal output using the TUI inspector renderer (respects NO_COLOR=1)
+        #[arg(short = 'p', long = "print", conflicts_with = "json")]
+        print: bool,
+        /// Pipe styled ANSI output through $PAGER (implies --print)
+        #[arg(long, conflicts_with = "json")]
+        pager: bool,
     },
     /// Print UTF-8 or BOM-marked UTF-16 text up to a byte cap
     Cat {
@@ -208,6 +217,12 @@ pub enum Command {
         max_bytes: usize,
         #[arg(long)]
         json: bool,
+        /// Render styled ANSI terminal output using the TUI preview renderer (respects NO_COLOR=1)
+        #[arg(short = 'p', long = "print", conflicts_with = "json")]
+        print: bool,
+        /// Pipe styled ANSI output through $PAGER (implies --print)
+        #[arg(long, conflicts_with = "json")]
+        pager: bool,
     },
     /// Download a file to local disk (returns structured metadata in --json mode)
     #[command(visible_alias = "dl")]
@@ -595,7 +610,11 @@ fn normalize_hyphen_option_arg(
     out
 }
 
-fn normalize_single_hyphen_positional(args: Vec<OsString>, value_flags: &[&str]) -> Vec<OsString> {
+fn normalize_single_hyphen_positional(
+    args: Vec<OsString>,
+    value_flags: &[&str],
+    known_short_flags: &[&str],
+) -> Vec<OsString> {
     let mut out = Vec::with_capacity(args.len() + 1);
     out.push(args[0].clone());
     out.push(args[1].clone());
@@ -630,6 +649,11 @@ fn normalize_single_hyphen_positional(args: Vec<OsString>, value_flags: &[&str])
             } else {
                 i += 1;
             }
+            continue;
+        }
+        if known_short_flags.contains(&text) {
+            out.push(token.clone());
+            i += 1;
             continue;
         }
         if text.starts_with('-') {
@@ -681,26 +705,32 @@ fn normalize_hyphen_text_args(args: Vec<OsString>) -> Vec<OsString> {
                 "--theme",
             ],
         ),
-        "mkdir" => {
-            normalize_single_hyphen_positional(args, &["--drive", "--site", "--parent", "--theme"])
-        }
+        "mkdir" => normalize_single_hyphen_positional(
+            args,
+            &["--drive", "--site", "--parent", "--theme"],
+            &[],
+        ),
         "search" => normalize_single_hyphen_positional(
             args,
             &["--drive", "--site", "--limit", "--top", "--theme"],
+            &[],
         ),
         "info" => normalize_single_hyphen_positional(
             args,
             &["--drive", "--site", "--versions-limit", "--theme"],
+            &["-p"],
         ),
         "cat" => normalize_single_hyphen_positional(
             args,
             &["--drive", "--site", "--max-bytes", "--theme"],
+            &["-p"],
         ),
         "download" | "dl" => normalize_single_hyphen_positional(
             args,
             &["--drive", "--site", "--dir", "--out", "--theme"],
+            &[],
         ),
-        "rm" => normalize_single_hyphen_positional(args, &["--drive", "--site", "--theme"]),
+        "rm" => normalize_single_hyphen_positional(args, &["--drive", "--site", "--theme"], &[]),
         _ => args,
     }
 }

@@ -9,28 +9,28 @@ expression: rendered
   ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
      ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
      ▸ Rel╭ Microsoft SharePoint & OneDrive TUI Help · ↑↓/Wheel Scroll · Esc Close ───────────────────[✕ Esc]╮:00Z
-  ▾ ★ Prod│ Navigation & Tree                                File Operations                                ▲│it)
-     ▸ Roa│  Tab / Shift+Tab     Switch Sidebar <-> Files     d                   Download selected file    █│
- ▾ ONEDRIV│<-> Inspector                                      Ctrl+F              Upload file (File Picker  █│ng/api-gat
-   ● My Fi│  j / k · ↑ / ↓       Move selection / scroll    with zoxide jump z)                             █│
-   ◷ Recen│inspector                                          Ctrl+V              Upload clipboard image as █│] (press
-   ⇄ Share│  Enter               Open folder / toggle site /PNG immediately                                 █│nks)
-          │inspect file                                       n                   Create new folder in      █│
-          │  → / l               Open folder · sidebar:     current directory                               █│19T16:35 ·
-          │expand site or section                             r                   Rename selected file or   █│
-          │  Backspace / ←       Parent folder (back to     folder                                          █│16T10:00 ·
-          │Shared / Recent at the top)                        x / Del             Delete selected item (with█│
-          │  ← / h (sidebar)     Collapse site or section / confirm)                                        █│
-          │go to parent row                                   s / o               Create & copy share link /█│──────────
-          │  Space / PgDn / PgUp Page the focused list or   open in browser                                 ║│
-          │inspector                                                                                        ║│· m Raw ·
-          │  S                   Cycle sort (Name / Modified Palette & Preferences                          ║│
-          │/ Size / Type)                                     Ctrl+P / Ctrl+K     Command Palette /         ║│
-          │  L                   Load 200 more items when a Omni-Switcher                                   ║│
-          │folder is cut short                                Ctrl+D              Toggle Cozy / Compact list║│ Spec:
-          │  Ctrl+B              Toggle left sidebar        density                                         ║│:
-          │  Ctrl+R / F5         Refresh current folder &     Ctrl+,              Settings (Theme, Image    ║│s://runb
-          │sites                                            Protocol, Notifications)                        ▼│ilover
+  ▾ ★ Prod│ Navigation & Go (g)                              Preview & Links                                ▲│it)
+     ▸ Roa│  Tab / Shift+Tab     Switch Sidebar / Files /     J                   Scroll preview down 3     █│
+ ▾ ONEDRIV│Inspector                                        lines                                           █│ng/api-gat
+   ● My Fi│  g s                 Go to Sites / Sidebar        K                   Scroll preview up 3 lines █│
+   ◷ Recen│  g f                 Go to Files list             Ctrl+D              Scroll preview half-page  █│] (press
+   ⇄ Share│  g p                 Go to Preview / Inspector  down                                            █│nks)
+          │  g g                 Jump to top                  Ctrl+U              Scroll preview half-page  █│
+          │  G                   Jump to bottom             up                                              █│19T16:35 ·
+          │  Backspace / ←       Parent folder (or back from  v / Alt+v           HD Image / Interactive    █│
+          │inspector)                                       HTML Preview                                    █│16T10:00 ·
+          │  S                   Cycle Sort Mode (Name /      o                   Serve Selected HTML       █│
+          │Modified / Size / Type)                          Locally in Browser                              █│
+          │  L                   Load More Items in This      m                   Toggle Markdown/HTML      █│──────────
+          │Folder                                           Rendered Preview                                █│
+          │                                                   u                   Extract Links from File   ║│· m Raw ·
+          │ File Operations & Yank (y)                        h                   Toggle Inline Link URLs   ║│
+          │  y l                 Copy Share / Web URL       (href)                                          ║│
+          │  y p                 Copy File path               p                   Pin / Unpin current folder║│
+          │  y i                 Copy Item ID               or site                                         ║│ Spec:
+          │  y y                 Copy path or link            /                   Search Files (FTS5 +      ║│:
+          │  d                   Download Selected File     Graph)                                          ║│s://runb
+          │  Ctrl+F              Upload File (File Picker +   . / Right-click     Open Context Menu         ▼│ilover
           ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                   ▎ Summary
 

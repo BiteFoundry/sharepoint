@@ -17,18 +17,18 @@ expression: rendered
    ⇄ Shared with Me    │ Library: Acme Engineering / Release Artifacts              SharePoint  │URL, u for Links)
                        │ Library: Product Hub / Roadmap Specs                       SharePoint  │
                        │ Check for Updates                                                      │iB · 2026-11-19T16:35 ·
+                       │ Command Palette / Omni-Switcher                       Ctrl+P / Ctrl+K  │
+                       │ Copy File path                                               y p       │iB · 2026-11-16T10:00 ·
+                       │ Copy Item ID                                                 y i       │
+                       │ Copy Share / Web URL                                         y l       │
+                       │ Copy path or link                                            y y       │───────────────────────
                        │ Create & Copy Share Link                                     s         │
-                       │ Cycle Color Theme                                                      │iB · 2026-11-16T10:00 ·
-                       │ Cycle Image Protocol                                                   │
-                       │ Cycle Sort Mode (Name / Modified / Size / Type)              S         │
-                       │ Delete Selected Item                                         x / Del   │───────────────────────
-                       │ Download Selected File                                       d         │
-                       │ Extract Links from File                                      u         │ew (Rendered · m Raw ·
-                       │ Go to OneDrive: My Files                                               │f OFF):
-                       │ Go to OneDrive: Recent                                                 │2 RFC
-                       │ Go to OneDrive: Shared with Me                                         │
-                       │ HD Image / Interactive HTML Preview                         v / Alt+v  │ Architecture Spec:
-                       │ Keyboard Shortcuts Help                                      ?         │t ↗ Telemetry:
+                       │ Cycle Color Theme                                                      │ew (Rendered · m Raw ·
+                       │ Cycle Image Protocol                                                   │f OFF):
+                       │ Cycle Sort Mode (Name / Modified / Size / Type)              S         │2 RFC
+                       │ Delete Selected Item (Shift+Y confirm)                       x / Del   │
+                       │ Download Selected File                                       d         │ Architecture Spec:
+                       │ Extract Links from File                                      u         │t ↗ Telemetry:
                        ╰────────────────────────────────────────────────────────────────────────╯Runbook: https://runb
                                                                                   ooks.acme.example/gateway-failover
 

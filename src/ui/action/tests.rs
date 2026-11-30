@@ -1180,7 +1180,7 @@ async fn right_opens_list_folder_and_left_collapses_or_climbs_in_nav() {
     let (mut app, mut ui, _ui_rx, _nudge_rx) = build_nav_test_env(None);
 
     // --- List: Right opens the selected folder, Left goes back up.
-    app.active_source = ActiveViewSource::Drive {
+    app.active_source = super::ActiveViewSource::Drive {
         drive_id: "d1".into(),
         label: "Docs".into(),
     };
@@ -1987,4 +1987,490 @@ async fn pane_divider_drag_resizes_and_clamps_sidebar_and_scrollbar_drag_scrolls
     assert!(ui.mouse_capture_dirty);
     super::dispatch(super::Action::ToggleMouseCapture, &mut app, &mut ui);
     assert!(ui.hover.capture_enabled);
+}
+
+#[tokio::test]
+async fn wave_s2_pane_zoom_korean_ime_esc_and_status_indicator() {
+    use ratatui::{
+        backend::TestBackend,
+        crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+        Terminal,
+    };
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.current_items = vec![crate::models::DriveItem {
+        id: "f1".into(),
+        drive_id: "d1".into(),
+        name: "spec.md".into(),
+        size: 120,
+        mime_type: Some("text/markdown".into()),
+        ..Default::default()
+    }];
+    app.active_selected_id = Some("f1".into());
+    ui.list_scroll.selected_idx = Some(0);
+    ui.focus = super::Focus::Inspector;
+
+    // 'z' zooms the active Inspector pane
+    let z_act = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(z_act, Some(super::Action::ToggleZoom));
+    super::dispatch(z_act.unwrap(), &mut app, &mut ui);
+    assert_eq!(ui.zoomed_pane, Some(super::Focus::Inspector));
+
+    // Render zoomed frame -> shows ZOOM indicator & [z] Unzoom pill + hitmap target
+    let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    term.draw(|f| {
+        crate::ui::draw(f, &mut app, &mut ui);
+    })
+    .unwrap();
+    let text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(
+        text.contains("ZOOM"),
+        "zoomed frame must show ZOOM:\n{text}"
+    );
+    assert!(
+        text.contains("[z] Unzoom"),
+        "zoomed frame must show [z] Unzoom:\n{text}"
+    );
+    assert!(ui
+        .hitmap
+        .region_of(super::HitTarget::Button(super::ButtonId::ZoomToggle))
+        .is_some());
+
+    // Esc exits zoom cleanly without touching overlays
+    let esc_act = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(esc_act, Some(super::Action::CloseOverlay));
+    super::dispatch(esc_act.unwrap(), &mut app, &mut ui);
+    assert_eq!(ui.zoomed_pane, None);
+
+    // Korean 'ㅋ' toggles zoom on List pane; Korean Shift+'ㅋ' unzooms
+    ui.focus = super::Focus::List;
+    let ko_z = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅋ'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(ko_z, Some(super::Action::ToggleZoom));
+    super::dispatch(ko_z.unwrap(), &mut app, &mut ui);
+    assert_eq!(ui.zoomed_pane, Some(super::Focus::List));
+
+    let ko_shift_z = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅋ'), KeyModifiers::SHIFT),
+        &mut ui,
+    );
+    assert_eq!(ko_shift_z, Some(super::Action::ToggleZoom));
+    super::dispatch(ko_shift_z.unwrap(), &mut app, &mut ui);
+    assert_eq!(ui.zoomed_pane, None);
+
+    // While typing in Search overlay, 'z' inserts text instead of zooming!
+    super::dispatch(super::Action::OpenSearch, &mut app, &mut ui);
+    let in_search = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(in_search, Some(super::Action::Input('z')));
+    assert_eq!(ui.zoomed_pane, None);
+}
+
+#[tokio::test]
+async fn wave_s2_list_focus_preview_scroll_and_korean_ime() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::layout::Rect;
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    ui.inspector_scroll.area = Rect::new(60, 0, 60, 22); // body_height = 20, half = 10
+    ui.inspector_scroll.total_lines = 100;
+    ui.inspector_scroll.offset = 0;
+
+    for focus in [super::Focus::Nav, super::Focus::List] {
+        ui.focus = focus;
+        ui.inspector_scroll.offset = 0;
+
+        // Shift+J -> +3 lines without moving focus
+        let j_dn = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT),
+            &mut ui,
+        );
+        assert_eq!(j_dn, Some(super::Action::PreviewScrollDown));
+        super::dispatch(j_dn.unwrap(), &mut app, &mut ui);
+        assert_eq!(ui.focus, focus);
+        assert_eq!(ui.inspector_scroll.offset, 3);
+
+        // Korean Shift+ㅓ -> +3 lines
+        let ko_j = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char('ㅓ'), KeyModifiers::SHIFT),
+            &mut ui,
+        );
+        assert_eq!(ko_j, Some(super::Action::PreviewScrollDown));
+        super::dispatch(ko_j.unwrap(), &mut app, &mut ui);
+        assert_eq!(ui.focus, focus);
+        assert_eq!(ui.inspector_scroll.offset, 6);
+
+        // Shift+K and Korean Shift+ㅏ -> -3 lines each
+        let k_up = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT),
+            &mut ui,
+        );
+        assert_eq!(k_up, Some(super::Action::PreviewScrollUp));
+        super::dispatch(k_up.unwrap(), &mut app, &mut ui);
+        assert_eq!(ui.inspector_scroll.offset, 3);
+
+        let ko_k = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char('ㅏ'), KeyModifiers::SHIFT),
+            &mut ui,
+        );
+        assert_eq!(ko_k, Some(super::Action::PreviewScrollUp));
+        super::dispatch(ko_k.unwrap(), &mut app, &mut ui);
+        assert_eq!(ui.inspector_scroll.offset, 0);
+
+        // Ctrl+D and Korean Ctrl+ㅇ -> +10 (half page)
+        let ctrl_d = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+            &mut ui,
+        );
+        assert_eq!(ctrl_d, Some(super::Action::PreviewScrollHalfPageDown));
+        super::dispatch(ctrl_d.unwrap(), &mut app, &mut ui);
+        assert_eq!(ui.focus, focus);
+        assert_eq!(ui.inspector_scroll.offset, 10);
+
+        let ko_ctrl_d = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char('ㅇ'), KeyModifiers::CONTROL),
+            &mut ui,
+        );
+        assert_eq!(ko_ctrl_d, Some(super::Action::PreviewScrollHalfPageDown));
+        super::dispatch(ko_ctrl_d.unwrap(), &mut app, &mut ui);
+        assert_eq!(ui.inspector_scroll.offset, 20);
+
+        // Ctrl+U and Korean Ctrl+ㅕ -> -10 (half page)
+        let ctrl_u = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            &mut ui,
+        );
+        assert_eq!(ctrl_u, Some(super::Action::PreviewScrollHalfPageUp));
+        super::dispatch(ctrl_u.unwrap(), &mut app, &mut ui);
+        assert_eq!(ui.inspector_scroll.offset, 10);
+
+        let ko_ctrl_u = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char('ㅕ'), KeyModifiers::CONTROL),
+            &mut ui,
+        );
+        assert_eq!(ko_ctrl_u, Some(super::Action::PreviewScrollHalfPageUp));
+        super::dispatch(ko_ctrl_u.unwrap(), &mut app, &mut ui);
+        assert_eq!(ui.focus, focus);
+        assert_eq!(ui.inspector_scroll.offset, 0);
+    }
+}
+
+#[tokio::test]
+async fn wave_s2_which_key_leaders_g_and_y_with_korean_ime_and_popup() {
+    use ratatui::{
+        backend::TestBackend,
+        crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+        Terminal,
+    };
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.current_items = vec![
+        crate::models::DriveItem {
+            id: "item-1".into(),
+            drive_id: "drv-1".into(),
+            parent_path: "/Docs".into(),
+            name: "alpha.md".into(),
+            web_url: Some("https://contoso.example/alpha.md".into()),
+            ..Default::default()
+        },
+        crate::models::DriveItem {
+            id: "item-2".into(),
+            drive_id: "drv-1".into(),
+            parent_path: "/Docs".into(),
+            name: "beta.md".into(),
+            web_url: Some("https://contoso.example/beta.md".into()),
+            ..Default::default()
+        },
+    ];
+    app.active_selected_id = Some("item-1".into());
+    ui.list_scroll.selected_idx = Some(0);
+    ui.focus = super::Focus::List;
+
+    // Press 'g' -> opens leader popup and renders which-key card
+    let g = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(g, Some(super::Action::BeginLeader('g')));
+    super::dispatch(g.unwrap(), &mut app, &mut ui);
+    assert_eq!(ui.leader.map(|l| l.leader), Some('g'));
+
+    let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    term.draw(|f| {
+        crate::ui::draw(f, &mut app, &mut ui);
+    })
+    .unwrap();
+    let popup_text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(popup_text.contains("g · Go"), "popup:\n{popup_text}");
+    assert!(
+        popup_text.contains("Go to Sites / Sidebar"),
+        "popup:\n{popup_text}"
+    );
+    assert!(popup_text.contains("[Esc] Cancel"), "popup:\n{popup_text}");
+
+    // Chord 's' -> focuses Nav sidebar and clears leader
+    let s = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(s, Some(super::Action::LeaderChord('s')));
+    super::dispatch(s.unwrap(), &mut app, &mut ui);
+    assert_eq!(ui.focus, super::Focus::Nav);
+    assert!(ui.leader.is_none());
+
+    // Korean 'ㅎ' + 'ㅔ' -> gp -> focuses Inspector
+    let ko_g = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅎ'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    super::dispatch(ko_g.unwrap(), &mut app, &mut ui);
+    let ko_p = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅔ'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(ko_p, Some(super::Action::LeaderChord('p')));
+    super::dispatch(ko_p.unwrap(), &mut app, &mut ui);
+    assert_eq!(ui.focus, super::Focus::Inspector);
+
+    // gf -> back to Files list, G -> bottom, gg -> top
+    for ch in ['g', 'f'] {
+        let a = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &mut ui,
+        );
+        super::dispatch(a.unwrap(), &mut app, &mut ui);
+    }
+    assert_eq!(ui.focus, super::Focus::List);
+
+    let shift_g = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT),
+        &mut ui,
+    );
+    assert_eq!(shift_g, Some(super::Action::ScrollBottom));
+    super::dispatch(shift_g.unwrap(), &mut app, &mut ui);
+    assert_eq!(ui.list_scroll.selected_idx, Some(1));
+
+    for ch in ['g', 'g'] {
+        let a = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &mut ui,
+        );
+        super::dispatch(a.unwrap(), &mut app, &mut ui);
+    }
+    assert_eq!(ui.list_scroll.selected_idx, Some(0));
+
+    // Yank leader 'y' chords: yl (URL), yp (Path), yi (ID), yy (Quick)
+    for (chord, expected_substr) in [
+        ('l', "https://contoso.example/alpha.md"),
+        ('p', "/Docs/alpha.md"),
+        ('i', "item-1"),
+        ('y', "https://contoso.example/alpha.md"),
+    ] {
+        ui.pending_osc52 = None;
+        let y_start = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+            &mut ui,
+        );
+        super::dispatch(y_start.unwrap(), &mut app, &mut ui);
+        assert_eq!(ui.leader.map(|l| l.leader), Some('y'));
+
+        let y_chord = crate::ui::event::resolve_key_with_leader(
+            KeyEvent::new(KeyCode::Char(chord), KeyModifiers::NONE),
+            &mut ui,
+        );
+        super::dispatch(y_chord.unwrap(), &mut app, &mut ui);
+        assert!(ui.leader.is_none());
+        assert!(
+            ui.pending_osc52.is_some(),
+            "y{chord} should emit OSC 52 clipboard sequence"
+        );
+        let toast_msg = ui.toasts.latest().map(|t| t.message.as_str()).unwrap_or("");
+        assert!(
+            toast_msg.contains(expected_substr),
+            "y{chord} toast '{toast_msg}' should contain '{expected_substr}'"
+        );
+    }
+
+    // Esc cancels active leader cleanly without unzooming
+    ui.zoomed_pane = Some(super::Focus::List);
+    super::dispatch(super::Action::BeginLeader('g'), &mut app, &mut ui);
+    let cancel = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(cancel, Some(super::Action::CancelLeader));
+    super::dispatch(cancel.unwrap(), &mut app, &mut ui);
+    assert!(ui.leader.is_none());
+    assert_eq!(ui.zoomed_pane, Some(super::Focus::List));
+}
+
+#[tokio::test]
+async fn wave_s2_destructive_delete_and_overwrite_confirms_require_shift_y() {
+    use bitefoundry_tui_chrome::ConfirmFriction;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    app.active_source = super::ActiveViewSource::Drive {
+        drive_id: "d1".into(),
+        label: "Docs".into(),
+    };
+    app.current_items = vec![crate::models::DriveItem {
+        id: "f1".into(),
+        drive_id: "d1".into(),
+        parent_path: "/Docs".into(),
+        name: "budget.xlsx".into(),
+        size: 4096,
+        ..Default::default()
+    }];
+    app.active_selected_id = Some("f1".into());
+    ui.list_scroll.selected_idx = Some(0);
+
+    // 1. Delete item opens DestructiveUppercaseY confirm with structured blast_radius
+    super::dispatch(super::Action::ConfirmDeleteSelected, &mut app, &mut ui);
+    match ui.overlays.last() {
+        Some(super::Overlay::Confirm(dlg)) => {
+            assert_eq!(dlg.spec.friction, ConfirmFriction::DestructiveUppercaseY);
+            assert!(dlg.spec.blast_radius.len() >= 3);
+        }
+        other => panic!("expected destructive confirm overlay, got {other:?}"),
+    }
+
+    // Enter, lowercase 'y', and unshifted Korean 'ㅛ' are IGNORED (modal stays open!)
+    for ev in [
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::Char('ㅛ'), KeyModifiers::NONE),
+    ] {
+        let act = crate::ui::event::resolve_key_with_leader(ev, &mut ui).unwrap();
+        super::dispatch(act, &mut app, &mut ui);
+        assert!(
+            matches!(ui.overlays.last(), Some(super::Overlay::Confirm(_))),
+            "key {ev:?} must NOT close/confirm destructive delete"
+        );
+    }
+
+    // Esc cancels cleanly
+    let esc = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        &mut ui,
+    )
+    .unwrap();
+    super::dispatch(esc, &mut app, &mut ui);
+    assert!(ui.overlays.is_empty());
+
+    // 2. Overwrite remote file opens DestructiveUppercaseY confirm
+    let local_overwrite = std::path::PathBuf::from("/tmp/budget.xlsx");
+    super::dispatch(
+        super::Action::UploadLocalFile(local_overwrite),
+        &mut app,
+        &mut ui,
+    );
+    match ui.overlays.last() {
+        Some(super::Overlay::Confirm(dlg)) => {
+            assert_eq!(dlg.spec.friction, ConfirmFriction::DestructiveUppercaseY);
+            assert_eq!(dlg.spec.title, "Overwrite Remote File");
+            assert!(dlg
+                .spec
+                .blast_radius
+                .iter()
+                .any(|(k, v)| k == "File" && v == "budget.xlsx"));
+        }
+        other => panic!("expected overwrite confirm overlay, got {other:?}"),
+    }
+
+    // Korean Shift+ㅛ confirms and closes the modal!
+    let ko_shift_y = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅛ'), KeyModifiers::SHIFT),
+        &mut ui,
+    )
+    .unwrap();
+    assert_eq!(ko_shift_y, super::Action::Input('Y'));
+    super::dispatch(ko_shift_y, &mut app, &mut ui);
+    assert!(ui.overlays.is_empty());
+
+    // 3. Safe local QuitConfirm stays Standard friction
+    super::dispatch(super::Action::QuitConfirm, &mut app, &mut ui);
+    match ui.overlays.last() {
+        Some(super::Overlay::Confirm(dlg)) => {
+            assert_eq!(dlg.spec.friction, ConfirmFriction::Standard);
+        }
+        other => panic!("expected standard quit confirm, got {other:?}"),
+    }
+    let enter = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &mut ui,
+    )
+    .unwrap();
+    assert!(super::dispatch(enter, &mut app, &mut ui));
+}
+
+#[tokio::test]
+async fn wave_s2_color_tiers_and_ascii_icons_render_matrix() {
+    use bitefoundry_tui_chrome::{IconSet, ASCII_ICONS};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let tiers = [
+        crate::ui::theme::Theme::midnight_dark(),
+        crate::ui::theme::Theme::ansi256(),
+        crate::ui::theme::Theme::ansi16(),
+        crate::ui::theme::Theme::no_color(),
+    ];
+
+    for (idx, theme) in tiers.into_iter().enumerate() {
+        let (mut app, mut ui, _rx) = build_action_test_env();
+        ui.theme = theme;
+        ui.icons = IconSet::resolve_with_env(true, None, None);
+        assert_eq!(ui.icons, ASCII_ICONS);
+        assert!(ui.icons.is_ascii());
+
+        app.sync_busy = true;
+        app.current_items = vec![crate::models::DriveItem {
+            id: "f1".into(),
+            drive_id: "d1".into(),
+            name: "README.md".into(),
+            size: 512,
+            ..Default::default()
+        }];
+        app.active_selected_id = Some("f1".into());
+        ui.list_scroll.selected_idx = Some(0);
+
+        let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        term.draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+        let rendered: String = term
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            rendered.is_ascii(),
+            "ASCII_ICONS frame for tier {idx} contained non-ASCII chars:\n{rendered}"
+        );
+    }
 }

@@ -693,3 +693,159 @@ async fn build_tree_descends_shortcuts_with_effective_ids_and_marks_depth_cut_fo
 
     server.abort();
 }
+
+#[test]
+fn wave_s2_parses_print_pager_and_no_nerd_fonts_flags_cleanly() {
+    let base = parse_cli_from(["sharepoint", "--no-nerd-fonts"], "sharepoint").unwrap();
+    assert!(base.no_nerd_fonts);
+    assert!(base.command.is_none());
+
+    let cat_short =
+        parse_cli_from(["sharepoint", "cat", "-p", "/Docs/spec.md"], "sharepoint").unwrap();
+    assert!(!cat_short.no_nerd_fonts);
+    assert!(matches!(
+        cat_short.command,
+        Some(Command::Cat {
+            ref item_or_path,
+            print: true,
+            pager: false,
+            ..
+        }) if item_or_path == "/Docs/spec.md"
+    ));
+
+    // Short -p combined with a hyphen-prefixed filename still parses cleanly
+    let cat_hyphen =
+        parse_cli_from(["sharepoint", "cat", "-p", "-report.md"], "sharepoint").unwrap();
+    assert!(matches!(
+        cat_hyphen.command,
+        Some(Command::Cat {
+            ref item_or_path,
+            print: true,
+            ..
+        }) if item_or_path == "-report.md"
+    ));
+
+    let info_pager = parse_cli_from(
+        [
+            "sharepoint",
+            "--no-nerd-fonts",
+            "info",
+            "/Docs/spec.md",
+            "--print",
+            "--pager",
+        ],
+        "sharepoint",
+    )
+    .unwrap();
+    assert!(info_pager.no_nerd_fonts);
+    assert!(matches!(
+        info_pager.command,
+        Some(Command::Info {
+            ref item_or_path,
+            print: true,
+            pager: true,
+            ..
+        }) if item_or_path == "/Docs/spec.md"
+    ));
+
+    // --print and --pager conflict with --json
+    assert!(parse_cli_from(["sharepoint", "cat", "a.md", "-p", "--json"], "sharepoint").is_err());
+    assert!(parse_cli_from(
+        ["sharepoint", "info", "a.md", "--pager", "--json"],
+        "sharepoint"
+    )
+    .is_err());
+}
+
+#[test]
+fn wave_s2_ansi_print_emits_truecolor_sgr_and_zero_esc_for_no_color() {
+    use bitefoundry_theme::TerminalColorTier;
+    use bitefoundry_tui_chrome::{ASCII_ICONS, UNICODE_ICONS};
+
+    let item = crate::models::DriveItem {
+        id: "item-42".into(),
+        drive_id: "drv-1".into(),
+        parent_path: "/Docs".into(),
+        name: "roadmap.md".into(),
+        size: 128,
+        mime_type: Some("text/markdown".into()),
+        last_modified_at: Some("2026-11-20T12:00:00Z".into()),
+        last_modified_by: Some("Alex Chen".into()),
+        web_url: Some("https://contoso.example/roadmap.md".into()),
+        ..Default::default()
+    };
+    let md = "# Q4 Roadmap\n\n- Ship Wave S2\n";
+
+    let tc_theme = crate::ui::theme::Theme::midnight_dark();
+    let nc_theme = crate::ui::theme::Theme::no_color();
+
+    let cat_tc = format::format_cat_ansi(
+        &item,
+        md,
+        &tc_theme,
+        UNICODE_ICONS,
+        TerminalColorTier::TrueColor,
+        80,
+    );
+    assert!(
+        cat_tc.contains('\x1b'),
+        "TrueColor cat -p should emit ANSI SGR"
+    );
+    assert!(cat_tc.contains("roadmap.md"));
+    assert!(cat_tc.contains("Q4 Roadmap"));
+
+    let cat_nc = format::format_cat_ansi(
+        &item,
+        md,
+        &nc_theme,
+        ASCII_ICONS,
+        TerminalColorTier::NoColor,
+        80,
+    );
+    assert!(
+        !cat_nc.contains('\x1b'),
+        "NoColor cat -p must emit ZERO ESC bytes:\n{cat_nc:?}"
+    );
+    assert!(cat_nc.contains("roadmap.md"));
+    assert!(cat_nc.contains("Q4 Roadmap"));
+
+    let versions = vec![crate::models::DriveItemVersion {
+        id: "2.0".into(),
+        size: 128,
+        last_modified_at: Some("2026-11-20T12:00:00Z".into()),
+        last_modified_by: Some("Alex Chen".into()),
+    }];
+    let info_tc = format::format_info_ansi(
+        &item,
+        Some((&versions, Some(false))),
+        &tc_theme,
+        UNICODE_ICONS,
+        TerminalColorTier::TrueColor,
+        80,
+    );
+    assert!(
+        info_tc.contains('\x1b'),
+        "TrueColor info -p should emit ANSI SGR"
+    );
+    assert!(info_tc.contains("item-42"));
+    assert!(info_tc.contains("v2.0"));
+
+    let info_nc = format::format_info_ansi(
+        &item,
+        Some((&versions, Some(false))),
+        &nc_theme,
+        ASCII_ICONS,
+        TerminalColorTier::NoColor,
+        80,
+    );
+    assert!(
+        !info_nc.contains('\x1b'),
+        "NoColor info -p must emit ZERO ESC bytes:\n{info_nc:?}"
+    );
+    assert!(
+        info_nc.is_ascii(),
+        "ASCII_ICONS info -p must be pure ASCII:\n{info_nc}"
+    );
+    assert!(info_nc.contains("item-42"));
+    assert!(info_nc.contains("v2.0"));
+}

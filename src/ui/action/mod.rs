@@ -4,10 +4,13 @@ mod mouse;
 mod mutations;
 mod navigation;
 mod overlays;
+pub mod registry;
 mod workspace;
 
 #[cfg(test)]
 mod tests;
+
+pub use registry::{leader_title, SharePointActionId, SharePointActionScope, SHAREPOINT_ACTIONS};
 
 use std::path::PathBuf;
 
@@ -42,6 +45,8 @@ pub enum Action {
     Focus(Focus),
     NextFocus,
     PrevFocus,
+    ToggleZoom,
+    Unzoom,
     ToggleNavRail,
     SelectNarrowPane(NarrowPane),
     ToggleNotify,
@@ -66,6 +71,20 @@ pub enum Action {
     ScrollPageDown,
     ScrollTop,
     ScrollBottom,
+    PreviewScrollDown,
+    PreviewScrollUp,
+    PreviewScrollHalfPageDown,
+    PreviewScrollHalfPageUp,
+    BeginLeader(char),
+    LeaderChord(char),
+    CancelLeader,
+    GoSidebar,
+    GoFiles,
+    GoPreview,
+    YankSelectedLink,
+    YankSelectedPath,
+    YankSelectedId,
+    YankSelectedQuick,
     MouseScroll {
         delta: i32,
         column: u16,
@@ -91,6 +110,7 @@ pub enum Action {
     DownloadSelected,
     OpenFilePicker,
     UploadLocalFile(PathBuf),
+    ExecuteUploadLocalFile(PathBuf),
     UploadClipboardImage,
     OpenNewFolder,
     CreateFolder {

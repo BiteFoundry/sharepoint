@@ -1,6 +1,6 @@
 //! Drive file mutation actions: download, upload, folder creation, rename, delete, share link.
 
-use crate::models::DriveItem;
+use crate::models::{format_human_size, DriveItem};
 use crate::ops::{
     record_download_baseline, refresh_download_baseline_after_upload, rename_or_move_item_cached,
     resolve_upload_options_for_local_file, DEFAULT_TEXT_PREVIEW_MAX_BYTES,
@@ -35,6 +35,43 @@ pub(super) fn try_dispatch(
             ui.push_overlay(Overlay::file_picker());
         }
         Action::UploadLocalFile(local_path) => {
+            if app.active_drive_id().is_none() {
+                ui.toast(
+                    "Select a drive or folder before uploading",
+                    ToastKind::Warning,
+                );
+                return Ok(false);
+            }
+            let fname = local_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+                .to_string();
+            if let Some(existing) = app
+                .current_items
+                .iter()
+                .find(|it| !it.is_folder && it.name.eq_ignore_ascii_case(&fname))
+            {
+                let blast_radius = vec![
+                    ("File".to_string(), existing.name.clone()),
+                    (
+                        "Existing Size".to_string(),
+                        format_human_size(existing.size),
+                    ),
+                    ("Path".to_string(), existing.display_path()),
+                    ("Action".to_string(), "Overwrite remote file".to_string()),
+                ];
+                ui.push_overlay(Overlay::confirm_destructive(
+                    "Overwrite Remote File",
+                    format!("Overwrite existing remote file '{}'?", existing.name),
+                    blast_radius,
+                    Some(Action::ExecuteUploadLocalFile(local_path)),
+                ));
+                return Ok(false);
+            }
+            return try_dispatch(Action::ExecuteUploadLocalFile(local_path), app, ui);
+        }
+        Action::ExecuteUploadLocalFile(local_path) => {
             let Some(drive_id) = app.active_drive_id() else {
                 ui.toast(
                     "Select a drive or folder before uploading",
@@ -209,9 +246,25 @@ pub(super) fn try_dispatch(
         }
         Action::ConfirmDeleteSelected => {
             if let Some(item) = app.active_item() {
-                let msg = format!("Delete '{}' permanently?", item.name);
-                ui.push_overlay(Overlay::confirm(
-                    msg,
+                let kind_label = if item.is_folder {
+                    "Folder (and contents)".to_string()
+                } else {
+                    format!("File ({})", format_human_size(item.size))
+                };
+                let blast_radius = vec![
+                    ("Item".to_string(), item.name.clone()),
+                    ("Type".to_string(), kind_label),
+                    ("Path".to_string(), item.display_path()),
+                    (
+                        "Action".to_string(),
+                        "Delete from SharePoint / OneDrive".to_string(),
+                    ),
+                ];
+                let summary = format!("Permanently delete '{}'?", item.name);
+                ui.push_overlay(Overlay::confirm_destructive(
+                    "Delete Item",
+                    summary,
+                    blast_radius,
                     Some(Action::ExecuteDelete {
                         drive_id: item.effective_drive_id().to_string(),
                         item_id: item.effective_item_id().to_string(),

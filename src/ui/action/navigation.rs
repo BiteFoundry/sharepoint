@@ -1,12 +1,16 @@
 //! Focus, sidebar tree navigation, file list movement, folder traversal, and pinning actions.
 
+use std::time::Instant;
+
+use bitefoundry_tui_chrome::LeaderState;
+
 use crate::models::{DriveItem, MarkupKind, PinnedTarget};
 
 use super::super::app::{ActiveViewSource, AppState, Focus, NarrowPane, UiMsg, UiState};
 use super::super::drive_view::{inspector_body_height, list_visible_items};
 use super::super::nav_pane::{build_nav_rows, NavRow};
 use super::super::toast::ToastKind;
-use super::{dispatch, dispatch_workspace, Action};
+use super::{dispatch, dispatch_workspace, Action, SharePointActionScope, SHAREPOINT_ACTIONS};
 
 pub(super) fn try_dispatch(
     action: Action,
@@ -43,6 +47,81 @@ pub(super) fn try_dispatch(
                 Focus::Inspector => Focus::List,
                 Focus::Overlay => Focus::List,
             };
+        }
+        Action::ToggleZoom => {
+            if ui.zoomed_pane.is_some() {
+                ui.zoomed_pane = None;
+            } else {
+                let target = match ui.focus {
+                    Focus::Inspector => Focus::Inspector,
+                    Focus::List => Focus::List,
+                    Focus::Nav | Focus::Overlay => {
+                        ui.focus = Focus::List;
+                        ui.narrow_pane = NarrowPane::Files;
+                        Focus::List
+                    }
+                };
+                ui.zoomed_pane = Some(target);
+            }
+        }
+        Action::Unzoom => {
+            ui.zoomed_pane = None;
+        }
+        Action::BeginLeader(ch) => {
+            let scope = SharePointActionScope::from_focus(ui.focus);
+            if SHAREPOINT_ACTIONS.is_leader(ch, scope) {
+                ui.leader = Some(LeaderState::new(ch, Instant::now()));
+            }
+        }
+        Action::LeaderChord(ch) => {
+            if let Some(leader) = ui.leader.take() {
+                let scope = SharePointActionScope::from_focus(ui.focus);
+                if let Some(id) = SHAREPOINT_ACTIONS.resolve_leader_chord(leader.leader, ch, scope)
+                {
+                    return Ok(dispatch_workspace(id.to_action(), app, ui));
+                }
+            }
+        }
+        Action::CancelLeader => {
+            ui.leader = None;
+        }
+        Action::GoSidebar => {
+            ui.zoomed_pane = None;
+            ui.show_nav_rail = true;
+            ui.focus = Focus::Nav;
+            ui.narrow_pane = NarrowPane::Sidebar;
+        }
+        Action::GoFiles => {
+            if ui.zoomed_pane.is_some() {
+                ui.zoomed_pane = Some(Focus::List);
+            }
+            ui.focus = Focus::List;
+            ui.narrow_pane = NarrowPane::Files;
+        }
+        Action::GoPreview => {
+            if ui.zoomed_pane.is_some() {
+                ui.zoomed_pane = Some(Focus::Inspector);
+            }
+            ui.focus = Focus::Inspector;
+            ui.narrow_pane = NarrowPane::Inspector;
+            app.ensure_inspector_loaded(ui);
+        }
+        Action::PreviewScrollDown => {
+            let vh = inspector_body_height(ui.inspector_scroll.area);
+            ui.inspector_scroll.scroll_down(3, vh);
+        }
+        Action::PreviewScrollUp => {
+            ui.inspector_scroll.scroll_up(3);
+        }
+        Action::PreviewScrollHalfPageDown => {
+            let vh = inspector_body_height(ui.inspector_scroll.area);
+            let step = (vh / 2).max(1);
+            ui.inspector_scroll.scroll_down(step, vh);
+        }
+        Action::PreviewScrollHalfPageUp => {
+            let vh = inspector_body_height(ui.inspector_scroll.area);
+            let step = (vh / 2).max(1);
+            ui.inspector_scroll.scroll_up(step);
         }
         Action::ToggleNavRail => {
             ui.show_nav_rail = !ui.show_nav_rail;
@@ -123,11 +202,18 @@ pub(super) fn try_dispatch(
             }
         },
         Action::ScrollTop => match ui.focus {
+            Focus::Nav => ui.nav_selected = 0,
             Focus::List => select_list_index(0, app, ui),
             Focus::Inspector => ui.inspector_scroll.top(),
-            _ => {}
+            Focus::Overlay => {}
         },
         Action::ScrollBottom => match ui.focus {
+            Focus::Nav => {
+                let rows = build_nav_rows(app, ui);
+                if !rows.is_empty() {
+                    ui.nav_selected = rows.len() - 1;
+                }
+            }
             Focus::List => {
                 if !app.current_items.is_empty() {
                     select_list_index(app.current_items.len() - 1, app, ui);
@@ -137,7 +223,7 @@ pub(super) fn try_dispatch(
                 let vh = inspector_body_height(ui.inspector_scroll.area);
                 ui.inspector_scroll.bottom(vh);
             }
-            _ => {}
+            Focus::Overlay => {}
         },
         Action::Activate => match ui.focus {
             Focus::Nav => activate_nav_row(ui.nav_selected, app, ui),

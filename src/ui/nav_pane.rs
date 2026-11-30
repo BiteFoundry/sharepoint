@@ -144,9 +144,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap:
     };
     frame.render_widget(Paragraph::new("").style(sidebar_style), area);
 
-    let header_title = match app.persona {
-        Persona::OneDrive => " OneDrive · SharePoint",
-        Persona::SharePoint => " SharePoint · OneDrive",
+    let header_title = match (app.persona, ui.icons.is_ascii()) {
+        (Persona::OneDrive, false) => " OneDrive · SharePoint",
+        (Persona::SharePoint, false) => " SharePoint · OneDrive",
+        (Persona::OneDrive, true) => " OneDrive | SharePoint",
+        (Persona::SharePoint, true) => " SharePoint | OneDrive",
     };
     let focused = ui.focus == Focus::Nav;
     frame.render_widget(
@@ -175,17 +177,37 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap:
             NavRow::SectionHeader {
                 label, collapsed, ..
             } => {
-                let arrow = if *collapsed { "▸" } else { "▾" };
+                let arrow = if *collapsed {
+                    ui.icons.chevron_right
+                } else {
+                    ui.icons.chevron_down
+                };
                 (
                     format!(" {arrow} "),
                     label.clone(),
                     theme.muted_style().add_modifier(Modifier::BOLD),
                 )
             }
-            NavRow::OneDriveMyFiles => ("   ● ".to_string(), "My Files".to_string(), sidebar_style),
-            NavRow::OneDriveRecent => ("   ◷ ".to_string(), "Recent".to_string(), sidebar_style),
+            NavRow::OneDriveMyFiles => (
+                format!("   {} ", ui.icons.active_dot),
+                "My Files".to_string(),
+                sidebar_style,
+            ),
+            NavRow::OneDriveRecent => (
+                if ui.icons.is_ascii() {
+                    "   o ".to_string()
+                } else {
+                    "   ◷ ".to_string()
+                },
+                "Recent".to_string(),
+                sidebar_style,
+            ),
             NavRow::OneDriveShared => (
-                "   ⇄ ".to_string(),
+                if ui.icons.is_ascii() {
+                    "   ~ ".to_string()
+                } else {
+                    "   ⇄ ".to_string()
+                },
                 "Shared with Me".to_string(),
                 sidebar_style,
             ),
@@ -195,18 +217,40 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap:
                 collapsed,
                 ..
             } => {
-                let arrow = if *collapsed { "▸" } else { "▾" };
-                let star = if *is_followed { "★ " } else { "" };
+                let arrow = if *collapsed {
+                    ui.icons.chevron_right
+                } else {
+                    ui.icons.chevron_down
+                };
+                let star = if *is_followed {
+                    if ui.icons.is_ascii() {
+                        "* "
+                    } else {
+                        "★ "
+                    }
+                } else {
+                    ""
+                };
                 (
                     format!("  {arrow} {star}"),
                     label.clone(),
                     sidebar_style.add_modifier(Modifier::BOLD),
                 )
             }
-            NavRow::SharePointLibrary { label, .. } => {
-                ("     ▸ ".to_string(), label.clone(), sidebar_style)
-            }
-            NavRow::PinnedItem { label, .. } => ("   ★ ".to_string(), label.clone(), sidebar_style),
+            NavRow::SharePointLibrary { label, .. } => (
+                format!("     {} ", ui.icons.chevron_right),
+                label.clone(),
+                sidebar_style,
+            ),
+            NavRow::PinnedItem { label, .. } => (
+                if ui.icons.is_ascii() {
+                    "   * ".to_string()
+                } else {
+                    "   ★ ".to_string()
+                },
+                label.clone(),
+                sidebar_style,
+            ),
         };
 
         let style = if is_selected {

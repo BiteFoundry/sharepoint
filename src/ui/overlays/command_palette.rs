@@ -17,7 +17,7 @@ use crate::ui::{
     action::Action,
     app::{AppState, UiState},
     hitmap::{HitMap, HitTarget},
-    overlays::{centered_rect, OverlayKind, OverlayOutcome},
+    overlays::{centered_rect, OverlayOutcome},
 };
 
 #[derive(Debug, Clone)]
@@ -30,110 +30,14 @@ pub struct PaletteItem {
 }
 
 fn palette_commands() -> Vec<PaletteItem> {
-    let cmds = [
-        ("Go to OneDrive: My Files", "", Action::OpenOneDriveRoot),
-        ("Go to OneDrive: Recent", "", Action::OpenRecent),
-        (
-            "Go to OneDrive: Shared with Me",
-            "",
-            Action::OpenSharedWithMe,
-        ),
-        (
-            "Upload File (File Picker + zoxide)",
-            "Ctrl+F",
-            Action::OpenFilePicker,
-        ),
-        (
-            "Paste Clipboard Image as PNG",
-            "Ctrl+V",
-            Action::UploadClipboardImage,
-        ),
-        ("New Folder", "n", Action::OpenNewFolder),
-        ("Download Selected File", "d", Action::DownloadSelected),
-        ("Rename Selected Item", "r", Action::OpenRenameItem),
-        (
-            "Delete Selected Item",
-            "x / Del",
-            Action::ConfirmDeleteSelected,
-        ),
-        (
-            "Create & Copy Share Link",
-            "s",
-            Action::CreateAndCopyShareLink,
-        ),
-        (
-            "Open Selected Item in Browser",
-            "o",
-            Action::OpenActiveWebUrl,
-        ),
-        (
-            "HD Image / Interactive HTML Preview",
-            "v / Alt+v",
-            Action::OpenImagePreview,
-        ),
-        (
-            "Serve Selected HTML Locally in Browser",
-            "o",
-            Action::ServeActiveHtml,
-        ),
-        ("Extract Links from File", "u", Action::OpenLinkExtractor),
-        (
-            "Toggle Inline Link URLs (href)",
-            "h",
-            Action::ToggleShowLinkUrls,
-        ),
-        (
-            "Toggle Markdown/HTML Rendered Preview",
-            "m",
-            Action::TogglePreviewRenderMode,
-        ),
-        (
-            "Cycle Sort Mode (Name / Modified / Size / Type)",
-            "S",
-            Action::CycleSortMode,
-        ),
-        ("Load More Items in This Folder", "L", Action::LoadMoreItems),
-        ("Search Files (FTS5 + Graph)", "/", Action::OpenSearch),
-        ("Sync / Refresh All", "Ctrl+R / F5", Action::RefreshAll),
-        ("Toggle Left Sidebar", "Ctrl+B", Action::ToggleNavRail),
-        (
-            "Toggle List Density (Cozy / Compact)",
-            "Ctrl+D",
-            Action::ToggleDensity,
-        ),
-        ("Cycle Color Theme", "", Action::CycleTheme),
-        (
-            "Theme: Switch Theme",
-            "Ctrl+T",
-            Action::OpenOverlay(OverlayKind::ThemePicker),
-        ),
-        ("Cycle Image Protocol", "", Action::CycleImageProtocol),
-        (
-            "Toggle Inline Image Previews",
-            "",
-            Action::ToggleInlineImages,
-        ),
-        ("Toggle Notifications", "", Action::ToggleNotify),
-        ("Check for Updates", "", Action::CheckForUpdates),
-        (
-            "Settings",
-            "Ctrl+,",
-            Action::OpenOverlay(OverlayKind::Settings),
-        ),
-        (
-            "Keyboard Shortcuts Help",
-            "?",
-            Action::OpenOverlay(OverlayKind::Help),
-        ),
-        ("Quit", "Ctrl+Q", Action::QuitConfirm),
-    ];
-
-    cmds.into_iter()
-        .map(|(label, shortcut, action)| PaletteItem {
-            label: label.to_string(),
-            search_alias: String::new(),
-            shortcut: shortcut.to_string(),
-            action,
+    crate::ui::action::SHAREPOINT_ACTIONS
+        .all()
+        .iter()
+        .map(|desc| PaletteItem {
+            label: desc.label.to_string(),
+            search_alias: desc.group.to_string(),
+            shortcut: desc.keys.join(" "),
+            action: desc.id.to_action(),
             base_priority: 0,
         })
         .collect()

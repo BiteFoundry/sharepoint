@@ -146,6 +146,27 @@ impl Overlay {
         Overlay::Confirm(ConfirmDialog::new(message, on_confirm))
     }
 
+    pub fn confirm_spec(
+        spec: bitefoundry_tui_chrome::ConfirmSpec,
+        on_confirm: Option<Action>,
+    ) -> Self {
+        Overlay::Confirm(ConfirmDialog::from_spec(spec, on_confirm))
+    }
+
+    pub fn confirm_destructive(
+        title: impl Into<String>,
+        summary: impl Into<String>,
+        blast_radius: Vec<(String, String)>,
+        on_confirm: Option<Action>,
+    ) -> Self {
+        Overlay::Confirm(ConfirmDialog::destructive(
+            title,
+            summary,
+            blast_radius,
+            on_confirm,
+        ))
+    }
+
     pub fn handle(&mut self, action: &Action, app: &AppState, ui: &UiState) -> OverlayOutcome {
         let wheel_step = match action {
             Action::MouseScroll { delta, .. } if *delta < 0 => Some(Action::MoveUp),
@@ -391,84 +412,41 @@ pub struct HelpOverlay {
     pub max_scroll_y: u16,
 }
 
-const HELP_SECTIONS: [(&str, &[(&str, &str)]); 4] = [
-    (
-        "Navigation & Tree",
-        &[
-            ("Tab / Shift+Tab", "Switch Sidebar <-> Files <-> Inspector"),
-            ("j / k · ↑ / ↓", "Move selection / scroll inspector"),
-            ("Enter", "Open folder / toggle site / inspect file"),
-            ("→ / l", "Open folder · sidebar: expand site or section"),
-            (
-                "Backspace / ←",
-                "Parent folder (back to Shared / Recent at the top)",
-            ),
-            (
-                "← / h (sidebar)",
-                "Collapse site or section / go to parent row",
-            ),
-            ("Space / PgDn / PgUp", "Page the focused list or inspector"),
-            ("S", "Cycle sort (Name / Modified / Size / Type)"),
-            ("L", "Load 200 more items when a folder is cut short"),
-            ("Ctrl+B", "Toggle left sidebar"),
-            ("Ctrl+R / F5", "Refresh current folder & sites"),
-        ],
-    ),
-    (
-        "File Operations",
-        &[
-            ("d", "Download selected file"),
-            ("Ctrl+F", "Upload file (File Picker with zoxide jump z)"),
-            ("Ctrl+V", "Upload clipboard image as PNG immediately"),
-            ("n", "Create new folder in current directory"),
-            ("r", "Rename selected file or folder"),
-            ("x / Del", "Delete selected item (with confirm)"),
-            ("s / o", "Create & copy share link / open in browser"),
-        ],
-    ),
-    (
-        "Preview & Links",
-        &[
-            ("v / Alt+v", "HD image or interactive HTML preview overlay"),
-            ("m", "Toggle Rendered / Raw preview (.md / .html)"),
-            ("u", "Link Extractor (web URL, share link, file URLs)"),
-            ("h", "Toggle inline href URLs in inspector"),
-            ("p", "Pin / Unpin current folder or site"),
-            ("/", "Search files (FTS5 local + Graph remote)"),
-            (". / Right-click", "Open context menu"),
-        ],
-    ),
-    (
-        "Palette & Preferences",
-        &[
-            ("Ctrl+P / Ctrl+K", "Command Palette / Omni-Switcher"),
-            ("Ctrl+D", "Toggle Cozy / Compact list density"),
-            ("Ctrl+,", "Settings (Theme, Image Protocol, Notifications)"),
-            ("?", "Toggle this help modal"),
-            ("Ctrl+Q / Ctrl+C", "Quit SharePoint / OneDrive TUI"),
-        ],
-    ),
-];
-
 impl HelpOverlay {
-    fn build_section_lines(
-        sections: &[usize],
+    fn build_group_lines(
+        groups: &[(
+            &str,
+            Vec<
+                &bitefoundry_tui_chrome::ActionDescriptor<
+                    crate::ui::action::SharePointActionId,
+                    crate::ui::action::SharePointActionScope,
+                >,
+            >,
+        )],
         theme: &crate::ui::theme::Theme,
     ) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
-        for (idx, &sec_idx) in sections.iter().enumerate() {
+        for (idx, (title, entries)) in groups.iter().enumerate() {
             if idx > 0 {
                 lines.push(Line::raw(""));
             }
-            let (title, entries) = HELP_SECTIONS[sec_idx];
             lines.push(Line::from(Span::styled(
                 format!(" {title}"),
                 theme.title(true),
             )));
-            for (key, desc) in entries {
+            for desc in entries {
+                if desc.keys.is_empty() {
+                    continue;
+                }
+                let key_str = desc.keys.join(" ");
+                let key_col = crate::ui::chrome::truncate_width(&key_str, 18);
+                let pad = 20usize.saturating_sub(UnicodeWidthStr::width(key_col.as_str()));
                 lines.push(Line::from(vec![
-                    Span::styled(format!("  {key:<20}"), theme.accent_style()),
-                    Span::raw((*desc).to_string()),
+                    Span::styled(
+                        format!("  {key_col}{}", " ".repeat(pad)),
+                        theme.accent_style(),
+                    ),
+                    Span::raw(desc.label.to_string()),
                 ]));
             }
         }
@@ -504,9 +482,11 @@ impl HelpOverlay {
             return;
         }
 
+        let groups = crate::ui::action::SHAREPOINT_ACTIONS.help_groups();
         if inner.width >= 76 {
-            let left_lines = Self::build_section_lines(&[0, 2], theme);
-            let right_lines = Self::build_section_lines(&[1, 3], theme);
+            let mid = groups.len().div_ceil(2);
+            let left_lines = Self::build_group_lines(&groups[..mid.min(groups.len())], theme);
+            let right_lines = Self::build_group_lines(&groups[mid.min(groups.len())..], theme);
             let initial_cols = Layout::default()
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -576,7 +556,7 @@ impl HelpOverlay {
                 );
             }
         } else {
-            let all_lines = Self::build_section_lines(&[0, 1, 2, 3], theme);
+            let all_lines = Self::build_group_lines(&groups, theme);
             let raw_rows = crate::ui::chrome::wrapped_line_count(&all_lines, inner.width);
             let show_sb = raw_rows > inner.height as usize && inner.width > 2;
             let content_area = if show_sb {
@@ -630,7 +610,11 @@ impl HelpOverlay {
 
 /// Renders a clickable `[✕ Esc]` close pill on the top-right border of a modal when space allows.
 pub fn draw_overlay_close_pill(frame: &mut Frame, rect: Rect, ui: &UiState, hitmap: &mut HitMap) {
-    let close_label = "[✕ Esc]";
+    let close_label = if ui.icons.is_ascii() {
+        "[x Esc]"
+    } else {
+        "[✕ Esc]"
+    };
     let close_w = close_label.width() as u16;
     if rect.width <= close_w + 6 || rect.height == 0 {
         return;

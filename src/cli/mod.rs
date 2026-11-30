@@ -62,10 +62,20 @@ pub async fn run_from_env() -> Result<()> {
 pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
     let config = AppConfig::load();
     let theme_override = cli.theme;
+    let no_nerd_fonts = cli.no_nerd_fonts;
     match cli.command {
         None => {
             let (auth, graph, storage) = init_runtime(&config, false).await?;
-            tui::run_tui(config, auth, graph, storage, persona, theme_override).await
+            tui::run_tui(
+                config,
+                auth,
+                graph,
+                storage,
+                persona,
+                theme_override,
+                no_nerd_fonts,
+            )
+            .await
         }
         Some(Command::Tui {
             persona: override_p,
@@ -75,7 +85,16 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
                 .and_then(Persona::parse_str)
                 .unwrap_or(persona);
             let (auth, graph, storage) = init_runtime(&config, false).await?;
-            tui::run_tui(config, auth, graph, storage, effective, theme_override).await
+            tui::run_tui(
+                config,
+                auth,
+                graph,
+                storage,
+                effective,
+                theme_override,
+                no_nerd_fonts,
+            )
+            .await
         }
         Some(Command::Login {
             client_id,
@@ -160,6 +179,8 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             json: as_json,
             compact: _,
             full,
+            print,
+            pager,
         }) => {
             files::cmd_info(
                 &config,
@@ -172,6 +193,10 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
                 offline,
                 as_json,
                 full,
+                print,
+                pager,
+                theme_override.as_deref(),
+                no_nerd_fonts,
             )
             .await
         }
@@ -181,6 +206,8 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
             site,
             max_bytes,
             json: as_json,
+            print,
+            pager,
         }) => {
             files::cmd_cat(
                 &config,
@@ -190,6 +217,10 @@ pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
                 site,
                 max_bytes,
                 as_json,
+                print,
+                pager,
+                theme_override.as_deref(),
+                no_nerd_fonts,
             )
             .await
         }

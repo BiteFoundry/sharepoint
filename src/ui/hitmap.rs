@@ -55,6 +55,8 @@ pub enum ButtonId {
     NarrowSidebar,
     NarrowFiles,
     NarrowInspector,
+    // Pane zoom toggle
+    ZoomToggle,
     // Confirm dialog & modal close pill
     ConfirmOk,
     ConfirmCancel,

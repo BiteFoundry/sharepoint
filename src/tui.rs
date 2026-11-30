@@ -11,7 +11,7 @@ use anyhow::Result;
 use bitefoundry_tui_chrome::{
     coalesce_pushed_event, earliest_deadline, is_actionable_key, is_safe_terminal_area,
     restore_terminal_best_effort, EventReader, FramePacer, SyncGuard, BATCH_EVENT_CAP,
-    BATCH_TIME_CAP,
+    BATCH_TIME_CAP, WHICH_KEY_TIMEOUT,
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::buffer::{Buffer, CellDiffOption, CellWidth};
@@ -265,7 +265,11 @@ fn has_active_spinner(app: &AppState, ui: &UiState) -> bool {
 
 fn next_ui_deadline(app: &AppState, ui: &UiState, now: Instant) -> Option<Instant> {
     let spinner = has_active_spinner(app, ui).then(|| now + SPINNER_TICK_INTERVAL);
-    earliest_deadline(spinner, ui.toasts.next_expiry())
+    let toast_or_leader = earliest_deadline(
+        ui.toasts.next_expiry(),
+        ui.leader.map(|l| l.expiry(WHICH_KEY_TIMEOUT)),
+    );
+    earliest_deadline(spinner, toast_or_leader)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,6 +277,8 @@ struct LayoutSnapshot {
     overlays_len: usize,
     top_overlay: Option<ui::overlays::OverlayKind>,
     focus: ui::app::Focus,
+    zoomed_pane: Option<ui::app::Focus>,
+    leader: Option<char>,
     show_nav_rail: bool,
     narrow_pane: ui::app::NarrowPane,
     density: crate::config::DensityMode,
@@ -294,6 +300,8 @@ impl LayoutSnapshot {
             overlays_len: ui.overlays.len(),
             top_overlay: ui.overlays.last().map(Overlay::kind),
             focus: ui.focus,
+            zoomed_pane: ui.zoomed_pane,
+            leader: ui.leader.map(|l| l.leader),
             show_nav_rail: ui.show_nav_rail,
             narrow_pane: ui.narrow_pane,
             density: ui.density,
@@ -349,12 +357,9 @@ fn handle_terminal_event(
         loop_state.last_activity_sent = Some(Instant::now());
     }
     let maybe_action = match ev {
-        CrosstermEvent::Key(key) if is_actionable_key(key) => event::key_to_action(
-            key,
-            ui.effective_focus(),
-            &ui.keymap,
-            ui.accepts_text_input(),
-        ),
+        CrosstermEvent::Key(key) if is_actionable_key(key) => {
+            event::resolve_key_with_leader(key, ui)
+        }
         CrosstermEvent::Mouse(mouse) if matches!(mouse.kind, MouseEventKind::Moved) => {
             if action::handle_mouse_move(mouse.column, mouse.row, ui) {
                 loop_state.dirty = true;
@@ -487,6 +492,7 @@ pub async fn run_tui(
     storage: Storage,
     persona: Persona,
     theme_override: Option<String>,
+    no_nerd_fonts: bool,
 ) -> Result<()> {
     let (mut guard, mut terminal, probed_caps) = TerminalGuard::enter(config.image_protocol)?;
     install_panic_hook(guard.keyboard_enhanced);
@@ -509,7 +515,8 @@ pub async fn run_tui(
         (ctrl, rx)
     };
 
-    let mut ui = UiState::from_config_with_theme(&config, theme_override.as_deref());
+    let mut ui =
+        UiState::from_config_with_options(&config, theme_override.as_deref(), no_nerd_fonts);
     if let Ok(sz) = terminal.size() {
         ui.term_width = sz.width;
         ui.term_height = sz.height;
@@ -600,7 +607,11 @@ pub async fn run_tui(
                 next_spinner_at = Some(now + SPINNER_TICK_INTERVAL);
             }
             let ui_deadline = if let Some(sp_at) = next_spinner_at {
-                earliest_deadline(Some(sp_at), ui.toasts.next_expiry())
+                let toast_or_leader = earliest_deadline(
+                    ui.toasts.next_expiry(),
+                    ui.leader.map(|l| l.expiry(WHICH_KEY_TIMEOUT)),
+                );
+                earliest_deadline(Some(sp_at), toast_or_leader)
             } else {
                 next_ui_deadline(&app, &ui, now)
             };
@@ -624,6 +635,10 @@ pub async fn run_tui(
                     let before = ui.toasts.len();
                     ui.toasts.tick(tick_now);
                     if ui.toasts.len() != before {
+                        loop_state.dirty = true;
+                    }
+                    if ui.leader.is_some_and(|l| l.is_expired(tick_now, WHICH_KEY_TIMEOUT)) {
+                        ui.leader = None;
                         loop_state.dirty = true;
                     }
                     if has_active_spinner(&app, &ui) {
@@ -1539,6 +1554,19 @@ mod tests {
             ttl: Duration::from_millis(40),
         });
         assert_eq!(next_ui_deadline(&app, &ui, now), Some(soon_expiry));
+
+        // Active which-key leader schedules exact WHICH_KEY_TIMEOUT expiry and returns to None when cleared.
+        app.sync_busy = false;
+        ui.toasts.clear();
+        assert_eq!(next_ui_deadline(&app, &ui, now), None);
+        let leader = bitefoundry_tui_chrome::LeaderState::new('g', now);
+        ui.leader = Some(leader);
+        assert_eq!(
+            next_ui_deadline(&app, &ui, now),
+            Some(leader.expiry(WHICH_KEY_TIMEOUT))
+        );
+        ui.leader = None;
+        assert_eq!(next_ui_deadline(&app, &ui, now), None);
         app.sync_ctrl.request(SyncCommand::Shutdown);
     }
 
@@ -1557,6 +1585,21 @@ mod tests {
         assert_ne!(snap1, snap2);
 
         ui.pop_overlay();
+        assert_eq!(LayoutSnapshot::capture(&app, &ui), snap1);
+
+        ui.zoomed_pane = Some(crate::ui::app::Focus::Inspector);
+        let snap_zoom = LayoutSnapshot::capture(&app, &ui);
+        assert_ne!(snap1, snap_zoom);
+        ui.zoomed_pane = None;
+        assert_eq!(LayoutSnapshot::capture(&app, &ui), snap1);
+
+        ui.leader = Some(bitefoundry_tui_chrome::LeaderState::new(
+            'g',
+            Instant::now(),
+        ));
+        let snap_leader = LayoutSnapshot::capture(&app, &ui);
+        assert_ne!(snap1, snap_leader);
+        ui.leader = None;
         assert_eq!(LayoutSnapshot::capture(&app, &ui), snap1);
 
         app.active_source = crate::ui::app::ActiveViewSource::Recent;

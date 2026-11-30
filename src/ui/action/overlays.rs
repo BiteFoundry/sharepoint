@@ -318,8 +318,14 @@ pub(super) fn try_dispatch(
             _ => {}
         },
         Action::CloseOverlay => {
-            if ui.pop_overlay().is_none() && ui.focus == Focus::Inspector {
-                ui.focus = Focus::List;
+            if ui.pop_overlay().is_none() {
+                if ui.leader.take().is_some() {
+                    // Pending leader dismissed.
+                } else if ui.zoomed_pane.is_some() {
+                    ui.zoomed_pane = None;
+                } else if ui.focus == Focus::Inspector {
+                    ui.focus = Focus::List;
+                }
             }
         }
         Action::ShowToast(msg) => ui.toast(msg, ToastKind::Info),

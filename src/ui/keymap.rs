@@ -73,6 +73,33 @@ impl Keymap {
         map.bind(Some(Focus::List), Right, M::NONE, Action::Activate);
         map.bind(Some(Focus::List), Char('l'), M::NONE, Action::Activate);
 
+        // List-focus preview scroll (S2.2): scroll right-hand inspector without leaving Nav/List.
+        for focus in [Focus::Nav, Focus::List] {
+            map.bind(Some(focus), Char('J'), M::NONE, Action::PreviewScrollDown);
+            map.bind(Some(focus), Char('K'), M::NONE, Action::PreviewScrollUp);
+            map.bind(
+                Some(focus),
+                Char('d'),
+                M::CONTROL,
+                Action::PreviewScrollHalfPageDown,
+            );
+            map.bind(
+                Some(focus),
+                Char('u'),
+                M::CONTROL,
+                Action::PreviewScrollHalfPageUp,
+            );
+        }
+
+        // Single-key pane zoom (S2.1) & which-key leaders g/y + G (S2.4) in browse panes only.
+        for focus in [Focus::Nav, Focus::List, Focus::Inspector] {
+            map.bind(Some(focus), Char('z'), M::NONE, Action::ToggleZoom);
+            map.bind(Some(focus), Char('Z'), M::NONE, Action::ToggleZoom);
+            map.bind(Some(focus), Char('g'), M::NONE, Action::BeginLeader('g'));
+            map.bind(Some(focus), Char('G'), M::NONE, Action::ScrollBottom);
+            map.bind(Some(focus), Char('y'), M::NONE, Action::BeginLeader('y'));
+        }
+
         for focus in [Focus::List, Focus::Inspector] {
             map.bind(Some(focus), Backspace, M::NONE, Action::NavigateUp);
             map.bind(Some(focus), Left, M::NONE, Action::NavigateUp);

@@ -65,7 +65,7 @@ pub fn draw_list(
         DensityMode::Cozy => "[Cozy]",
         DensityMode::Compact => "[Comp]",
     };
-    let refresh_label = "[↻]";
+    let refresh_label = if ui.icons.is_ascii() { "[R]" } else { "[↻]" };
     let header_bg = if theme.no_color {
         Style::default()
     } else {
@@ -384,12 +384,20 @@ pub fn draw_inspector(
     let mut right_pills: Vec<(&str, Style, ButtonId)> = Vec::new();
     if markup_kind == Some(MarkupKind::Html) {
         right_pills.push((
-            "[⚡ Interactive (v)]",
+            if ui.icons.is_ascii() {
+                "[* Interactive (v)]"
+            } else {
+                "[⚡ Interactive (v)]"
+            },
             theme.reaction_style(true),
             ButtonId::HtmlPreview,
         ));
         right_pills.push((
-            "[🌐 Serve (o)]",
+            if ui.icons.is_ascii() {
+                "[Web Serve (o)]"
+            } else {
+                "[🌐 Serve (o)]"
+            },
             theme.reaction_style(false),
             ButtonId::ServeHtml,
         ));
@@ -598,7 +606,11 @@ pub fn draw_inspector(
     }
 
     lines.push(Line::from(Span::styled(
-        " ────────────────────────────────────────",
+        if ui.icons.is_ascii() {
+            " ----------------------------------------"
+        } else {
+            " ────────────────────────────────────────"
+        },
         theme.muted_style(),
     )));
 

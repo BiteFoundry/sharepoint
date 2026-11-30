@@ -6,6 +6,10 @@ use std::{
 };
 
 use anyhow::Result;
+use bitefoundry_theme::TerminalColorTier;
+use bitefoundry_tui_chrome::{print_lines_with_pager, IconSet};
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
 use serde_json::{json, Value};
 
 use crate::{
@@ -13,9 +17,10 @@ use crate::{
     config::{self, AppConfig},
     graph::GraphClient,
     img_preview,
-    models::{DriveInfo, DriveItem, TreeNode},
+    models::{format_human_size, DriveInfo, DriveItem, DriveItemVersion, MarkupKind, TreeNode},
     resolver,
-    safe_text::sanitize_terminal_inline,
+    safe_text::{sanitize_terminal_inline, sanitize_terminal_text},
+    ui::{markup, theme::Theme},
 };
 
 pub struct FolderListing {
@@ -388,4 +393,248 @@ pub fn normalize_download_dir(config: &AppConfig, override_dir: Option<&str>) ->
         Some(d) => Path::new(d).to_path_buf(),
         None => config.resolved_download_dir(),
     }
+}
+
+pub(super) fn resolve_print_theme_and_tier(
+    config: &AppConfig,
+    theme_override: Option<&str>,
+) -> (Theme, TerminalColorTier) {
+    let cfg_dir = config::config_dir();
+    let theme = Theme::resolve_theme(
+        config.theme,
+        config.theme_name.as_deref(),
+        theme_override,
+        &cfg_dir,
+    );
+    let tier = if theme.no_color {
+        TerminalColorTier::NoColor
+    } else {
+        bitefoundry_theme::detect_terminal_tier()
+    };
+    (theme, tier)
+}
+
+pub(super) fn detect_print_width() -> u16 {
+    ratatui::crossterm::terminal::size()
+        .map(|(w, _)| w)
+        .unwrap_or(100)
+        .clamp(40, 140)
+}
+
+fn styled_meta_line(label: &str, value: &str, theme: &Theme) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("  {label:<10} "), theme.muted_style()),
+        Span::styled(
+            sanitize_terminal_inline(value).into_owned(),
+            theme.title(false),
+        ),
+    ])
+}
+
+/// Renders styled Ratatui lines for `sharepoint info -p/--print`.
+pub(crate) fn render_info_print_lines(
+    item: &DriveItem,
+    versions: Option<(&[DriveItemVersion], Option<bool>)>,
+    theme: &Theme,
+    icons: IconSet,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let glyph = if item.is_folder {
+        icons.folder
+    } else {
+        icons.doc
+    };
+    lines.push(Line::from(vec![
+        Span::styled(
+            format!("{glyph} [{}] ", item.type_badge()),
+            theme.accent_style().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            sanitize_terminal_inline(&item.name).into_owned(),
+            theme.title(true),
+        ),
+    ]));
+    let rule_ch = if icons.is_ascii() { "-" } else { "─" };
+    lines.push(Line::from(Span::styled(
+        rule_ch.repeat(usize::from(width).min(72)),
+        theme.muted_style(),
+    )));
+    lines.push(styled_meta_line("ID", &item.id, theme));
+    lines.push(styled_meta_line("Drive", &item.drive_id, theme));
+    lines.push(styled_meta_line("Path", &item.display_path(), theme));
+    let kind_val = if item.is_folder {
+        format!(
+            "Folder ({} items)",
+            item.child_count
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "-".to_string())
+        )
+    } else {
+        item.mime_type.as_deref().unwrap_or("File").to_string()
+    };
+    lines.push(styled_meta_line("Type", &kind_val, theme));
+    lines.push(styled_meta_line(
+        "Size",
+        &format!("{} ({} bytes)", format_human_size(item.size), item.size),
+        theme,
+    ));
+    if let Some(m) = &item.last_modified_at {
+        lines.push(styled_meta_line("Modified", m, theme));
+    }
+    if let Some(a) = &item.last_modified_by {
+        lines.push(styled_meta_line("Author", a, theme));
+    }
+    if let Some(s) = &item.shared_scope {
+        lines.push(styled_meta_line("Sharing", s, theme));
+    }
+    if let Some(u) = &item.web_url {
+        lines.push(styled_meta_line("Web URL", u, theme));
+    }
+    if let Some((vers, has_more)) = versions {
+        if !vers.is_empty() {
+            lines.push(Line::default());
+            lines.push(Line::from(Span::styled(
+                format!("Versions ({}):", vers.len()),
+                theme.accent_style().add_modifier(Modifier::BOLD),
+            )));
+            for v in vers {
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("  v{:<6} ", sanitize_terminal_inline(&v.id)),
+                        theme.accent_style(),
+                    ),
+                    Span::styled(
+                        format!("{:>10}  ", format_human_size(v.size)),
+                        theme.muted_style(),
+                    ),
+                    Span::raw(format!(
+                        "{}  {}",
+                        sanitize_terminal_inline(v.last_modified_at.as_deref().unwrap_or("")),
+                        sanitize_terminal_inline(v.last_modified_by.as_deref().unwrap_or(""))
+                    )),
+                ]));
+            }
+        }
+        if has_more == Some(true) {
+            lines.push(Line::from(Span::styled(
+                "  (more versions exist; raise --versions-limit)",
+                theme.muted_style(),
+            )));
+        }
+    }
+    lines
+}
+
+/// Renders styled Ratatui lines for `sharepoint cat -p/--print`.
+pub(crate) fn render_cat_print_lines(
+    item: &DriveItem,
+    content: &str,
+    theme: &Theme,
+    icons: IconSet,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled(
+            format!("{} [{}] ", icons.doc, item.type_badge()),
+            theme.accent_style().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            sanitize_terminal_inline(&item.name).into_owned(),
+            theme.title(true),
+        ),
+        Span::styled(
+            format!("  ({})", format_human_size(item.size)),
+            theme.muted_style(),
+        ),
+    ]));
+    let rule_ch = if icons.is_ascii() { "-" } else { "─" };
+    lines.push(Line::from(Span::styled(
+        rule_ch.repeat(usize::from(width).min(72)),
+        theme.muted_style(),
+    )));
+
+    let safe_text = sanitize_terminal_text(content);
+    if let Some(kind) = MarkupKind::detect(item) {
+        lines.extend(markup::render_markup(
+            kind,
+            &safe_text,
+            width.saturating_sub(2).max(20),
+            true,
+            theme,
+        ));
+    } else {
+        let total = safe_text.lines().count().max(1);
+        let num_w = total.to_string().len().max(2);
+        let sep = if icons.is_ascii() { " | " } else { " │ " };
+        for (idx, raw_line) in safe_text.lines().enumerate() {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("{:>width$}{sep}", idx + 1, width = num_w),
+                    theme.muted_style(),
+                ),
+                Span::raw(raw_line.to_string()),
+            ]));
+        }
+    }
+    lines
+}
+
+pub(super) fn print_info_ansi(
+    config: &AppConfig,
+    item: &DriveItem,
+    versions: Option<(&[DriveItemVersion], Option<bool>)>,
+    theme_override: Option<&str>,
+    no_nerd_fonts: bool,
+    use_pager: bool,
+) -> Result<()> {
+    let (theme, tier) = resolve_print_theme_and_tier(config, theme_override);
+    let icons = IconSet::resolve(no_nerd_fonts);
+    let width = detect_print_width();
+    let lines = render_info_print_lines(item, versions, &theme, icons, width);
+    print_lines_with_pager(&lines, tier, use_pager)?;
+    Ok(())
+}
+
+pub(super) fn print_cat_ansi(
+    config: &AppConfig,
+    item: &DriveItem,
+    content: &str,
+    theme_override: Option<&str>,
+    no_nerd_fonts: bool,
+    use_pager: bool,
+) -> Result<()> {
+    let (theme, tier) = resolve_print_theme_and_tier(config, theme_override);
+    let icons = IconSet::resolve(no_nerd_fonts);
+    let width = detect_print_width();
+    let lines = render_cat_print_lines(item, content, &theme, icons, width);
+    print_lines_with_pager(&lines, tier, use_pager)?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn format_cat_ansi(
+    item: &DriveItem,
+    content: &str,
+    theme: &Theme,
+    icons: IconSet,
+    tier: TerminalColorTier,
+    width: u16,
+) -> String {
+    let lines = render_cat_print_lines(item, content, theme, icons, width);
+    bitefoundry_tui_chrome::lines_to_ansi_string(&lines, tier)
+}
+
+#[cfg(test)]
+pub(crate) fn format_info_ansi(
+    item: &DriveItem,
+    versions: Option<(&[DriveItemVersion], Option<bool>)>,
+    theme: &Theme,
+    icons: IconSet,
+    tier: TerminalColorTier,
+    width: u16,
+) -> String {
+    let lines = render_info_print_lines(item, versions, theme, icons, width);
+    bitefoundry_tui_chrome::lines_to_ansi_string(&lines, tier)
 }

@@ -218,7 +218,7 @@ pub(super) fn handle_click_at(
                 return dispatch(Action::Activate, app, ui);
             }
             Some(HitTarget::Button(ButtonId::ConfirmOk)) => {
-                return dispatch(Action::Activate, app, ui);
+                return dispatch(Action::Input('Y'), app, ui);
             }
             Some(HitTarget::Button(ButtonId::ConfirmCancel | ButtonId::OverlayClose))
             | Some(HitTarget::OverlayBackdrop)
@@ -347,6 +347,7 @@ pub(super) fn handle_click_at(
             ButtonId::NarrowInspector => {
                 return dispatch(Action::SelectNarrowPane(NarrowPane::Inspector), app, ui)
             }
+            ButtonId::ZoomToggle => return dispatch(Action::ToggleZoom, app, ui),
             ButtonId::ConfirmOk
             | ButtonId::ConfirmCancel
             | ButtonId::OverlayClose

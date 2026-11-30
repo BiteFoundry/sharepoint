@@ -27,8 +27,8 @@ use super::{
         resolve_upload_options_for_local_file, search_items_combined,
     },
     format::{
-        file_info_json, folder_listing_json, print_tree_nodes, render_image_to_stdout,
-        wrap_graph_permission_error, DetailHint,
+        file_info_json, folder_listing_json, print_cat_ansi, print_info_ansi, print_tree_nodes,
+        render_image_to_stdout, wrap_graph_permission_error, DetailHint,
     },
 };
 
@@ -190,6 +190,10 @@ pub(super) async fn cmd_info(
     offline: bool,
     as_json: bool,
     full: bool,
+    print_ansi: bool,
+    use_pager: bool,
+    theme_override: Option<&str>,
+    no_nerd_fonts: bool,
 ) -> Result<()> {
     let (_, graph, storage) = init_runtime(config, offline).await?;
     let target_drive = resolver::resolve_target_drive(
@@ -225,6 +229,18 @@ pub(super) async fn cmd_info(
             output["versions_has_more"] = json!(page.has_more);
         }
         println!("{}", serde_json::to_string_pretty(&output)?);
+    } else if print_ansi || use_pager {
+        let ver_ref = vers
+            .as_ref()
+            .map(|page| (page.versions.as_slice(), page.has_more));
+        print_info_ansi(
+            config,
+            &item,
+            ver_ref,
+            theme_override,
+            no_nerd_fonts,
+            use_pager,
+        )?;
     } else {
         println!("Name:      {}", sanitize_terminal_inline(&item.name));
         println!("ID:        {}", sanitize_terminal_inline(&item.id));
@@ -288,6 +304,10 @@ pub(super) async fn cmd_cat(
     site: Option<String>,
     max_bytes: usize,
     as_json: bool,
+    print_ansi: bool,
+    use_pager: bool,
+    theme_override: Option<&str>,
+    no_nerd_fonts: bool,
 ) -> Result<()> {
     let (_, graph, storage) = init_runtime(config, false).await?;
     let target_drive = resolver::resolve_target_drive(
@@ -328,6 +348,15 @@ pub(super) async fn cmd_cat(
                 "content": text,
             }))?
         );
+    } else if print_ansi || use_pager {
+        print_cat_ansi(
+            config,
+            &item,
+            &text,
+            theme_override,
+            no_nerd_fonts,
+            use_pager,
+        )?;
     } else {
         let safe_text = sanitize_terminal_text(&text);
         io::stdout().lock().write_all(safe_text.as_bytes())?;

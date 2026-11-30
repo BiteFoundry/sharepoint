@@ -107,6 +107,55 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
             Ok(()) => ui.toast(format!("Copied URL: {url}"), ToastKind::Success),
             Err(err) => ui.toast(format!("Clipboard error: {err}"), ToastKind::Error),
         },
+        Action::YankSelectedLink => {
+            let link = app.active_item().and_then(|item| {
+                app.created_share_links
+                    .get(&item.id)
+                    .cloned()
+                    .or(item.web_url)
+            });
+            if let Some(url) = link {
+                yank_value("URL", &url, ui);
+            } else {
+                ui.toast("No share or web URL for selected item", ToastKind::Warning);
+            }
+        }
+        Action::YankSelectedPath => {
+            let path = app
+                .active_item()
+                .map(|item| item.display_path())
+                .unwrap_or_else(|| app.breadcrumb_label());
+            yank_value("path", &path, ui);
+        }
+        Action::YankSelectedId => {
+            let id = app
+                .active_item()
+                .map(|item| item.effective_item_id().to_string())
+                .or_else(|| app.active_drive_id());
+            if let Some(val) = id {
+                yank_value("ID", &val, ui);
+            } else {
+                ui.toast("No item or drive ID selected", ToastKind::Warning);
+            }
+        }
+        Action::YankSelectedQuick => {
+            if let Some(item) = app.active_item() {
+                if let Some(url) = app
+                    .created_share_links
+                    .get(&item.id)
+                    .cloned()
+                    .or(item.web_url.clone())
+                {
+                    yank_value("link", &url, ui);
+                } else {
+                    let path = item.display_path();
+                    yank_value("path", &path, ui);
+                }
+            } else {
+                let path = app.breadcrumb_label();
+                yank_value("path", &path, ui);
+            }
+        }
         Action::RefreshAll => {
             app.invalidate_active_item_caches(ui);
             let active_sid = app.active_site_id();
@@ -202,6 +251,8 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
         | Action::Focus(_)
         | Action::NextFocus
         | Action::PrevFocus
+        | Action::ToggleZoom
+        | Action::Unzoom
         | Action::ToggleNavRail
         | Action::SelectNarrowPane(_)
         | Action::CycleSortMode
@@ -211,6 +262,16 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
         | Action::ScrollPageDown
         | Action::ScrollTop
         | Action::ScrollBottom
+        | Action::PreviewScrollDown
+        | Action::PreviewScrollUp
+        | Action::PreviewScrollHalfPageDown
+        | Action::PreviewScrollHalfPageUp
+        | Action::BeginLeader(_)
+        | Action::LeaderChord(_)
+        | Action::CancelLeader
+        | Action::GoSidebar
+        | Action::GoFiles
+        | Action::GoPreview
         | Action::MouseScroll { .. }
         | Action::Activate
         | Action::NavExpand
@@ -224,6 +285,7 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
         | Action::DownloadSelected
         | Action::OpenFilePicker
         | Action::UploadLocalFile(_)
+        | Action::ExecuteUploadLocalFile(_)
         | Action::UploadClipboardImage
         | Action::OpenNewFolder
         | Action::CreateFolder { .. }
@@ -254,4 +316,16 @@ pub(super) fn dispatch_remaining(action: Action, app: &mut AppState, ui: &mut Ui
     }
 
     false
+}
+
+fn yank_value(label: &str, value: &str, ui: &mut UiState) {
+    #[cfg(not(test))]
+    let _ = copy_text_to_clipboard(value);
+    let seq = if std::env::var_os("TMUX").is_some() {
+        bitefoundry_tui_mouse::encode_osc52_tmux(value)
+    } else {
+        bitefoundry_tui_mouse::encode_osc52(value)
+    };
+    ui.pending_osc52 = Some(seq);
+    ui.toast(format!("Copied {label}: {value}"), ToastKind::Success);
 }

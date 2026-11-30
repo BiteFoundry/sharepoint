@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use bitefoundry_html::NativeHtmlServer;
 use bitefoundry_theme::ThemePickerLayout;
+use bitefoundry_tui_chrome::{IconSet, LeaderState};
 use bitefoundry_tui_mouse::{
     ClickTracker, DragSelectionState, HoverState, PaneDividerDrag, ScrollbarDrag,
 };
@@ -233,6 +234,9 @@ pub enum UiMsg {
 
 pub struct UiState {
     pub focus: Focus,
+    pub zoomed_pane: Option<Focus>,
+    pub leader: Option<LeaderState>,
+    pub icons: IconSet,
     pub overlays: Vec<Overlay>,
     pub hitmap: HitMap,
     pub toasts: ToastQueue,
@@ -287,6 +291,16 @@ impl UiState {
     }
 
     pub fn from_config_with_theme(cfg: &AppConfig, cli_theme_override: Option<&str>) -> Self {
+        let mut s = Self::from_config_with_options(cfg, cli_theme_override, false);
+        s.icons = IconSet::unicode();
+        s
+    }
+
+    pub fn from_config_with_options(
+        cfg: &AppConfig,
+        cli_theme_override: Option<&str>,
+        no_nerd_fonts: bool,
+    ) -> Self {
         let caps = img_preview::detect_graphics_caps(cfg.image_protocol);
         let active_name = cli_theme_override
             .map(str::trim)
@@ -306,6 +320,9 @@ impl UiState {
         );
         Self {
             focus: Focus::List,
+            zoomed_pane: None,
+            leader: None,
+            icons: IconSet::resolve(no_nerd_fonts),
             overlays: Vec::new(),
             hitmap: HitMap::default(),
             toasts: ToastQueue::default(),
@@ -375,7 +392,12 @@ impl UiState {
         self.overlays.last().is_some_and(Overlay::accepts_text)
     }
 
+    pub fn is_zoomed(&self) -> bool {
+        self.zoomed_pane.is_some()
+    }
+
     pub fn push_overlay(&mut self, overlay: Overlay) {
+        self.leader = None;
         self.clicks.reset();
         self.overlays.push(overlay);
     }
