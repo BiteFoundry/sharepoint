@@ -9,7 +9,7 @@ mod requests;
 mod state;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use helpers::{copy_text_to_clipboard, ui_pref_updates};
 pub use state::{

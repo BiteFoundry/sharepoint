@@ -2,20 +2,22 @@
 //! pixel graphics overlay flush, mouse capture, event loop, and shared IPC daemon attachment.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::io::{self, BufWriter, Stdout, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use bitefoundry_tui_chrome::{
-    is_actionable_key, is_safe_terminal_area, restore_terminal_best_effort, SyncGuard,
+    coalesce_pushed_event, earliest_deadline, is_actionable_key, is_safe_terminal_area,
+    restore_terminal_best_effort, EventReader, FramePacer, SyncGuard, BATCH_EVENT_CAP,
+    BATCH_TIME_CAP,
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::buffer::{Buffer, CellDiffOption, CellWidth};
 use ratatui::crossterm::event::{
     DisableFocusChange, EnableFocusChange, Event as CrosstermEvent, KeyboardEnhancementFlags,
-    MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    MouseEvent, MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
@@ -254,150 +256,133 @@ const TERMINAL_WRITE_BUFFER: usize = 64 * 1024;
 
 type TuiBackend = CrosstermBackend<BufWriter<Stdout>>;
 
-/// How long the reader thread blocks in `crossterm::event::poll` before re-checking its stop
-/// flag; bounds how long `TerminalEventReader::pause` waits.
-const EVENT_READER_POLL: Duration = Duration::from_millis(25);
+const ACTIVITY_THROTTLE: Duration = Duration::from_secs(5);
+const SPINNER_TICK_INTERVAL: Duration = Duration::from_millis(120);
 
-enum ReaderMsg {
-    Event(CrosstermEvent),
-    Eof,
+fn has_active_spinner(app: &AppState, ui: &UiState) -> bool {
+    app.sync_busy || ui.tasks.first_running().is_some()
 }
 
-/// Terminal input read on a dedicated OS thread and handed to the event loop over an
-/// unbounded channel.
-///
-/// `crossterm::event::EventStream` reads through crossterm's global event reader from the
-/// async runtime: on Windows a read parks a Tokio worker until the next console event, and a
-/// stream dropped and recreated around a resize can lose its waker. Here the blocking
-/// `poll`/`read` pair never runs on Tokio, and `recv` is a plain channel receive.
-///
-/// `pause` stops and joins the thread so a VT probe (cell pixel size after a Windows resize)
-/// can read the console's reply itself; `resume` starts reading again.
-struct TerminalEventReader {
-    rx: mpsc::UnboundedReceiver<ReaderMsg>,
-    tx: mpsc::UnboundedSender<ReaderMsg>,
-    stop: Arc<AtomicBool>,
-    handle: Option<std::thread::JoinHandle<()>>,
-    peeked: Option<CrosstermEvent>,
-    eof_seen: bool,
+fn next_ui_deadline(app: &AppState, ui: &UiState, now: Instant) -> Option<Instant> {
+    let spinner = has_active_spinner(app, ui).then(|| now + SPINNER_TICK_INTERVAL);
+    earliest_deadline(spinner, ui.toasts.next_expiry())
 }
 
-impl TerminalEventReader {
-    fn start() -> Self {
-        let (tx, rx) = mpsc::unbounded_channel();
-        let mut reader = Self {
-            rx,
-            tx,
-            stop: Arc::new(AtomicBool::new(false)),
-            handle: None,
-            peeked: None,
-            eof_seen: false,
-        };
-        reader.resume();
-        reader
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LayoutSnapshot {
+    overlays_len: usize,
+    top_overlay: Option<ui::overlays::OverlayKind>,
+    focus: ui::app::Focus,
+    show_nav_rail: bool,
+    narrow_pane: ui::app::NarrowPane,
+    density: crate::config::DensityMode,
+    nav_width_override: Option<u16>,
+    list_width_override: Option<u16>,
+    collapsed_sections_len: usize,
+    collapsed_sites_len: usize,
+    active_source: std::mem::Discriminant<ui::app::ActiveViewSource>,
+    loading_folder: bool,
+    folder_depth: usize,
+    items_len: usize,
+    active_selected_idx: Option<usize>,
+    term_size: (u16, u16),
+}
 
-    #[cfg(test)]
-    fn from_channel(
-        tx: mpsc::UnboundedSender<ReaderMsg>,
-        rx: mpsc::UnboundedReceiver<ReaderMsg>,
-    ) -> Self {
+impl LayoutSnapshot {
+    fn capture(app: &AppState, ui: &UiState) -> Self {
         Self {
-            rx,
-            tx,
-            stop: Arc::new(AtomicBool::new(true)),
-            handle: None,
-            peeked: None,
-            eof_seen: false,
+            overlays_len: ui.overlays.len(),
+            top_overlay: ui.overlays.last().map(Overlay::kind),
+            focus: ui.focus,
+            show_nav_rail: ui.show_nav_rail,
+            narrow_pane: ui.narrow_pane,
+            density: ui.density,
+            nav_width_override: ui.nav_width_override,
+            list_width_override: ui.list_width_override,
+            collapsed_sections_len: ui.collapsed_sections.len(),
+            collapsed_sites_len: ui.collapsed_sites.len(),
+            active_source: std::mem::discriminant(&app.active_source),
+            loading_folder: app.loading_folder,
+            folder_depth: app.folder_stack.len(),
+            items_len: app.current_items.len(),
+            active_selected_idx: ui.list_scroll.selected_idx,
+            term_size: (ui.term_width, ui.term_height),
         }
-    }
-
-    fn resume(&mut self) {
-        if self.handle.is_some() {
-            return;
-        }
-        self.stop.store(false, Ordering::Release);
-        let stop = Arc::clone(&self.stop);
-        let tx = self.tx.clone();
-        self.handle = std::thread::Builder::new()
-            .name("tui-event-reader".to_string())
-            .spawn(move || {
-                while !stop.load(Ordering::Acquire) {
-                    match ratatui::crossterm::event::poll(EVENT_READER_POLL) {
-                        Ok(true) => match ratatui::crossterm::event::read() {
-                            Ok(ev) => {
-                                if tx.send(ReaderMsg::Event(ev)).is_err() {
-                                    break;
-                                }
-                            }
-                            Err(_) => {
-                                let _ = tx.send(ReaderMsg::Eof);
-                                break;
-                            }
-                        },
-                        Ok(false) => {}
-                        Err(_) => {
-                            let _ = tx.send(ReaderMsg::Eof);
-                            break;
-                        }
-                    }
-                }
-            })
-            .ok();
-    }
-
-    fn pause(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-    }
-
-    /// Next terminal event; `None` once the terminal input ended or failed.
-    async fn recv(&mut self) -> Option<CrosstermEvent> {
-        if let Some(ev) = self.peeked.take() {
-            return Some(ev);
-        }
-        if self.eof_seen {
-            return None;
-        }
-        match self.rx.recv().await {
-            Some(ReaderMsg::Event(ev)) => Some(ev),
-            Some(ReaderMsg::Eof) | None => None,
-        }
-    }
-
-    /// Drains any consecutive queued `MouseEventKind::Moved` events, returning the latest one
-    /// and stashing the first non-`Moved` event in `self.peeked` so no input is lost.
-    fn drain_coalesced_moved(
-        &mut self,
-        mut latest: ratatui::crossterm::event::MouseEvent,
-    ) -> ratatui::crossterm::event::MouseEvent {
-        while let Ok(msg) = self.rx.try_recv() {
-            match msg {
-                ReaderMsg::Event(CrosstermEvent::Mouse(m))
-                    if matches!(m.kind, MouseEventKind::Moved) =>
-                {
-                    latest = m;
-                }
-                ReaderMsg::Event(other) => {
-                    self.peeked = Some(other);
-                    break;
-                }
-                ReaderMsg::Eof => {
-                    self.eof_seen = true;
-                    break;
-                }
-            }
-        }
-        latest
     }
 }
 
-impl Drop for TerminalEventReader {
-    fn drop(&mut self) {
-        self.pause();
+fn event_invalidates_hitmap(ev: &CrosstermEvent) -> bool {
+    matches!(
+        ev,
+        CrosstermEvent::Resize(_, _)
+            | CrosstermEvent::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(_)
+                    | MouseEventKind::ScrollUp
+                    | MouseEventKind::ScrollDown,
+                ..
+            })
+    )
+}
+
+enum LoopStep {
+    Continue,
+    Quit,
+}
+
+struct EventLoopState {
+    dirty: bool,
+    pending_resize: bool,
+    last_activity_sent: Option<Instant>,
+}
+
+fn handle_terminal_event(
+    ev: CrosstermEvent,
+    app: &mut AppState,
+    ui: &mut UiState,
+    loop_state: &mut EventLoopState,
+) -> LoopStep {
+    if loop_state
+        .last_activity_sent
+        .is_none_or(|t| t.elapsed() >= ACTIVITY_THROTTLE)
+    {
+        app.sync_ctrl.request(SyncCommand::NotifyUserActivity);
+        loop_state.last_activity_sent = Some(Instant::now());
     }
+    let maybe_action = match ev {
+        CrosstermEvent::Key(key) if is_actionable_key(key) => event::key_to_action(
+            key,
+            ui.effective_focus(),
+            &ui.keymap,
+            ui.accepts_text_input(),
+        ),
+        CrosstermEvent::Mouse(mouse) if matches!(mouse.kind, MouseEventKind::Moved) => {
+            if action::handle_mouse_move(mouse.column, mouse.row, ui) {
+                loop_state.dirty = true;
+            }
+            None
+        }
+        CrosstermEvent::Mouse(mouse) => event::mouse_to_action(mouse, &ui.hitmap),
+        CrosstermEvent::Paste(text) => Some(Action::Paste(text)),
+        CrosstermEvent::Resize(w, h) => {
+            ui.term_width = w;
+            ui.term_height = h;
+            loop_state.pending_resize = true;
+            loop_state.dirty = true;
+            None
+        }
+        CrosstermEvent::FocusGained => {
+            app.sync_ctrl.request(SyncCommand::FocusGained);
+            None
+        }
+        _ => None,
+    };
+    if let Some(act) = maybe_action {
+        loop_state.dirty = true;
+        if action::dispatch(act, app, ui) {
+            return LoopStep::Quit;
+        }
+    }
+    LoopStep::Continue
 }
 
 struct TerminalGuard {
@@ -525,6 +510,10 @@ pub async fn run_tui(
     };
 
     let mut ui = UiState::from_config_with_theme(&config, theme_override.as_deref());
+    if let Ok(sz) = terminal.size() {
+        ui.term_width = sz.width;
+        ui.term_height = sz.height;
+    }
     ui.graphics_caps = probed_caps;
     let mut app = AppState::new(
         config,
@@ -537,26 +526,32 @@ pub async fn run_tui(
     );
     app.spawn_bootstrap_from_cache();
     sync_ctrl.request(SyncCommand::Bootstrap);
+    draw_frame(&mut terminal, &mut app, &mut ui, &mut guard)?;
 
-    let mut events = TerminalEventReader::start();
-    let mut tick = tokio::time::interval(Duration::from_millis(120));
-    let mut dirty = true;
-    // A burst of Resize events (dragging a window edge) is answered once, before the next
-    // frame, rather than once per event.
-    let mut pending_resize = false;
-    let mut last_activity_sent: Option<Instant> = None;
+    let (term_ev_tx, mut term_ev_rx) = mpsc::unbounded_channel::<CrosstermEvent>();
+    let event_reader = EventReader::spawn(move |ev| term_ev_tx.send(ev).is_ok())?;
+    let mut pacer = FramePacer::default();
+    pacer.mark_rendered(Instant::now());
+    let mut loop_state = EventLoopState {
+        dirty: false,
+        pending_resize: false,
+        last_activity_sent: None,
+    };
+    let mut force_immediate_draw = false;
+    let mut next_spinner_at: Option<Instant> = None;
+    let mut term_backlog: VecDeque<CrosstermEvent> = VecDeque::new();
 
     loop {
-        if pending_resize {
-            pending_resize = false;
-            // Windows answers the cell-size VT probe on console input: stop the reader thread
+        if loop_state.pending_resize {
+            loop_state.pending_resize = false;
+            // Windows answers the cell-size VT probe on console input: pause the reader thread
             // so the probe reads its own reply, then restore ConPTY mouse capture and resume.
             #[cfg(windows)]
             {
-                events.pause();
+                event_reader.pause();
                 img_preview::refresh_cell_pixel_size(&mut ui.graphics_caps);
                 let _ = guard.chrome.set_mouse_capture(ui.hover.capture_enabled);
-                events.resume();
+                event_reader.resume();
             }
             #[cfg(not(windows))]
             {
@@ -570,86 +565,265 @@ pub async fn run_tui(
             } else {
                 app.ensure_inspector_loaded(&ui);
             }
-            dirty = true;
+            loop_state.dirty = true;
+            force_immediate_draw = true;
         }
 
-        if dirty {
-            draw_frame(&mut terminal, &mut app, &mut ui, &mut guard)?;
-            dirty = false;
+        if ui.mouse_capture_dirty {
+            ui.mouse_capture_dirty = false;
+            let _ = guard.chrome.set_mouse_capture(ui.hover.capture_enabled);
         }
 
-        tokio::select! {
-            maybe_ev = events.recv() => {
-                let Some(ev) = maybe_ev else { break; };
-                if last_activity_sent.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
-                    app.sync_ctrl.request(SyncCommand::NotifyUserActivity);
-                    last_activity_sent = Some(Instant::now());
-                }
-                let maybe_action = match ev {
-                    CrosstermEvent::Key(key) if is_actionable_key(key) => {
-                        event::key_to_action(key, ui.effective_focus(), &ui.keymap, ui.accepts_text_input())
-                    }
-                    CrosstermEvent::Mouse(mouse) if matches!(mouse.kind, MouseEventKind::Moved) => {
-                        let latest = events.drain_coalesced_moved(mouse);
-                        if action::handle_mouse_move(latest.column, latest.row, &mut ui) {
-                            dirty = true;
+        if let Some(seq) = ui.pending_osc52.take() {
+            let out = terminal.backend_mut();
+            let _ = out.write_all(seq.as_bytes());
+            let _ = out.flush();
+        }
+
+        if loop_state.dirty {
+            let now = Instant::now();
+            if force_immediate_draw || pacer.next_render_delay(now).is_none() {
+                draw_frame(&mut terminal, &mut app, &mut ui, &mut guard)?;
+                pacer.mark_rendered(Instant::now());
+                loop_state.dirty = false;
+                force_immediate_draw = false;
+            }
+        }
+
+        let mut should_quit = false;
+        let mut need_redraw_before_coalesce = false;
+        if term_backlog.is_empty() {
+            let now = Instant::now();
+            if !has_active_spinner(&app, &ui) {
+                next_spinner_at = None;
+            } else if next_spinner_at.is_none() {
+                next_spinner_at = Some(now + SPINNER_TICK_INTERVAL);
+            }
+            let ui_deadline = if let Some(sp_at) = next_spinner_at {
+                earliest_deadline(Some(sp_at), ui.toasts.next_expiry())
+            } else {
+                next_ui_deadline(&app, &ui, now)
+            };
+            let render_deadline = if loop_state.dirty {
+                pacer.next_render_deadline(now)
+            } else {
+                None
+            };
+            let wake_deadline = earliest_deadline(ui_deadline, render_deadline);
+
+            tokio::select! {
+                () = async {
+                    match wake_deadline {
+                        Some(deadline) => {
+                            tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
                         }
-                        None
+                        None => std::future::pending::<()>().await,
                     }
-                    CrosstermEvent::Mouse(mouse) => event::mouse_to_action(mouse, &ui.hitmap),
-                    CrosstermEvent::Paste(text) => Some(Action::Paste(text)),
-                    CrosstermEvent::Resize(w, h) => {
-                        ui.term_width = w;
-                        ui.term_height = h;
-                        pending_resize = true;
-                        dirty = true;
-                        None
+                } => {
+                    let tick_now = Instant::now();
+                    let before = ui.toasts.len();
+                    ui.toasts.tick(tick_now);
+                    if ui.toasts.len() != before {
+                        loop_state.dirty = true;
                     }
-                    CrosstermEvent::FocusGained => {
-                        app.sync_ctrl.request(SyncCommand::FocusGained);
-                        None
+                    if has_active_spinner(&app, &ui) {
+                        if next_spinner_at.is_none_or(|at| tick_now >= at) {
+                            ui.spinner_tick = ui.spinner_tick.wrapping_add(1);
+                            next_spinner_at = Some(tick_now + SPINNER_TICK_INTERVAL);
+                            loop_state.dirty = true;
+                        }
+                    } else {
+                        next_spinner_at = None;
                     }
-                    _ => None,
-                };
-                if let Some(act) = maybe_action {
-                    dirty = true;
-                    if action::dispatch(act, &mut app, &mut ui) {
-                        break;
+                }
+                Some(core_ev) = core_rx.recv() => {
+                    let before = LayoutSnapshot::capture(&app, &ui);
+                    app.apply_core_event(core_ev, &mut ui);
+                    loop_state.dirty = true;
+                    if LayoutSnapshot::capture(&app, &ui) != before {
+                        need_redraw_before_coalesce = true;
                     }
-                    if ui.mouse_capture_dirty {
-                        ui.mouse_capture_dirty = false;
-                        let _ = guard.chrome.set_mouse_capture(ui.hover.capture_enabled);
+                }
+                Some(ui_msg) = ui_rx.recv() => {
+                    let before = LayoutSnapshot::capture(&app, &ui);
+                    app.apply_ui_msg(ui_msg, &mut ui);
+                    loop_state.dirty = true;
+                    if LayoutSnapshot::capture(&app, &ui) != before {
+                        need_redraw_before_coalesce = true;
                     }
-                    if let Some(seq) = ui.pending_osc52.take() {
-                        let out = terminal.backend_mut();
-                        let _ = out.write_all(seq.as_bytes());
-                        let _ = out.flush();
+                }
+                maybe_ev = term_ev_rx.recv() => {
+                    match maybe_ev {
+                        Some(ev) => {
+                            let mut coalesced = Vec::with_capacity(1);
+                            coalesce_pushed_event(&mut coalesced, ev);
+                            while matches!(
+                                coalesced.last(),
+                                Some(CrosstermEvent::Mouse(MouseEvent {
+                                    kind: MouseEventKind::Moved,
+                                    ..
+                                }))
+                            ) {
+                                match term_ev_rx.try_recv() {
+                                    Ok(next_ev) => {
+                                        let is_moved = matches!(
+                                            next_ev,
+                                            CrosstermEvent::Mouse(MouseEvent {
+                                                kind: MouseEventKind::Moved,
+                                                ..
+                                            })
+                                        );
+                                        coalesce_pushed_event(&mut coalesced, next_ev);
+                                        if !is_moved {
+                                            break;
+                                        }
+                                    }
+                                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                                        should_quit = true;
+                                        break;
+                                    }
+                                    Err(mpsc::error::TryRecvError::Empty) => break,
+                                }
+                            }
+                            term_backlog.extend(coalesced);
+                        }
+                        None => should_quit = true,
                     }
                 }
             }
-            Some(core_ev) = core_rx.recv() => {
-                app.apply_core_event(core_ev, &mut ui);
-                dirty = true;
+        }
+        if should_quit {
+            break;
+        }
+
+        if let Some(ev) = term_backlog.pop_front() {
+            let invalidates = event_invalidates_hitmap(&ev);
+            let before = LayoutSnapshot::capture(&app, &ui);
+            if matches!(
+                handle_terminal_event(ev, &mut app, &mut ui, &mut loop_state),
+                LoopStep::Quit
+            ) {
+                should_quit = true;
             }
-            Some(ui_msg) = ui_rx.recv() => {
-                app.apply_ui_msg(ui_msg, &mut ui);
-                dirty = true;
+            if invalidates || LayoutSnapshot::capture(&app, &ui) != before {
+                need_redraw_before_coalesce = true;
             }
-            _ = tick.tick() => {
-                let had_toast = ui.toasts.latest().is_some();
-                ui.toasts.prune_expired();
-                let toast_changed = had_toast != ui.toasts.latest().is_some();
-                if app.sync_busy || !ui.tasks.is_empty() || toast_changed {
-                    ui.spinner_tick = ui.spinner_tick.wrapping_add(1);
-                    dirty = true;
+        }
+        if should_quit {
+            break;
+        }
+
+        // Dual-bounded event draining (BATCH_EVENT_CAP = 4096, BATCH_TIME_CAP = 16ms) with
+        // hover-storm coalescing, stopping immediately after clicks, wheel scrolls, resizes,
+        // or any layout/overlay/selection change so subsequent clicks hit-test a fresh hitmap.
+        let batch_start = Instant::now();
+        let mut drained = 0usize;
+        while drained < BATCH_EVENT_CAP
+            && batch_start.elapsed() < BATCH_TIME_CAP
+            && !ui.mouse_capture_dirty
+            && !need_redraw_before_coalesce
+        {
+            let mut progressed = false;
+            while drained < BATCH_EVENT_CAP && batch_start.elapsed() < BATCH_TIME_CAP {
+                match core_rx.try_recv() {
+                    Ok(ev) => {
+                        let before = LayoutSnapshot::capture(&app, &ui);
+                        app.apply_core_event(ev, &mut ui);
+                        loop_state.dirty = true;
+                        drained += 1;
+                        progressed = true;
+                        if LayoutSnapshot::capture(&app, &ui) != before {
+                            need_redraw_before_coalesce = true;
+                            break;
+                        }
+                    }
+                    Err(_) => break,
                 }
             }
+            if need_redraw_before_coalesce {
+                break;
+            }
+            while drained < BATCH_EVENT_CAP && batch_start.elapsed() < BATCH_TIME_CAP {
+                match ui_rx.try_recv() {
+                    Ok(msg) => {
+                        let before = LayoutSnapshot::capture(&app, &ui);
+                        app.apply_ui_msg(msg, &mut ui);
+                        loop_state.dirty = true;
+                        drained += 1;
+                        progressed = true;
+                        if LayoutSnapshot::capture(&app, &ui) != before {
+                            need_redraw_before_coalesce = true;
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            if need_redraw_before_coalesce {
+                break;
+            }
+            if term_backlog.is_empty() {
+                let mut coalesced: Vec<CrosstermEvent> = Vec::new();
+                while drained < BATCH_EVENT_CAP && batch_start.elapsed() < BATCH_TIME_CAP {
+                    match term_ev_rx.try_recv() {
+                        Ok(ev) => {
+                            let stops_pull = event_invalidates_hitmap(&ev);
+                            coalesce_pushed_event(&mut coalesced, ev);
+                            drained += 1;
+                            progressed = true;
+                            if stops_pull {
+                                break;
+                            }
+                        }
+                        Err(mpsc::error::TryRecvError::Disconnected) => {
+                            should_quit = true;
+                            break;
+                        }
+                        Err(mpsc::error::TryRecvError::Empty) => break,
+                    }
+                }
+                term_backlog.extend(coalesced);
+            }
+            while let Some(ev) = term_backlog.pop_front() {
+                if ui.mouse_capture_dirty {
+                    term_backlog.push_front(ev);
+                    break;
+                }
+                let invalidates = event_invalidates_hitmap(&ev);
+                let before = LayoutSnapshot::capture(&app, &ui);
+                progressed = true;
+                if matches!(
+                    handle_terminal_event(ev, &mut app, &mut ui, &mut loop_state),
+                    LoopStep::Quit
+                ) {
+                    should_quit = true;
+                    break;
+                }
+                if invalidates || LayoutSnapshot::capture(&app, &ui) != before {
+                    need_redraw_before_coalesce = true;
+                    break;
+                }
+                if batch_start.elapsed() >= BATCH_TIME_CAP {
+                    break;
+                }
+            }
+            if should_quit || need_redraw_before_coalesce || !progressed {
+                break;
+            }
+        }
+        if need_redraw_before_coalesce {
+            force_immediate_draw = true;
+        }
+        if should_quit {
+            break;
         }
     }
 
-    events.pause();
+    event_reader.pause();
+    drop(event_reader);
     app.html_server.shutdown();
     app.sync_ctrl.request(SyncCommand::Shutdown);
+    drop(guard);
     Ok(())
 }
 
@@ -882,31 +1056,55 @@ mod tests {
     use crate::ui::overlays::image_preview::ImagePreviewOverlay;
 
     #[tokio::test]
-    async fn terminal_event_reader_delivers_events_in_order_and_ends_on_eof() {
+    async fn event_reader_channel_try_recv_is_non_blocking_and_wakes_immediately() {
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-        let (tx, rx) = mpsc::unbounded_channel();
-        let mut reader = TerminalEventReader::from_channel(tx.clone(), rx);
-        // No reader thread is running: pausing is a no-op and must not block.
-        reader.pause();
+        let (tx, mut rx) = mpsc::unbounded_channel::<CrosstermEvent>();
 
-        let key = CrosstermEvent::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
-        tx.send(ReaderMsg::Event(key.clone())).unwrap();
-        tx.send(ReaderMsg::Event(CrosstermEvent::Resize(100, 40)))
-            .unwrap();
-        tx.send(ReaderMsg::Eof).unwrap();
+        // Empty queue returns immediately without blocking.
+        let t0 = Instant::now();
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        assert!(t0.elapsed() < Duration::from_millis(5));
 
-        async fn next(r: &mut TerminalEventReader) -> Option<CrosstermEvent> {
-            tokio::time::timeout(Duration::from_secs(1), r.recv())
-                .await
-                .expect("recv blocked")
-        }
-        assert_eq!(next(&mut reader).await, Some(key));
-        assert_eq!(
-            next(&mut reader).await,
-            Some(CrosstermEvent::Resize(100, 40))
-        );
-        assert_eq!(next(&mut reader).await, None, "Eof ends the event loop");
+        // Async recv wakes immediately on single keystroke without waiting for any tick.
+        let tx_bg = tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let _ = tx_bg.send(CrosstermEvent::Key(KeyEvent::new(
+                KeyCode::Char('j'),
+                KeyModifiers::NONE,
+            )));
+        });
+        let t1 = Instant::now();
+        let ev = tokio::time::timeout(Duration::from_millis(100), rx.recv())
+            .await
+            .expect("recv must wake immediately");
+        assert!(matches!(
+            ev,
+            Some(CrosstermEvent::Key(KeyEvent {
+                code: KeyCode::Char('j'),
+                ..
+            }))
+        ));
+        assert!(t1.elapsed() < Duration::from_millis(80));
+
+        // Subsequent try_recv does not poison future async recv wakers.
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        let _ = tx.send(CrosstermEvent::Resize(100, 40));
+        let ev2 = tokio::time::timeout(Duration::from_millis(50), rx.recv())
+            .await
+            .expect("second recv must wake immediately after try_recv");
+        assert_eq!(ev2, Some(CrosstermEvent::Resize(100, 40)));
+
+        // Dropping all senders reports clean EOF.
+        drop(tx);
+        assert!(rx.recv().await.is_none());
     }
 
     fn sample_graphic(
@@ -1232,35 +1430,139 @@ mod tests {
         assert!(bitefoundry_tui_mouse::VT_DISABLE_MOUSE.contains("\x1b[?1003l"));
     }
 
-    #[tokio::test]
-    async fn coalesces_burst_of_mouse_moved_events_without_dropping_next_key() {
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+    #[test]
+    fn coalesces_burst_of_mouse_moved_events_without_dropping_next_key() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-        let (tx, rx) = mpsc::unbounded_channel();
-        let mut reader = TerminalEventReader::from_channel(tx.clone(), rx);
-        let mk_move = |col: u16, row: u16| MouseEvent {
-            kind: MouseEventKind::Moved,
-            column: col,
-            row,
-            modifiers: KeyModifiers::NONE,
+        let mk_move = |col: u16, row: u16| {
+            CrosstermEvent::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            })
         };
-        tx.send(ReaderMsg::Event(CrosstermEvent::Mouse(mk_move(10, 4))))
-            .unwrap();
-        tx.send(ReaderMsg::Event(CrosstermEvent::Mouse(mk_move(11, 4))))
-            .unwrap();
-        tx.send(ReaderMsg::Event(CrosstermEvent::Mouse(mk_move(15, 7))))
-            .unwrap();
         let key = CrosstermEvent::Key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT));
-        tx.send(ReaderMsg::Event(key.clone())).unwrap();
+        let mut coalesced = Vec::new();
+        coalesce_pushed_event(&mut coalesced, mk_move(10, 4));
+        coalesce_pushed_event(&mut coalesced, mk_move(11, 4));
+        coalesce_pushed_event(&mut coalesced, mk_move(15, 7));
+        coalesce_pushed_event(&mut coalesced, key.clone());
 
-        let first = reader.recv().await.unwrap();
-        let CrosstermEvent::Mouse(m0) = first else {
-            panic!("expected initial mouse move");
-        };
-        let coalesced = reader.drain_coalesced_moved(m0);
-        assert_eq!((coalesced.column, coalesced.row), (15, 7));
+        assert_eq!(coalesced.len(), 2);
+        assert_eq!(coalesced[0], mk_move(15, 7));
+        assert_eq!(
+            coalesced[1], key,
+            "following non-Moved event must not be dropped"
+        );
+    }
 
-        let next = reader.recv().await.unwrap();
-        assert_eq!(next, key, "following non-Moved event must not be dropped");
+    #[test]
+    fn event_invalidates_hitmap_for_clicks_scrolls_and_resizes() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton};
+
+        let click = CrosstermEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 10,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+        let wheel = CrosstermEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 10,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+        let moved = CrosstermEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 10,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(event_invalidates_hitmap(&click));
+        assert!(event_invalidates_hitmap(&wheel));
+        assert!(event_invalidates_hitmap(&CrosstermEvent::Resize(100, 30)));
+        assert!(!event_invalidates_hitmap(&moved));
+        assert!(!event_invalidates_hitmap(&CrosstermEvent::Key(
+            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)
+        )));
+    }
+
+    #[tokio::test]
+    async fn next_ui_deadline_returns_none_when_idle_and_earliest_when_active() {
+        let (mut app, mut ui) = crate::ui::app::tests::make_test_app();
+        let now = Instant::now();
+
+        // Completely idle: no sync spinner, no running task, no toasts -> None (0 wakeups/sec).
+        assert_eq!(next_ui_deadline(&app, &ui, now), None);
+
+        // Sync busy -> 120ms spinner deadline.
+        app.sync_busy = true;
+        assert_eq!(
+            next_ui_deadline(&app, &ui, now),
+            Some(now + SPINNER_TICK_INTERVAL)
+        );
+        app.sync_busy = false;
+
+        // Running background task -> 120ms spinner deadline.
+        ui.tasks.begin("Downloading file");
+        assert_eq!(
+            next_ui_deadline(&app, &ui, now),
+            Some(now + SPINNER_TICK_INTERVAL)
+        );
+        ui.tasks.finish("Downloading file", None);
+        assert_eq!(next_ui_deadline(&app, &ui, now), None);
+
+        // Toast active while otherwise idle -> exact toast expiry deadline.
+        let toast_expiry = now + Duration::from_secs(4);
+        ui.toasts.push(crate::ui::toast::Toast {
+            message: "Uploaded".to_string(),
+            kind: crate::ui::toast::ToastKind::Success,
+            created: now,
+            ttl: Duration::from_secs(4),
+        });
+        assert_eq!(next_ui_deadline(&app, &ui, now), Some(toast_expiry));
+
+        // Both spinner (120ms) and toast (4s) active -> earliest deadline (spinner).
+        app.sync_busy = true;
+        assert_eq!(
+            next_ui_deadline(&app, &ui, now),
+            Some(now + SPINNER_TICK_INTERVAL)
+        );
+
+        // Toast expiring sooner than 120ms wins over spinner.
+        let soon_expiry = now + Duration::from_millis(40);
+        ui.toasts.push(crate::ui::toast::Toast {
+            message: "Quick".to_string(),
+            kind: crate::ui::toast::ToastKind::Info,
+            created: now,
+            ttl: Duration::from_millis(40),
+        });
+        assert_eq!(next_ui_deadline(&app, &ui, now), Some(soon_expiry));
+        app.sync_ctrl.request(SyncCommand::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn layout_snapshot_is_copy_and_detects_layout_changes() {
+        fn assert_copy<T: Copy>() {}
+        assert_copy::<LayoutSnapshot>();
+
+        let (mut app, mut ui) = crate::ui::app::tests::make_test_app();
+        let snap1 = LayoutSnapshot::capture(&app, &ui);
+        let snap1_copy = snap1;
+        assert_eq!(snap1, snap1_copy);
+
+        ui.push_overlay(Overlay::command_palette());
+        let snap2 = LayoutSnapshot::capture(&app, &ui);
+        assert_ne!(snap1, snap2);
+
+        ui.pop_overlay();
+        assert_eq!(LayoutSnapshot::capture(&app, &ui), snap1);
+
+        app.active_source = crate::ui::app::ActiveViewSource::Recent;
+        let snap3 = LayoutSnapshot::capture(&app, &ui);
+        assert_ne!(snap1, snap3);
+
+        app.sync_ctrl.request(SyncCommand::Shutdown);
     }
 }

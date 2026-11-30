@@ -45,6 +45,11 @@ use crate::{
     },
 };
 
+pub(crate) fn make_test_app() -> (AppState, UiState) {
+    let (app, ui, _rx) = test_app_and_ui_with_base_url(None);
+    (app, ui)
+}
+
 fn test_app_and_ui_with_base_url(
     base_url: Option<&str>,
 ) -> (AppState, UiState, mpsc::UnboundedReceiver<UiMsg>) {
