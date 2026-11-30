@@ -380,12 +380,9 @@ pub async fn run_tui(
     loop {
         if st.pending_resize {
             st.pending_resize = false;
-            #[cfg(windows)]
             refresh_cell_px_paused(Some(&event_reader), &guard, || {
                 img_preview::refresh_cell_pixel_size(&mut ui.graphics_caps);
             });
-            #[cfg(not(windows))]
-            img_preview::refresh_cell_pixel_size(&mut ui.graphics_caps);
 
             app.rendered_images.retain(|k, _| !k.starts_with("inline:"));
             if matches!(ui.overlays.last(), Some(Overlay::ImagePreview(_))) {
