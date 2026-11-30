@@ -1,6 +1,8 @@
 //! OAuth 2.0 authentication (PKCE loopback, Device Code Flow, Client Secret / env token)
-//! + OS keyring (`keyring`) with file fallback (`credentials.json`) + automatic refresh
+//! + OS keyring with file fallback (`credentials.json`) + automatic refresh
 //! + optional shared Microsoft 365 (`teams-cli`) session bootstrap.
+//!
+//! Backed by `bitefoundry_auth` (`m365`).
 
 mod external;
 mod jwt;
@@ -12,13 +14,19 @@ mod token_store;
 #[cfg(test)]
 mod tests;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+#[cfg(test)]
+use std::path::PathBuf;
+use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bitefoundry_auth::{
+    ExternalTokenBroker, ExternalTokenConfig, M365AppSpec, M365AuthManager, M365Tokens,
+    MemoryTokenStore, TokenStore,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
-use crate::config::AppConfig;
+use crate::config::{credential_fallback_path, AppConfig};
 
 pub use external::read_external_token_file;
 pub use jwt::{
@@ -43,6 +51,25 @@ pub const DEFAULT_SCOPES: &[&str] = &[
     "User.Read",
     "offline_access",
 ];
+
+/// Builds the SharePoint [`M365AppSpec`] consumed by `bitefoundry_auth::M365AuthManager`.
+pub fn sharepoint_app_spec(config: &AppConfig) -> M365AppSpec {
+    let scopes = if !config.scopes.is_empty() {
+        config.scopes.clone()
+    } else {
+        DEFAULT_SCOPES.iter().map(|s| (*s).to_string()).collect()
+    };
+    M365AppSpec {
+        app_name: "Microsoft SharePoint / OneDrive CLI".to_string(),
+        default_client_id: config.client_id.clone(),
+        default_tenant_id: config.tenant_id.clone(),
+        scopes,
+        keyring_service: "sharepoint-cli".to_string(),
+        fallback_path: credential_fallback_path(),
+        extra_ca_env: "SHAREPOINT_EXTRA_CA_PEM".to_string(),
+        external_env_prefix: "SHAREPOINT".to_string(),
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StoredTokens {
@@ -94,27 +121,38 @@ pub struct LoginOptions {
     pub port: Option<u16>,
 }
 
-#[derive(Clone, Default)]
-pub(super) struct ExternalTokenCache {
-    pub(super) env_token: Option<(String, StoredTokens)>,
-    pub(super) file_token: Option<(PathBuf, Option<std::time::SystemTime>, u64, StoredTokens)>,
-    pub(super) shared_file_token:
-        Option<(PathBuf, Option<std::time::SystemTime>, u64, StoredTokens)>,
-}
-
 #[derive(Clone)]
 pub struct AuthManager {
     pub(super) config: AppConfig,
-    pub(super) http: reqwest::Client,
+    pub(super) m365: M365AuthManager,
+    pub(super) external_broker: ExternalTokenBroker,
+    pub(super) shared_teams_broker: ExternalTokenBroker,
     pub(super) tokens: Arc<RwLock<Option<StoredTokens>>>,
     pub(super) refresh_mutex: Arc<tokio::sync::Mutex<()>>,
-    pub(super) external_cache: Arc<std::sync::Mutex<Option<ExternalTokenCache>>>,
-    pub(super) refresh_cmd_cooldown_until: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     pub(super) ephemeral: bool,
     #[cfg(test)]
     pub(super) token_path_override: Option<PathBuf>,
     #[cfg(test)]
     pub(super) legacy_teams_dir_override: Option<PathBuf>,
+}
+
+fn build_external_broker(config: &AppConfig) -> ExternalTokenBroker {
+    ExternalTokenBroker::new(ExternalTokenConfig::from_prefix("SHAREPOINT"))
+        .with_token_file_override(config.resolved_token_file())
+        .with_refresh_cmd_override(
+            (!config.token_refresh_cmd.trim().is_empty()).then(|| config.token_refresh_cmd.clone()),
+        )
+}
+
+fn build_m365_manager(
+    config: &AppConfig,
+    external_broker: ExternalTokenBroker,
+) -> Result<M365AuthManager> {
+    let spec = sharepoint_app_spec(config);
+    let store: Arc<dyn TokenStore<M365Tokens>> = Arc::new(MemoryTokenStore::new());
+    Ok(M365AuthManager::with_store(spec, store)?
+        .with_auth_base_url(&config.auth_base_url)
+        .with_external_broker(external_broker))
 }
 
 impl AuthManager {
@@ -124,14 +162,17 @@ impl AuthManager {
         } else {
             load_stored_tokens()?
         };
-        let http = build_auth_http_client()?;
+        let external_broker = build_external_broker(&config);
+        let m365 = build_m365_manager(&config, external_broker.clone())?;
         Ok(Self {
             config,
-            http,
+            m365,
+            external_broker,
+            shared_teams_broker: ExternalTokenBroker::new(ExternalTokenConfig::from_prefix(
+                "TEAMS",
+            )),
             tokens: Arc::new(RwLock::new(loaded)),
             refresh_mutex: Arc::new(tokio::sync::Mutex::new(())),
-            external_cache: Arc::new(std::sync::Mutex::new(None)),
-            refresh_cmd_cooldown_until: Arc::new(std::sync::Mutex::new(None)),
             ephemeral: false,
             #[cfg(test)]
             token_path_override: None,
@@ -141,14 +182,25 @@ impl AuthManager {
     }
 
     pub fn from_tokens(config: AppConfig, tokens: StoredTokens) -> Self {
-        let http = build_auth_http_client_or_default();
+        let external_broker = build_external_broker(&config);
+        let m365 = build_m365_manager(&config, external_broker.clone()).unwrap_or_else(|err| {
+            eprintln!("warning: {err:#}");
+            let fallback_cfg = AppConfig::default();
+            let spec = sharepoint_app_spec(&fallback_cfg);
+            let store: Arc<dyn TokenStore<M365Tokens>> = Arc::new(MemoryTokenStore::new());
+            M365AuthManager::with_store(spec, store)
+                .expect("default M365AuthManager initialization")
+                .with_auth_base_url(&config.auth_base_url)
+        });
         Self {
             config,
-            http,
+            m365,
+            external_broker,
+            shared_teams_broker: ExternalTokenBroker::new(ExternalTokenConfig::from_prefix(
+                "TEAMS",
+            )),
             tokens: Arc::new(RwLock::new(Some(tokens))),
             refresh_mutex: Arc::new(tokio::sync::Mutex::new(())),
-            external_cache: Arc::new(std::sync::Mutex::new(None)),
-            refresh_cmd_cooldown_until: Arc::new(std::sync::Mutex::new(None)),
             ephemeral: true,
             #[cfg(test)]
             token_path_override: None,
@@ -159,14 +211,18 @@ impl AuthManager {
 
     #[cfg(test)]
     pub(crate) fn empty_for_test(config: AppConfig) -> Self {
-        let http = build_auth_http_client_or_default();
+        let external_broker = build_external_broker(&config);
+        let m365 =
+            build_m365_manager(&config, external_broker.clone()).expect("test M365AuthManager");
         Self {
             config,
-            http,
+            m365,
+            external_broker,
+            shared_teams_broker: ExternalTokenBroker::new(ExternalTokenConfig::from_prefix(
+                "TEAMS",
+            )),
             tokens: Arc::new(RwLock::new(None)),
             refresh_mutex: Arc::new(tokio::sync::Mutex::new(())),
-            external_cache: Arc::new(std::sync::Mutex::new(None)),
-            refresh_cmd_cooldown_until: Arc::new(std::sync::Mutex::new(None)),
             ephemeral: true,
             token_path_override: None,
             legacy_teams_dir_override: None,
@@ -207,20 +263,12 @@ impl AuthManager {
         load_stored_tokens()
     }
 
-    pub(super) fn effective_scopes_string(&self) -> String {
-        if !self.config.scopes.is_empty() {
-            self.config.scopes.join(" ")
-        } else {
-            DEFAULT_SCOPES.join(" ")
-        }
-    }
-
     pub fn config(&self) -> &AppConfig {
         &self.config
     }
 
     pub(super) fn has_refresh_cmd(&self) -> bool {
-        !self.config.token_refresh_cmd.trim().is_empty()
+        self.external_broker.has_refresh_cmd()
     }
 
     pub(super) fn external_refresh_skew_secs(&self) -> i64 {
@@ -308,6 +356,7 @@ impl AuthManager {
     pub async fn logout(&self) -> Result<()> {
         let mut guard = self.tokens.write().await;
         *guard = None;
+        let _ = self.m365.logout().await;
         #[cfg(test)]
         if let Some(ref path) = self.token_path_override {
             return delete_tokens_at_path(path);
@@ -317,31 +366,6 @@ impl AuthManager {
         }
         delete_stored_tokens()
     }
-}
-
-fn build_auth_http_client() -> Result<reqwest::Client> {
-    crate::net::apply_tls_roots(reqwest::Client::builder())?
-        .user_agent(concat!("sharepoint-cli/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .context("Failed to initialize HTTP client")
-}
-
-/// For constructors that cannot fail: a client is still returned, but the reason the
-/// configured one could not be built (such as a bad SHAREPOINT_EXTRA_CA_PEM) is shown.
-fn build_auth_http_client_or_default() -> reqwest::Client {
-    build_auth_http_client().unwrap_or_else(|err| {
-        eprintln!("warning: {err:#}");
-        reqwest::Client::new()
-    })
-}
-
-pub(super) fn is_truthy_env(val: Option<&str>) -> bool {
-    val.map(|v| {
-        let t = v.trim().to_ascii_lowercase();
-        matches!(t.as_str(), "1" | "true" | "yes")
-    })
-    .unwrap_or(false)
 }
 
 pub(super) fn env_client_secret() -> Option<String> {

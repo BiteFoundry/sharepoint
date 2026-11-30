@@ -3,9 +3,7 @@
 
 use std::time::Instant;
 
-use bitefoundry_tui_mouse::{
-    encode_osc52, encode_osc52_tmux, extract_selection_text, ScrollbarAction,
-};
+use bitefoundry_tui_mouse::{encode_osc52_auto, extract_selection_text};
 use ratatui::layout::{Position, Rect};
 
 use super::super::app::{AppState, Focus, NarrowPane, UiState};
@@ -166,12 +164,7 @@ pub(super) fn handle_up(column: u16, row: u16, _app: &mut AppState, ui: &mut UiS
             if !text.is_empty() {
                 #[cfg(not(test))]
                 let _ = crate::ui::app::copy_text_to_clipboard(&text);
-                let seq = if std::env::var_os("TMUX").is_some() {
-                    encode_osc52_tmux(&text)
-                } else {
-                    encode_osc52(&text)
-                };
-                ui.pending_osc52 = Some(seq);
+                ui.pending_osc52 = Some(encode_osc52_auto(&text));
                 let chars = text.chars().count();
                 ui.toast(
                     format!("Copied selection ({chars} chars)"),
@@ -445,24 +438,8 @@ fn handle_scrollbar_click(
     app: &mut AppState,
     ui: &mut UiState,
 ) {
-    match geom.click_action(row) {
-        ScrollbarAction::ThumbGrab { grab_offset } => {
-            ui.scrollbar_drag.start(id, geom, grab_offset);
-        }
-        ScrollbarAction::PageUp => {
-            let next = geom.scroll_offset.saturating_sub(geom.page_step());
-            apply_scroll_offset(id, next, app, ui);
-        }
-        ScrollbarAction::PageDown => {
-            let next = geom
-                .scroll_offset
-                .saturating_add(geom.page_step())
-                .min(geom.max_scroll());
-            apply_scroll_offset(id, next, app, ui);
-        }
-        ScrollbarAction::JumpTo(offset) => {
-            apply_scroll_offset(id, offset, app, ui);
-        }
+    if let Some(next) = ui.scrollbar_drag.handle_click(id, geom, row) {
+        apply_scroll_offset(id, next, app, ui);
     }
 }
 

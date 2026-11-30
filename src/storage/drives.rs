@@ -7,26 +7,13 @@ use std::{
 };
 
 use anyhow::Result;
+use bitefoundry_sqlite::escape_like;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::{
     graph::drives::DriveDeltaChange,
     models::{DownloadBaseline, DriveInfo, DriveItem, PinnedTarget, SharePointSite, SyncCursor},
 };
-
-pub(crate) fn escape_like(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '\\' | '%' | '_' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
 
 // ---------------------------------------------------------------------------
 // Sites

@@ -1,12 +1,13 @@
 use super::external::env_access_token_from_str;
-use super::jwt::parse_jwt_claims;
-use super::oauth::{accept_pkce_callback, should_open_browser_with_env};
-use super::token_store::linux_secret_service_likely_available_with;
+use super::jwt::{claims_user_email, claims_user_id, parse_jwt_claims};
 use super::*;
 use crate::config::{EnvVarGuard, TEST_ENV_LOCK as ENV_LOCK};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use bitefoundry_auth::pkce::{await_loopback_callback, should_open_browser_with_env};
+use bitefoundry_auth::store::{KeyringStoreConfig, KeyringTokenStore, TokenBackend, TokenStore};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 
@@ -253,56 +254,34 @@ async fn test_hot_reload_external_f12_token_from_disk() {
 }
 
 #[test]
-fn test_linux_secret_service_availability_detection() {
+fn test_keyring_store_respects_disable_keyring_env_and_file_fallback() {
+    let _env_lock = ENV_LOCK.blocking_lock();
+    let _env_guard = EnvVarGuard::set(&[("SHAREPOINT_DISABLE_KEYRING", Some("1"))]);
     let dir = tempdir().unwrap();
-    let existing_socket = dir.path().join("bus");
-    std::fs::write(&existing_socket, b"").unwrap();
-    let existing_str = existing_socket.to_string_lossy().to_string();
-    let missing_str = dir.path().join("missing-bus").to_string_lossy().to_string();
-
-    assert!(!linux_secret_service_likely_available_with(
-        None,
-        false,
-        |p| p.exists()
-    ));
-    assert!(!linux_secret_service_likely_available_with(
-        Some("   "),
-        false,
-        |p| p.exists()
-    ));
-
-    let missing_addr = format!("unix:path={missing_str}");
-    assert!(!linux_secret_service_likely_available_with(
-        Some(&missing_addr),
-        false,
-        |p| p.exists()
-    ));
-
-    let existing_addr = format!("unix:path={existing_str},guid=123456");
-    assert!(linux_secret_service_likely_available_with(
-        Some(&existing_addr),
-        false,
-        |p| p.exists()
-    ));
-
-    assert!(!linux_secret_service_likely_available_with(
-        Some(&existing_addr),
-        true,
-        |p| p.exists()
-    ));
-
-    let multi_addr = format!("unix:path={missing_str};unix:path={existing_str}");
-    assert!(linux_secret_service_likely_available_with(
-        Some(&multi_addr),
-        false,
-        |p| p.exists()
-    ));
-
-    assert!(linux_secret_service_likely_available_with(
-        Some("unix:abstract=/tmp/dbus-test"),
-        false,
-        |p| p.exists()
-    ));
+    let fallback = dir.path().join("credentials.json");
+    let store = KeyringTokenStore::<StoredTokens>::new(
+        KeyringStoreConfig::new("sharepoint-cli", &fallback)
+            .with_disable_keyring_env("SHAREPOINT_DISABLE_KEYRING"),
+    );
+    assert!(!store.should_use_keyring());
+    let tok = StoredTokens {
+        access_token: "fallback-tok".into(),
+        refresh_token: Some("rt".into()),
+        expires_at: 1_900_000_000,
+        client_id: "cid".into(),
+        tenant_id: "tid".into(),
+        user_id: None,
+        user_display_name: None,
+        user_email: None,
+        auth_mode: "pkce".into(),
+    };
+    assert_eq!(
+        store.save_mirrored(&tok).unwrap(),
+        TokenBackend::FileFallback
+    );
+    assert_eq!(store.load().unwrap(), Some(tok));
+    store.clear().unwrap();
+    assert_eq!(store.load().unwrap(), None);
 }
 
 #[test]
@@ -310,6 +289,7 @@ fn test_should_open_browser_headless_linux_and_overrides() {
     assert!(!should_open_browser_with_env(
         false,
         Some("1"),
+        None,
         Some(":0"),
         None,
         None
@@ -317,15 +297,21 @@ fn test_should_open_browser_headless_linux_and_overrides() {
     assert!(!should_open_browser_with_env(
         true,
         Some("true"),
+        None,
         Some(":0"),
         Some("wayland-0"),
         Some("Ubuntu")
     ));
-    assert!(should_open_browser_with_env(false, None, None, None, None));
-    assert!(!should_open_browser_with_env(true, None, None, None, None));
+    assert!(should_open_browser_with_env(
+        false, None, None, None, None, None
+    ));
+    assert!(!should_open_browser_with_env(
+        true, None, None, None, None, None
+    ));
     assert!(!should_open_browser_with_env(
         true,
         Some("0"),
+        None,
         Some("  "),
         Some(""),
         None
@@ -333,6 +319,7 @@ fn test_should_open_browser_headless_linux_and_overrides() {
     assert!(should_open_browser_with_env(
         true,
         None,
+        None,
         Some(":0"),
         None,
         None
@@ -341,11 +328,13 @@ fn test_should_open_browser_headless_linux_and_overrides() {
         true,
         None,
         None,
+        None,
         Some("wayland-0"),
         None
     ));
     assert!(should_open_browser_with_env(
         true,
+        None,
         None,
         None,
         None,
@@ -382,11 +371,14 @@ fn test_parse_jwt_claims_padded_and_standard_base64() {
     for tok in [&jwt_std, &jwt_url, &format!("Bearer {jwt_std}")] {
         let claims = parse_jwt_claims(tok).expect("claims must parse");
         assert_eq!(claims.exp, Some(exp));
-        assert_eq!(claims.user_id.as_deref(), Some("oid-user-123?>"));
-        assert_eq!(claims.user_display_name.as_deref(), Some("Bob"));
-        assert_eq!(claims.user_email.as_deref(), Some("bob@contoso.com"));
-        assert_eq!(claims.tenant_id.as_deref(), Some("tenant-abc"));
-        assert_eq!(claims.client_id.as_deref(), Some("app-xyz"));
+        assert_eq!(claims_user_id(&claims).as_deref(), Some("oid-user-123?>"));
+        assert_eq!(claims.name.as_deref(), Some("Bob"));
+        assert_eq!(
+            claims_user_email(&claims).as_deref(),
+            Some("bob@contoso.com")
+        );
+        assert_eq!(claims.tid.as_deref(), Some("tenant-abc"));
+        assert_eq!(claims.appid.as_deref(), Some("app-xyz"));
     }
 }
 
@@ -976,8 +968,15 @@ async fn test_accept_pkce_callback_ignores_stray_requests() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
 
-    let server_task =
-        tokio::spawn(async move { accept_pkce_callback(&listener, "expected-state-123").await });
+    let server_task = tokio::spawn(async move {
+        await_loopback_callback(
+            listener,
+            "expected-state-123",
+            Duration::from_secs(5),
+            "SharePoint CLI",
+        )
+        .await
+    });
 
     let client = reqwest::Client::new();
     let stray1 = client
@@ -1003,8 +1002,8 @@ async fn test_accept_pkce_callback_ignores_stray_requests() {
         .unwrap();
     assert_eq!(ok_resp.status(), reqwest::StatusCode::OK);
 
-    let code = server_task.await.unwrap().unwrap();
-    assert_eq!(code, "valid-auth-code");
+    let res = server_task.await.unwrap().unwrap();
+    assert_eq!(res.code, "valid-auth-code");
 }
 
 #[tokio::test]

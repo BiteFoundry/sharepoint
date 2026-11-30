@@ -1,32 +1,18 @@
-//! Optional ultra-lightweight single-instance background sync daemon (`sharepoint daemon`).
+//! Optional ultra-lightweight single-instance background sync daemon (`sharepoint daemon`),
+//! backed by `bitefoundry_runtime::daemon`.
 
-use std::{
-    path::Path,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc, Mutex,
-    },
-    time::{Duration, Instant},
-};
+use std::path::Path;
 
 use anyhow::{bail, Result};
-use bitefoundry_runtime::{
-    constant_time_eq,
-    daemon::{
-        bind_ipc_listener, cleanup_owned_state_file, cleanup_stale_files, connect_ipc,
-        generate_ipc_secret, is_scope_compatible, is_stale_connect_error, read_json_or_clean,
-        read_limited_line, spawn_detached_self, wait_for_file_removal, write_json_line,
-        write_json_line_with_timeout, write_secret_file_atomic, AttachedClientGuard, DaemonPaths,
-        IpcStream, IpcTransportConfig, StartupLockGuard, DEFAULT_IPC_CONNECT_TIMEOUT,
-        DEFAULT_STARTUP_POLL_INTERVAL, DEFAULT_STARTUP_WAIT_TIMEOUT, DEFAULT_STOP_POLL_INTERVAL,
-        DEFAULT_STOP_WAIT_TIMEOUT, DEFAULT_TUI_CONNECT_TIMEOUT,
-    },
+use bitefoundry_runtime::daemon::{
+    ensure_daemon_started_with_exit_handler, query_daemon_status_at as runtime_query_status_at,
+    stop_daemon_at as runtime_stop_daemon_at, try_connect_tui_at as runtime_try_connect_tui_at,
+    DaemonBackend, DaemonBindOutcome, DaemonHost, DaemonHostConfig, DaemonPaths, DaemonStartConfig,
+    DaemonStatus as RuntimeDaemonStatus, IpcTransportConfig, ScopeMatchPolicy, SyncStatusSnapshot,
+    TuiConnectOptions,
 };
 use serde::{Deserialize, Serialize};
-use tokio::{
-    io::BufReader,
-    sync::{broadcast, mpsc, watch},
-};
+use tokio::sync::mpsc;
 
 use crate::{
     auth::AuthManager,
@@ -36,8 +22,6 @@ use crate::{
     storage::Storage,
     sync::{self, FocusTarget, SyncCommand, SyncController},
 };
-
-const BROADCAST_CAPACITY: usize = 256;
 
 fn daemon_paths(dir: &Path) -> DaemonPaths {
     DaemonPaths::prefixed(dir, "sharepoint")
@@ -67,6 +51,25 @@ pub struct DaemonStatus {
     pub last_error: Option<String>,
 }
 
+impl From<RuntimeDaemonStatus> for DaemonStatus {
+    fn from(s: RuntimeDaemonStatus) -> Self {
+        Self {
+            running: s.running,
+            pid: s.pid,
+            version: s.version,
+            transport: s.transport,
+            endpoint: s.endpoint,
+            user_id: s.scope,
+            uptime_secs: s.uptime_secs,
+            attached_clients: s.attached_clients,
+            sync_busy: s.sync_busy,
+            sync_summary: s.sync_summary,
+            last_sync_at: s.last_sync_at,
+            last_error: s.last_error,
+        }
+    }
+}
+
 /// Handle returned when a TUI client attaches to a live background sync daemon.
 pub struct TuiDaemonConnection {
     pub sync_ctrl: SyncController,
@@ -74,120 +77,28 @@ pub struct TuiDaemonConnection {
     pub status: DaemonStatus,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct DaemonRuntimeInfo {
-    pid: u32,
-    version: String,
-    transport: String,
-    endpoint: String,
-    secret: String,
-    user_id: Option<String>,
-    started_at_unix: u64,
-    started_at: String,
+struct SharePointDaemonBackend {
+    storage: Storage,
+    sync_ctrl: SyncController,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ClientFrame {
-    secret: String,
-    op: ClientOp,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum ClientOp {
-    Status,
-    Nudge {
-        cmd: Option<SyncCommand>,
-        focus: Option<FocusTarget>,
-    },
-    Shutdown,
-    Subscribe,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum ClientStreamCmd {
-    Command(SyncCommand),
-    SetFocus(FocusTarget),
-    Ping,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "snake_case")]
-enum ServerFrame {
-    Status(DaemonStatus),
-    Ack { ok: bool, error: Option<String> },
-    Subscribed(DaemonStatus),
-    Event(CoreEvent),
-    Pong,
-    Error { message: String },
-}
-
-#[derive(Debug, Default)]
-struct SharedSyncStatus {
-    sync_busy: bool,
-    sync_summary: String,
-    last_sync_at: Option<String>,
-    last_error: Option<String>,
-}
-
-struct DaemonSharedState {
-    pid: u32,
-    version: String,
-    transport: String,
-    endpoint: String,
-    user_id: Option<String>,
-    secret: String,
-    started_instant: Instant,
-    attached_clients: Arc<AtomicUsize>,
-    sync_status: Mutex<SharedSyncStatus>,
-}
-
-impl DaemonSharedState {
-    fn new(info: &DaemonRuntimeInfo, started_instant: Instant) -> Self {
-        Self {
-            pid: info.pid,
-            version: info.version.clone(),
-            transport: info.transport.clone(),
-            endpoint: info.endpoint.clone(),
-            user_id: info.user_id.clone(),
-            secret: info.secret.clone(),
-            started_instant,
-            attached_clients: Arc::new(AtomicUsize::new(0)),
-            sync_status: Mutex::new(SharedSyncStatus::default()),
+impl DaemonBackend<SyncCommand, FocusTarget, CoreEvent> for SharePointDaemonBackend {
+    fn on_command(&self, cmd: SyncCommand) -> std::result::Result<(), String> {
+        if !matches!(cmd, SyncCommand::Shutdown) {
+            self.sync_ctrl.request(cmd);
         }
+        Ok(())
     }
 
-    fn snapshot_status(&self) -> DaemonStatus {
-        let guard = self
-            .sync_status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        DaemonStatus {
-            running: true,
-            pid: Some(self.pid),
-            version: Some(self.version.clone()),
-            transport: Some(self.transport.clone()),
-            endpoint: Some(self.endpoint.clone()),
-            user_id: self.user_id.clone(),
-            uptime_secs: Some(self.started_instant.elapsed().as_secs()),
-            attached_clients: self.attached_clients.load(Ordering::SeqCst),
-            sync_busy: guard.sync_busy,
-            sync_summary: guard.sync_summary.clone(),
-            last_sync_at: guard.last_sync_at.clone(),
-            last_error: guard.last_error.clone(),
-        }
+    fn on_focus(&self, _client_id: Option<u64>, focus: FocusTarget) {
+        self.sync_ctrl.set_focus(focus);
     }
 
-    fn apply_event(&self, ev: &CoreEvent) {
-        let mut guard = self
-            .sync_status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    fn apply_event_to_status(&self, ev: &CoreEvent, status: &mut SyncStatusSnapshot) {
         match ev {
             CoreEvent::SyncStateChanged { busy, summary } => {
-                guard.sync_busy = *busy;
-                guard.sync_summary = summary.clone();
+                status.sync_busy = *busy;
+                status.sync_summary = summary.clone();
             }
             CoreEvent::ProfileLoaded(_)
             | CoreEvent::MyDriveLoaded(_)
@@ -197,78 +108,37 @@ impl DaemonSharedState {
             | CoreEvent::RecentItemsUpdated(_)
             | CoreEvent::SharedItemsUpdated(_)
             | CoreEvent::VirtualListStatusUpdated { .. } => {
-                guard.last_sync_at = Some(chrono::Utc::now().to_rfc3339());
-                guard.last_error = None;
+                status.last_sync_at = Some(chrono::Utc::now().to_rfc3339());
+                status.last_error = None;
             }
             CoreEvent::SyncError(err) => {
-                guard.last_error = Some(err.clone());
+                status.last_error = Some(err.clone());
             }
         }
     }
-}
 
-async fn ipc_roundtrip(
-    paths: &DaemonPaths,
-    op: ClientOp,
-    timeout: Duration,
-) -> Result<Option<ServerFrame>> {
-    let Some(info) = read_json_or_clean::<DaemonRuntimeInfo>(&paths.state_file) else {
-        return Ok(None);
-    };
-    let ipc_cfg = ipc_config();
-    let stream = match connect_ipc(&ipc_cfg, &info.transport, &info.endpoint, timeout).await {
-        Ok(s) => s,
-        Err(err) => {
-            if is_stale_connect_error(&err) {
-                cleanup_stale_files(paths, Some(&info.transport), Some(&info.endpoint));
-            }
-            return Ok(None);
+    fn on_client_attached(&self, _client_id: u64, _status: &RuntimeDaemonStatus) -> Vec<CoreEvent> {
+        self.sync_ctrl.notify_activity();
+        Vec::new()
+    }
+
+    fn on_client_detached(&self, _client_id: u64, remaining_clients: usize) {
+        if remaining_clients == 0 {
+            self.sync_ctrl.set_focus(FocusTarget::default());
         }
-    };
-
-    let (read_half, mut write_half) = tokio::io::split(stream);
-    let req = ClientFrame {
-        secret: info.secret.clone(),
-        op,
-    };
-    if write_json_line_with_timeout(&mut write_half, &req, timeout)
-        .await
-        .is_err()
-    {
-        return Ok(None);
     }
 
-    let mut reader = BufReader::new(read_half);
-    match tokio::time::timeout(timeout, read_limited_line(&mut reader)).await {
-        Ok(Ok(Some(line))) => match serde_json::from_str::<ServerFrame>(&line) {
-            Ok(ServerFrame::Error { .. }) | Err(_) => Ok(None),
-            Ok(frame) => Ok(Some(frame)),
-        },
-        _ => Ok(None),
-    }
-}
-
-#[cfg(test)]
-fn is_daemon_alive_fast_at(paths: &DaemonPaths, expected_user_id: Option<&str>) -> bool {
-    use bitefoundry_runtime::daemon::{probe_endpoint_fast, FastProbeResult};
-    let Some(info) = read_json_or_clean::<DaemonRuntimeInfo>(&paths.state_file) else {
-        return false;
-    };
-    if info.version != env!("CARGO_PKG_VERSION") {
-        return false;
-    }
-    if !is_scope_compatible(expected_user_id, info.user_id.as_deref()) {
-        return false;
+    fn on_subscriber_lagged(&self, _skipped: u64) -> Vec<CoreEvent> {
+        self.storage
+            .list_sites()
+            .ok()
+            .map(CoreEvent::SitesUpdated)
+            .into_iter()
+            .collect()
     }
 
-    let ipc_cfg = ipc_config();
-    match probe_endpoint_fast(&ipc_cfg, &info.transport, &info.endpoint) {
-        FastProbeResult::Alive => true,
-        FastProbeResult::Stale => {
-            cleanup_stale_files(paths, Some(&info.transport), Some(&info.endpoint));
-            false
-        }
-        FastProbeResult::BusyOrTransient => false,
+    fn on_shutdown(&self) {
+        self.sync_ctrl.request(SyncCommand::Shutdown);
     }
 }
 
@@ -278,10 +148,7 @@ pub async fn query_daemon_status(_cfg: &AppConfig) -> Result<DaemonStatus> {
 }
 
 async fn query_daemon_status_at(paths: &DaemonPaths) -> Result<DaemonStatus> {
-    match ipc_roundtrip(paths, ClientOp::Status, DEFAULT_IPC_CONNECT_TIMEOUT).await? {
-        Some(ServerFrame::Status(status)) => Ok(status),
-        _ => Ok(DaemonStatus::default()),
-    }
+    Ok(runtime_query_status_at(paths, &ipc_config()).await?.into())
 }
 
 /// Ensures the background daemon process is running, spawning `<current_exe> daemon run` detached if needed.
@@ -290,39 +157,23 @@ pub async fn ensure_daemon_started(cfg: &AppConfig) -> Result<DaemonStatus> {
 }
 
 async fn ensure_daemon_started_at(cfg: &AppConfig, paths: &DaemonPaths) -> Result<DaemonStatus> {
-    let status = query_daemon_status_at(paths).await?;
-    if status.running {
-        if status.version.as_deref() == Some(env!("CARGO_PKG_VERSION")) {
-            return Ok(status);
-        }
-        let _ = stop_daemon_at(paths).await?;
-    }
-
-    let mut child = spawn_detached_self(["daemon", "run"])?;
-    let deadline = Instant::now() + DEFAULT_STARTUP_WAIT_TIMEOUT;
-    while Instant::now() < deadline {
-        let status = query_daemon_status_at(paths).await?;
-        if status.running {
-            return Ok(status);
-        }
-        if let Ok(Some(exit)) = child.try_wait() {
-            if !exit.success() {
-                if let Ok(auth) = AuthManager::new(cfg.clone()) {
-                    if auth.current_tokens().await.is_none() {
-                        bail!("Not logged in. Run 'sharepoint login' first.");
-                    }
+    let start_cfg = DaemonStartConfig::new().with_expected_version(env!("CARGO_PKG_VERSION"));
+    let cfg_clone = cfg.clone();
+    let status = ensure_daemon_started_with_exit_handler(
+        paths,
+        &ipc_config(),
+        &start_cfg,
+        move |_exit| async move {
+            if let Ok(auth) = AuthManager::new(cfg_clone) {
+                if auth.current_tokens().await.is_none() {
+                    return Some("Not logged in. Run 'sharepoint login' first.".to_string());
                 }
-                bail!("Background daemon exited unexpectedly (exit: {exit})");
             }
-        }
-        tokio::time::sleep(DEFAULT_STARTUP_POLL_INTERVAL).await;
-    }
-
-    let final_status = query_daemon_status_at(paths).await?;
-    if final_status.running {
-        return Ok(final_status);
-    }
-    bail!("Background daemon startup timed out (3s)")
+            None
+        },
+    )
+    .await?;
+    Ok(status.into())
 }
 
 /// Gracefully stops the running background daemon over IPC, if running.
@@ -331,43 +182,7 @@ pub async fn stop_daemon(_cfg: &AppConfig) -> Result<bool> {
 }
 
 async fn stop_daemon_at(paths: &DaemonPaths) -> Result<bool> {
-    let Some(info) = read_json_or_clean::<DaemonRuntimeInfo>(&paths.state_file) else {
-        return Ok(false);
-    };
-
-    let ack = ipc_roundtrip(paths, ClientOp::Shutdown, DEFAULT_IPC_CONNECT_TIMEOUT).await?;
-    let was_running = matches!(ack, Some(ServerFrame::Ack { ok: true, .. }));
-    if !was_running {
-        cleanup_stale_files(paths, Some(&info.transport), Some(&info.endpoint));
-        return Ok(false);
-    }
-
-    wait_for_file_removal(
-        &paths.state_file,
-        DEFAULT_STOP_WAIT_TIMEOUT,
-        DEFAULT_STOP_POLL_INTERVAL,
-    )
-    .await;
-    cleanup_stale_files(paths, Some(&info.transport), Some(&info.endpoint));
-    Ok(true)
-}
-
-#[cfg(test)]
-async fn nudge_daemon_at(
-    paths: &DaemonPaths,
-    cmd: Option<SyncCommand>,
-    focus: Option<FocusTarget>,
-) -> Result<bool> {
-    match ipc_roundtrip(
-        paths,
-        ClientOp::Nudge { cmd, focus },
-        DEFAULT_IPC_CONNECT_TIMEOUT,
-    )
-    .await?
-    {
-        Some(ServerFrame::Ack { ok, .. }) => Ok(ok),
-        _ => Ok(false),
-    }
+    runtime_stop_daemon_at(paths, &ipc_config()).await
 }
 
 /// Attempts to attach a TUI session to a running daemon, returning a forwarding `SyncController` and live `CoreEvent` stream.
@@ -383,123 +198,23 @@ async fn try_connect_tui_at(
     paths: &DaemonPaths,
     expected_user_id: Option<&str>,
 ) -> Option<TuiDaemonConnection> {
-    let info = read_json_or_clean::<DaemonRuntimeInfo>(&paths.state_file)?;
-    if info.version != env!("CARGO_PKG_VERSION") {
-        return None;
-    }
-    if !is_scope_compatible(expected_user_id, info.user_id.as_deref()) {
-        return None;
-    }
-
-    let ipc_cfg = ipc_config();
-    let stream = match connect_ipc(
-        &ipc_cfg,
-        &info.transport,
-        &info.endpoint,
-        DEFAULT_TUI_CONNECT_TIMEOUT,
+    let opts = TuiConnectOptions::new()
+        .with_version(env!("CARGO_PKG_VERSION"))
+        .with_scope(expected_user_id)
+        .with_scope_policy(ScopeMatchPolicy::Permissive);
+    let client = runtime_try_connect_tui_at::<SyncCommand, FocusTarget, CoreEvent>(
+        paths,
+        &ipc_config(),
+        &opts,
     )
-    .await
-    {
-        Ok(s) => s,
-        Err(err) => {
-            if is_stale_connect_error(&err) {
-                cleanup_stale_files(paths, Some(&info.transport), Some(&info.endpoint));
-            }
-            return None;
-        }
-    };
-
-    let (read_half, mut write_half) = tokio::io::split(stream);
-    let subscribe_frame = ClientFrame {
-        secret: info.secret,
-        op: ClientOp::Subscribe,
-    };
-    if write_json_line_with_timeout(
-        &mut write_half,
-        &subscribe_frame,
-        DEFAULT_TUI_CONNECT_TIMEOUT,
-    )
-    .await
-    .is_err()
-    {
-        return None;
-    }
-
-    let mut reader = BufReader::new(read_half);
-    let initial_status =
-        match tokio::time::timeout(DEFAULT_TUI_CONNECT_TIMEOUT, read_limited_line(&mut reader))
-            .await
-        {
-            Ok(Ok(Some(raw))) => match serde_json::from_str::<ServerFrame>(&raw) {
-                Ok(ServerFrame::Subscribed(status)) => status,
-                _ => return None,
-            },
-            _ => return None,
-        };
-
-    let (focus_tx, mut focus_rx) = watch::channel(FocusTarget::default());
-    let (nudge_tx, mut nudge_rx) = mpsc::unbounded_channel::<SyncCommand>();
-    let (events_tx, events_rx) = mpsc::unbounded_channel::<CoreEvent>();
-    let sync_ctrl = SyncController::from_channels(focus_tx, nudge_tx);
-
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = events_tx.closed() => break,
-                changed = focus_rx.changed() => {
-                    match changed {
-                        Ok(()) => {
-                            let focus = focus_rx.borrow_and_update().clone();
-                            if write_json_line(&mut write_half, &ClientStreamCmd::SetFocus(focus))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Err(_) => break,
-                    }
-                }
-                maybe_cmd = nudge_rx.recv() => {
-                    match maybe_cmd {
-                        // Never kill the shared background daemon when a single TUI client closes.
-                        Some(SyncCommand::Shutdown) => continue,
-                        Some(cmd) => {
-                            if write_json_line(&mut write_half, &ClientStreamCmd::Command(cmd))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        None => break,
-                    }
-                }
-                line = read_limited_line(&mut reader) => {
-                    match line {
-                        Ok(Some(raw)) => {
-                            match serde_json::from_str::<ServerFrame>(&raw) {
-                                Ok(ServerFrame::Event(ev)) => {
-                                    if events_tx.send(ev).is_err() {
-                                        break;
-                                    }
-                                }
-                                Ok(ServerFrame::Pong) => {}
-                                Ok(ServerFrame::Error { .. }) | Err(_) => break,
-                                Ok(_) => {}
-                            }
-                        }
-                        Ok(None) | Err(_) => break,
-                    }
-                }
-            }
-        }
+    .await?;
+    let channels = client.into_channels(FocusTarget::default(), |cmd| {
+        !matches!(cmd, SyncCommand::Shutdown)
     });
-
     Some(TuiDaemonConnection {
-        sync_ctrl,
-        events_rx,
-        status: initial_status,
+        sync_ctrl: SyncController::from_channels(channels.focus_tx, channels.cmd_tx),
+        events_rx: channels.events_rx,
+        status: channels.status.into(),
     })
 }
 
@@ -595,288 +310,58 @@ async fn run_daemon_with_engine(
     user_id: Option<String>,
     storage: Storage,
     sync_ctrl: SyncController,
-    mut engine_event_rx: mpsc::UnboundedReceiver<CoreEvent>,
+    engine_event_rx: mpsc::UnboundedReceiver<CoreEvent>,
     enable_signals: bool,
 ) -> Result<()> {
-    let lock_guard = StartupLockGuard::acquire(&paths.lock_file).await?;
-    if query_daemon_status_at(&paths).await?.running {
-        sync_ctrl.request(SyncCommand::Shutdown);
-        return Ok(());
-    }
-
-    let ipc_cfg = ipc_config();
-    let bound = bind_ipc_listener(&ipc_cfg, &paths.dir).await?;
-    let mut listener = bound.listener;
-    let sock_path = bound.unix_socket_path;
-    let now = chrono::Utc::now();
-    let info = DaemonRuntimeInfo {
-        pid: std::process::id(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        transport: bound.transport,
-        endpoint: bound.endpoint,
-        secret: generate_ipc_secret(),
-        user_id,
-        started_at_unix: now.timestamp().max(0) as u64,
-        started_at: now.to_rfc3339(),
+    let host_cfg = DaemonHostConfig::new(paths, ipc_config(), env!("CARGO_PKG_VERSION"))
+        .with_scope(user_id)
+        .with_signals(enable_signals);
+    let backend = SharePointDaemonBackend {
+        storage,
+        sync_ctrl: sync_ctrl.clone(),
     };
-    let serialized = serde_json::to_vec_pretty(&info)?;
-    if let Err(err) = write_secret_file_atomic(&paths.state_file, &serialized) {
-        cleanup_owned_state_file::<DaemonRuntimeInfo, _>(
-            &paths,
-            &info.secret,
-            |i| &i.secret,
-            sock_path.as_deref(),
-        );
-        sync_ctrl.request(SyncCommand::Shutdown);
-        return Err(err);
-    }
-    drop(lock_guard);
-
-    let shared = Arc::new(DaemonSharedState::new(&info, Instant::now()));
-    let (broadcast_tx, _) = broadcast::channel::<CoreEvent>(BROADCAST_CAPACITY);
-    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-
-    let fanout_shared = Arc::clone(&shared);
-    let fanout_tx = broadcast_tx.clone();
-    let mut fanout_shutdown = shutdown_rx.clone();
-    let fanout_handle = tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = fanout_shutdown.changed() => {
-                    if *fanout_shutdown.borrow() {
-                        break;
-                    }
-                }
-                maybe_ev = engine_event_rx.recv() => {
-                    match maybe_ev {
-                        Some(ev) => {
-                            fanout_shared.apply_event(&ev);
-                            let _ = fanout_tx.send(ev);
-                        }
-                        None => break,
-                    }
-                }
-            }
-        }
-    });
-
-    let mut ctrl_c_fut = if enable_signals {
-        Some(Box::pin(tokio::signal::ctrl_c()))
-    } else {
-        None
-    };
-
-    loop {
-        if *shutdown_rx.borrow() {
-            break;
-        }
-        tokio::select! {
-            _ = shutdown_rx.changed() => {
-                if *shutdown_rx.borrow() {
-                    break;
-                }
-            }
-            _ = async {
-                if let Some(fut) = ctrl_c_fut.as_mut() {
-                    let _ = fut.await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            }, if ctrl_c_fut.is_some() => {
-                let _ = shutdown_tx.send(true);
-                break;
-            }
-            accept_res = listener.accept() => {
-                match accept_res {
-                    Ok(stream) => {
-                        let conn_shared = Arc::clone(&shared);
-                        let conn_storage = storage.clone();
-                        let conn_ctrl = sync_ctrl.clone();
-                        let conn_broadcast = broadcast_tx.clone();
-                        let conn_shutdown_tx = shutdown_tx.clone();
-                        let conn_shutdown_rx = shutdown_rx.clone();
-                        tokio::spawn(async move {
-                            let _ = handle_client_connection(
-                                stream,
-                                conn_shared,
-                                conn_storage,
-                                conn_ctrl,
-                                conn_broadcast,
-                                conn_shutdown_tx,
-                                conn_shutdown_rx,
-                            )
-                            .await;
-                        });
-                    }
-                    Err(_) => {
-                        tokio::time::sleep(Duration::from_millis(20)).await;
-                    }
-                }
-            }
+    match DaemonHost::try_bind(host_cfg, backend).await? {
+        DaemonBindOutcome::Bound(host) => host.serve_with_events(engine_event_rx).await,
+        DaemonBindOutcome::AlreadyRunning(_) => {
+            sync_ctrl.request(SyncCommand::Shutdown);
+            Ok(())
         }
     }
-
-    cleanup_owned_state_file::<DaemonRuntimeInfo, _>(
-        &paths,
-        &info.secret,
-        |i| &i.secret,
-        sock_path.as_deref(),
-    );
-    sync_ctrl.request(SyncCommand::Shutdown);
-    fanout_handle.abort();
-    Ok(())
-}
-
-async fn handle_client_connection(
-    stream: IpcStream,
-    shared: Arc<DaemonSharedState>,
-    storage: Storage,
-    sync_ctrl: SyncController,
-    broadcast_tx: broadcast::Sender<CoreEvent>,
-    shutdown_tx: watch::Sender<bool>,
-    mut shutdown_rx: watch::Receiver<bool>,
-) -> Result<()> {
-    let (read_half, mut write_half) = tokio::io::split(stream);
-    let mut reader = BufReader::new(read_half);
-
-    let Some(first_line) = read_limited_line(&mut reader).await? else {
-        return Ok(());
-    };
-    let Ok(frame) = serde_json::from_str::<ClientFrame>(&first_line) else {
-        let _ = write_json_line(
-            &mut write_half,
-            &ServerFrame::Error {
-                message: "invalid_frame".into(),
-            },
-        )
-        .await;
-        return Ok(());
-    };
-
-    if !constant_time_eq(frame.secret.as_bytes(), shared.secret.as_bytes()) {
-        let _ = write_json_line(
-            &mut write_half,
-            &ServerFrame::Error {
-                message: "unauthorized".into(),
-            },
-        )
-        .await;
-        return Ok(());
-    }
-
-    match frame.op {
-        ClientOp::Status => {
-            let status = shared.snapshot_status();
-            write_json_line(&mut write_half, &ServerFrame::Status(status)).await?;
-        }
-        ClientOp::Nudge { cmd, focus } => {
-            if let Some(f) = focus {
-                sync_ctrl.set_focus(f);
-            }
-            if let Some(c) = cmd {
-                if !matches!(c, SyncCommand::Shutdown) {
-                    sync_ctrl.request(c);
-                }
-            }
-            write_json_line(
-                &mut write_half,
-                &ServerFrame::Ack {
-                    ok: true,
-                    error: None,
-                },
-            )
-            .await?;
-        }
-        ClientOp::Shutdown => {
-            let _ = shutdown_tx.send(true);
-            write_json_line(
-                &mut write_half,
-                &ServerFrame::Ack {
-                    ok: true,
-                    error: None,
-                },
-            )
-            .await?;
-        }
-        ClientOp::Subscribe => {
-            let drop_ctrl = sync_ctrl.clone();
-            let _guard =
-                AttachedClientGuard::acquire_with_callback(&shared.attached_clients, move || {
-                    drop_ctrl.set_focus(FocusTarget::default());
-                });
-            sync_ctrl.notify_activity();
-            let mut broadcast_rx = broadcast_tx.subscribe();
-            let status = shared.snapshot_status();
-            write_json_line(&mut write_half, &ServerFrame::Subscribed(status)).await?;
-
-            loop {
-                if *shutdown_rx.borrow() {
-                    break;
-                }
-                tokio::select! {
-                    _ = shutdown_rx.changed() => {
-                        if *shutdown_rx.borrow() {
-                            break;
-                        }
-                    }
-                    line = read_limited_line(&mut reader) => {
-                        match line {
-                            Ok(Some(raw)) => {
-                                match serde_json::from_str::<ClientStreamCmd>(&raw) {
-                                    Ok(ClientStreamCmd::Command(cmd)) => {
-                                        if !matches!(cmd, SyncCommand::Shutdown) {
-                                            sync_ctrl.request(cmd);
-                                        }
-                                    }
-                                    Ok(ClientStreamCmd::SetFocus(focus)) => {
-                                        sync_ctrl.set_focus(focus);
-                                    }
-                                    Ok(ClientStreamCmd::Ping) => {
-                                        if write_json_line(&mut write_half, &ServerFrame::Pong).await.is_err() {
-                                            break;
-                                        }
-                                    }
-                                    Err(_) => break,
-                                }
-                            }
-                            Ok(None) | Err(_) => break,
-                        }
-                    }
-                    ev_res = broadcast_rx.recv() => {
-                        match ev_res {
-                            Ok(ev) => {
-                                if write_json_line(&mut write_half, &ServerFrame::Event(ev)).await.is_err() {
-                                    break;
-                                }
-                            }
-                            Err(broadcast::error::RecvError::Lagged(_)) => {
-                                let st = storage.clone();
-                                if let Ok(Ok(sites)) = tokio::task::spawn_blocking(move || st.list_sites()).await {
-                                    let ev = CoreEvent::SitesUpdated(sites);
-                                    if write_json_line(&mut write_half, &ServerFrame::Event(ev)).await.is_err() {
-                                        break;
-                                    }
-                                }
-                            }
-                            Err(broadcast::error::RecvError::Closed) => break,
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::SharePointSite;
-    use bitefoundry_runtime::daemon::DEFAULT_MAX_IPC_FRAME_BYTES;
+    use bitefoundry_runtime::daemon::{
+        connect_ipc, ipc_roundtrip, is_daemon_alive_fast_at as runtime_is_alive_fast_at,
+        nudge_daemon_at as runtime_nudge_daemon_at, read_json_or_clean, read_limited_line,
+        write_json_line, write_secret_file_atomic, AuthenticatedRequest, DaemonRequest,
+        DaemonResponse, DaemonRuntimeInfo, DEFAULT_MAX_IPC_FRAME_BYTES,
+    };
     use std::io;
-    use tokio::io::AsyncBufReadExt;
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::net::TcpListener;
+    use tokio::sync::watch;
+
+    fn is_daemon_alive_fast_at(paths: &DaemonPaths, expected_user_id: Option<&str>) -> bool {
+        runtime_is_alive_fast_at(
+            paths,
+            &ipc_config(),
+            Some(env!("CARGO_PKG_VERSION")),
+            expected_user_id,
+            ScopeMatchPolicy::Permissive,
+        )
+    }
+
+    async fn nudge_daemon_at(
+        paths: &DaemonPaths,
+        cmd: Option<SyncCommand>,
+        focus: Option<FocusTarget>,
+    ) -> Result<bool> {
+        runtime_nudge_daemon_at(paths, &ipc_config(), cmd, focus).await
+    }
 
     struct TestDaemonHarness {
         _dir: tempfile::TempDir,
@@ -1010,16 +495,16 @@ mod tests {
         .await
         .unwrap();
         let (read_half, mut write_half) = tokio::io::split(stream);
-        let bad_frame = ClientFrame {
+        let bad_frame = AuthenticatedRequest::<(), ()> {
             secret: "0".repeat(64),
-            op: ClientOp::Status,
+            request: DaemonRequest::Status,
         };
         write_json_line(&mut write_half, &bad_frame).await.unwrap();
 
         let mut lines = BufReader::new(read_half).lines();
         let resp_line = lines.next_line().await.unwrap().unwrap();
-        let resp: ServerFrame = serde_json::from_str(&resp_line).unwrap();
-        assert!(matches!(resp, ServerFrame::Error { ref message } if message == "unauthorized"));
+        let resp: DaemonResponse<CoreEvent> = serde_json::from_str(&resp_line).unwrap();
+        assert!(matches!(resp, DaemonResponse::Error { ref message } if message == "unauthorized"));
 
         let status = query_daemon_status_at(&harness.paths).await.unwrap();
         assert!(status.running);
@@ -1127,7 +612,7 @@ mod tests {
         );
 
         assert!(
-            nudge_daemon_at(&harness.paths, Some(SyncCommand::SyncSites), None,)
+            nudge_daemon_at(&harness.paths, Some(SyncCommand::SyncSites), None)
                 .await
                 .unwrap()
         );
@@ -1157,9 +642,10 @@ mod tests {
             transport: "tcp".to_string(),
             endpoint: format!("127.0.0.1:{dead_port}"),
             secret: "a".repeat(64),
-            user_id: Some("stale-user".to_string()),
+            scope: Some("stale-user".to_string()),
             started_at_unix: 1_700_000_000,
             started_at: "2023-11-14T22:13:20Z".to_string(),
+            extra: serde_json::Value::Null,
         };
         write_secret_file_atomic(
             &paths.state_file,
@@ -1230,9 +716,10 @@ mod tests {
             transport: "tcp".to_string(),
             endpoint,
             secret: "b".repeat(64),
-            user_id: Some("slow-user".to_string()),
+            scope: Some("slow-user".to_string()),
             started_at_unix: 1_700_000_000,
             started_at: "2023-11-14T22:13:20Z".to_string(),
+            extra: serde_json::Value::Null,
         };
         write_secret_file_atomic(
             &paths.state_file,
@@ -1240,9 +727,14 @@ mod tests {
         )
         .unwrap();
 
-        let resp = ipc_roundtrip(&paths, ClientOp::Status, Duration::from_millis(80))
-            .await
-            .unwrap();
+        let resp = ipc_roundtrip::<(), (), ()>(
+            &paths,
+            &ipc_config(),
+            DaemonRequest::Status,
+            Duration::from_millis(80),
+        )
+        .await
+        .unwrap();
         assert!(resp.is_none());
         assert!(
             paths.state_file.exists(),

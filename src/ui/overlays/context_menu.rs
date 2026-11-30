@@ -211,7 +211,7 @@ impl ContextMenu {
             .unwrap_or(20);
         let width = (label_width as u16 + 4).clamp(24, 48);
         let height = (self.items.len() as u16 + 2).min(area.height);
-        let rect = anchored_rect(area, self.anchor, width, height);
+        let rect = bitefoundry_tui_chrome::anchored_popup_rect(area, self.anchor, width, height);
 
         let title = match self.context {
             ContextTarget::DriveItem(_) => " File Menu ",
@@ -283,12 +283,4 @@ impl ContextMenu {
             self.selected = index;
         }
     }
-}
-
-fn anchored_rect(area: Rect, anchor: (u16, u16), width: u16, height: u16) -> Rect {
-    let width = width.min(area.width);
-    let height = height.min(area.height);
-    let x = anchor.0.min(area.x + area.width.saturating_sub(width));
-    let y = anchor.1.min(area.y + area.height.saturating_sub(height));
-    Rect::new(x, y, width, height)
 }

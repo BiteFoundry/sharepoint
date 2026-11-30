@@ -1,12 +1,13 @@
-//! JWT claim inspection, SharePoint/OneDrive scope diagnostics, and 403 permission explanations.
+//! JWT claim inspection, SharePoint/OneDrive scope diagnostics, and 403 permission explanations,
+//! backed by `bitefoundry_auth::jwt` and `bitefoundry_auth::m365::diagnostics`.
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use bitefoundry_auth::jwt::{decode_jwt_claims_unverified, strip_bearer_prefix, JwtClaims};
+use bitefoundry_auth::m365::diagnostics::looks_like_graph_403;
 use serde::{Deserialize, Serialize};
 
-use super::StoredTokens;
+pub use bitefoundry_auth::m365::diagnostics::INSUFFICIENT_PERMISSIONS_PREFIX;
 
-/// Canonical prefix emitted by `explain_graph_permission_error` for 403 Graph errors.
-pub const INSUFFICIENT_PERMISSIONS_PREFIX: &str = "Insufficient Graph permissions (403):";
+use super::StoredTokens;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenScopeDiagnostics {
@@ -21,38 +22,42 @@ pub struct TokenScopeDiagnostics {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct JwtClaims {
-    pub(super) exp: Option<i64>,
-    pub(super) user_id: Option<String>,
-    pub(super) user_display_name: Option<String>,
-    pub(super) user_email: Option<String>,
-    pub(super) tenant_id: Option<String>,
-    pub(super) client_id: Option<String>,
-    pub(super) scopes: Vec<String>,
-    pub(super) roles: Vec<String>,
+pub(super) fn parse_jwt_claims(token: &str) -> Option<JwtClaims> {
+    decode_jwt_claims_unverified(token)
+}
+
+pub(super) fn claims_user_id(claims: &JwtClaims) -> Option<String> {
+    claims.oid.clone().or_else(|| claims.sub.clone())
+}
+
+pub(super) fn claims_user_email(claims: &JwtClaims) -> Option<String> {
+    claims
+        .upn
+        .clone()
+        .or_else(|| claims.preferred_username.clone())
+        .or_else(|| claims.email.clone())
 }
 
 pub(super) fn token_has_sharepoint_scopes(token: &str) -> bool {
-    let Some(claims) = parse_jwt_claims(token) else {
+    let Some(claims) = decode_jwt_claims_unverified(token) else {
         return false;
     };
     claims
-        .scopes
+        .scp
         .iter()
         .chain(claims.roles.iter())
         .any(|s| is_sharepoint_scope_name(s))
 }
 
 pub(super) fn token_is_sharepoint_eligible_or_opaque(token: &str) -> bool {
-    let Some(claims) = parse_jwt_claims(token) else {
+    let Some(claims) = decode_jwt_claims_unverified(token) else {
         return true;
     };
-    if claims.scopes.is_empty() && claims.roles.is_empty() {
+    if claims.scp.is_empty() && claims.roles.is_empty() {
         return true;
     }
     claims
-        .scopes
+        .scp
         .iter()
         .chain(claims.roles.iter())
         .any(|s| is_sharepoint_scope_name(s))
@@ -65,21 +70,12 @@ fn is_sharepoint_scope_name(scope: &str) -> bool {
 
 /// Inspects JWT `scp` / `roles` claims on an access token to detect missing OneDrive / SharePoint Graph permissions.
 pub fn diagnose_access_token_scopes(access_token: &str) -> TokenScopeDiagnostics {
-    let Some(claims) = parse_jwt_claims(access_token) else {
+    let Some(claims) = decode_jwt_claims_unverified(access_token) else {
         return TokenScopeDiagnostics::default();
     };
-    let has_scope_claims = !claims.scopes.is_empty() || !claims.roles.is_empty();
-    let has_any = |candidates: &[&str]| -> bool {
-        candidates.iter().any(|target| {
-            claims
-                .scopes
-                .iter()
-                .chain(claims.roles.iter())
-                .any(|s| s.eq_ignore_ascii_case(target))
-        })
-    };
+    let has_scope_claims = !claims.scp.is_empty() || !claims.roles.is_empty();
 
-    let can_read_files = has_any(&[
+    let can_read_files = claims.has_any_scope(&[
         "Files.Read",
         "Files.ReadWrite",
         "Files.Read.All",
@@ -87,24 +83,24 @@ pub fn diagnose_access_token_scopes(access_token: &str) -> TokenScopeDiagnostics
         "Sites.Read.All",
         "Sites.ReadWrite.All",
     ]);
-    let can_write_files = has_any(&[
+    let can_write_files = claims.has_any_scope(&[
         "Files.ReadWrite",
         "Files.ReadWrite.All",
         "Sites.ReadWrite.All",
     ]);
-    let can_read_all_files = has_any(&[
+    let can_read_all_files = claims.has_any_scope(&[
         "Files.Read.All",
         "Files.ReadWrite.All",
         "Sites.Read.All",
         "Sites.ReadWrite.All",
     ]);
-    let can_read_sites = has_any(&[
+    let can_read_sites = claims.has_any_scope(&[
         "Sites.Read.All",
         "Sites.ReadWrite.All",
         "Sites.Manage.All",
         "Sites.FullControl.All",
     ]);
-    let can_write_sites = has_any(&[
+    let can_write_sites = claims.has_any_scope(&[
         "Sites.ReadWrite.All",
         "Sites.Manage.All",
         "Sites.FullControl.All",
@@ -133,7 +129,7 @@ pub fn diagnose_access_token_scopes(access_token: &str) -> TokenScopeDiagnostics
     }
 
     TokenScopeDiagnostics {
-        scopes: claims.scopes,
+        scopes: claims.scp,
         roles: claims.roles,
         has_scope_claims,
         can_read_files,
@@ -145,44 +141,9 @@ pub fn diagnose_access_token_scopes(access_token: &str) -> TokenScopeDiagnostics
     }
 }
 
-fn contains_http_403_token(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i + 3 <= bytes.len() {
-        if &bytes[i..i + 3] == b"403" {
-            let prev_ok = if i == 0 {
-                true
-            } else {
-                let p = bytes[i - 1];
-                !p.is_ascii_alphanumeric() && p != b':' && p != b'/'
-            };
-            let next_ok = if i + 3 == bytes.len() {
-                true
-            } else {
-                !bytes[i + 3].is_ascii_alphanumeric()
-            };
-            if prev_ok && next_ok {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
 /// Converts a raw Graph 403 / insufficient-privileges error into an actionable English explanation with SharePoint/OneDrive scope context.
 pub fn explain_graph_permission_error(err_msg: &str, access_token: Option<&str>) -> Option<String> {
-    let detail = err_msg.split_once("): ").map(|(_, d)| d).unwrap_or(err_msg);
-    let lower = detail.to_ascii_lowercase();
-    let looks_forbidden = contains_http_403_token(&lower)
-        || lower.contains("forbidden")
-        || lower.contains("authorization_requestdenied")
-        || lower.contains("erroraccessdenied")
-        || lower.contains("accessdenied")
-        || lower.contains("insufficient privileges")
-        || lower.contains("missing scope")
-        || lower.contains("aclcheckfailed");
-    if !looks_forbidden {
+    if !looks_like_graph_403(err_msg) {
         return None;
     }
     if let Some(tok) = access_token {
@@ -228,118 +189,6 @@ pub fn explain_graph_permission_error(err_msg: &str, access_token: Option<&str>)
     ))
 }
 
-pub(super) fn strip_bearer_prefix(raw: &str) -> &str {
-    let trimmed = raw.trim();
-    if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
-        trimmed[7..].trim()
-    } else {
-        trimmed
-    }
-}
-
-pub(super) fn parse_jwt_claims(token: &str) -> Option<JwtClaims> {
-    let token = strip_bearer_prefix(token);
-    let payload_b64 = token.split('.').nth(1)?.trim();
-    if payload_b64.is_empty() {
-        return None;
-    }
-    let normalized: String = payload_b64
-        .trim_end_matches('=')
-        .chars()
-        .map(|c| match c {
-            '+' => '-',
-            '/' => '_',
-            _ => c,
-        })
-        .collect();
-    let decoded = URL_SAFE_NO_PAD.decode(&normalized).ok()?;
-    let val: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
-
-    let claim_str = |key: &str| -> Option<String> {
-        val.get(key)
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    };
-    let exp = val
-        .get("exp")
-        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)));
-
-    let scopes = match val.get("scp") {
-        Some(serde_json::Value::String(s)) => s
-            .split_whitespace()
-            .filter(|w| !w.is_empty())
-            .map(str::to_string)
-            .collect(),
-        Some(serde_json::Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect(),
-        _ => Vec::new(),
-    };
-    let roles = match val.get("roles") {
-        Some(serde_json::Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect(),
-        Some(serde_json::Value::String(s)) => s
-            .split_whitespace()
-            .filter(|w| !w.is_empty())
-            .map(str::to_string)
-            .collect(),
-        _ => Vec::new(),
-    };
-
-    Some(JwtClaims {
-        exp,
-        user_id: claim_str("oid").or_else(|| claim_str("sub")),
-        user_display_name: claim_str("name"),
-        user_email: claim_str("upn")
-            .or_else(|| claim_str("preferred_username"))
-            .or_else(|| claim_str("email")),
-        tenant_id: claim_str("tid"),
-        client_id: claim_str("appid").or_else(|| claim_str("azp")),
-        scopes,
-        roles,
-    })
-}
-
-pub(super) fn stored_tokens_from_jwt_with_claims(
-    token: String,
-    claims: JwtClaims,
-    refresh_token: Option<String>,
-    expires_at_override: Option<i64>,
-    fallback_client_id: &str,
-    fallback_tenant_id: &str,
-    auth_mode: &str,
-) -> StoredTokens {
-    let expires_at = expires_at_override
-        .or(claims.exp)
-        .unwrap_or_else(|| chrono::Utc::now().timestamp() + 3600);
-    StoredTokens {
-        access_token: token,
-        refresh_token,
-        expires_at,
-        client_id: claims
-            .client_id
-            .unwrap_or_else(|| fallback_client_id.to_string()),
-        tenant_id: claims
-            .tenant_id
-            .unwrap_or_else(|| fallback_tenant_id.to_string()),
-        user_id: claims.user_id,
-        user_display_name: claims.user_display_name,
-        user_email: claims.user_email,
-        auth_mode: auth_mode.to_string(),
-    }
-}
-
 pub(super) fn stored_tokens_from_jwt(
     raw_token: &str,
     refresh_token: Option<String>,
@@ -349,14 +198,25 @@ pub(super) fn stored_tokens_from_jwt(
     auth_mode: &str,
 ) -> StoredTokens {
     let token = strip_bearer_prefix(raw_token).to_string();
-    let claims = parse_jwt_claims(&token).unwrap_or_default();
-    stored_tokens_from_jwt_with_claims(
-        token,
-        claims,
+    let claims = decode_jwt_claims_unverified(&token).unwrap_or_default();
+    let expires_at = expires_at_override
+        .or(claims.exp)
+        .unwrap_or_else(|| chrono::Utc::now().timestamp() + 3600);
+    StoredTokens {
+        access_token: token,
         refresh_token,
-        expires_at_override,
-        fallback_client_id,
-        fallback_tenant_id,
-        auth_mode,
-    )
+        expires_at,
+        client_id: claims
+            .appid
+            .clone()
+            .unwrap_or_else(|| fallback_client_id.to_string()),
+        tenant_id: claims
+            .tid
+            .clone()
+            .unwrap_or_else(|| fallback_tenant_id.to_string()),
+        user_id: claims_user_id(&claims),
+        user_display_name: claims.name.clone(),
+        user_email: claims_user_email(&claims),
+        auth_mode: auth_mode.to_string(),
+    }
 }

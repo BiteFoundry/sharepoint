@@ -1,11 +1,12 @@
 //! Hybrid FTS5 (`trigram` / `unicode61`) + Korean `<3` char `LIKE` search across cached drive items.
 
 use anyhow::Result;
+use bitefoundry_sqlite::{build_fts5_query, escape_like, should_use_like_fallback, FtsTokenizer};
 use rusqlite::{params, Connection};
 
 use crate::{
     models::{DriveItem, DriveSearchHit},
-    storage::drives::{escape_like, map_drive_item_row},
+    storage::drives::map_drive_item_row,
 };
 
 const SEARCH_COLS: &str = "
@@ -27,10 +28,13 @@ pub fn search_items(
     }
     let drive_filter = drive_id.map(str::trim).filter(|s| !s.is_empty());
 
-    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-    let all_tokens_at_least_3 = tokens.iter().all(|t| t.chars().count() >= 3);
-    if trigram_enabled && all_tokens_at_least_3 {
-        if let Some(fts_query) = build_fts_query(trimmed, &tokens, all_tokens_at_least_3) {
+    let tokenizer = if trigram_enabled {
+        FtsTokenizer::Trigram
+    } else {
+        FtsTokenizer::Unicode61
+    };
+    if trigram_enabled && !should_use_like_fallback(trimmed, tokenizer) {
+        if let Some(fts_query) = build_fts5_query(trimmed) {
             if let Ok(hits) = run_fts_search(conn, &fts_query, drive_filter, limit) {
                 if !hits.is_empty() {
                     return Ok(hits);
@@ -40,22 +44,8 @@ pub fn search_items(
     }
 
     // Parameterized token-AND LIKE search for queries with `<3` char tokens or unicode61 fallback.
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
     run_like_search(conn, &tokens, drive_filter, limit)
-}
-
-fn build_fts_query(trimmed: &str, tokens: &[&str], all_tokens_at_least_3: bool) -> Option<String> {
-    if tokens.is_empty() {
-        return None;
-    }
-    if tokens.len() > 1 && all_tokens_at_least_3 {
-        let quoted: Vec<String> = tokens
-            .iter()
-            .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-            .collect();
-        Some(quoted.join(" "))
-    } else {
-        Some(format!("\"{}\"", trimmed.replace('"', "\"\"")))
-    }
 }
 
 fn run_fts_search(

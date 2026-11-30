@@ -8,7 +8,8 @@ use super::{
     env_client_secret,
     external::EXPIRY_SOON_WARNED,
     format_local_exp,
-    jwt::{parse_jwt_claims, token_has_sharepoint_scopes, token_is_sharepoint_eligible_or_opaque},
+    jwt::{token_has_sharepoint_scopes, token_is_sharepoint_eligible_or_opaque},
+    oauth::{m365_to_stored_tokens, stored_to_m365_tokens},
     AuthManager, StoredTokens,
 };
 
@@ -330,50 +331,32 @@ impl AuthManager {
         let current = current_opt
             .ok_or_else(|| anyhow!("No stored token found. Run 'sharepoint login' first."))?;
 
-        let token_url = self.token_endpoint(&current.tenant_id);
-        let scope = self.effective_scopes_string();
-
-        let token_resp = if let Some(rt) = current
+        let refreshed_m365 = if current
             .refresh_token
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .is_some_and(|s| !s.is_empty())
         {
-            let params = [
-                ("client_id", current.client_id.as_str()),
-                ("grant_type", "refresh_token"),
-                ("refresh_token", rt),
-                ("scope", scope.as_str()),
-            ];
-            self.post_token_form(&token_url, &params).await?
+            self.m365
+                .store_tokens(stored_to_m365_tokens(&current))
+                .await?;
+            self.m365.refresh_tokens(None).await?
         } else if current.auth_mode == "client_credentials" {
             let secret = env_client_secret().ok_or_else(|| {
                 anyhow!("SHAREPOINT_CLIENT_SECRET environment variable is required to refresh client_credentials token.")
             })?;
-            let params = [
-                ("client_id", current.client_id.as_str()),
-                ("client_secret", secret.as_str()),
-                ("grant_type", "client_credentials"),
-                ("scope", "https://graph.microsoft.com/.default"),
-            ];
-            self.post_token_form(&token_url, &params).await?
+            self.m365
+                .login_client_credentials(
+                    Some(&current.client_id),
+                    Some(&current.tenant_id),
+                    &secret,
+                )
+                .await?
         } else {
             bail!("Cannot refresh token (no refresh_token). Run 'sharepoint login' again.");
         };
 
-        let expires_in = token_resp.expires_in.unwrap_or(3600).max(60);
-        let claims = parse_jwt_claims(&token_resp.access_token).unwrap_or_default();
-        let updated = StoredTokens {
-            access_token: token_resp.access_token,
-            refresh_token: token_resp.refresh_token.or(current.refresh_token),
-            expires_at: chrono::Utc::now().timestamp() + expires_in,
-            client_id: current.client_id,
-            tenant_id: current.tenant_id,
-            user_id: current.user_id.or(claims.user_id),
-            user_display_name: current.user_display_name.or(claims.user_display_name),
-            user_email: current.user_email.or(claims.user_email),
-            auth_mode: current.auth_mode,
-        };
+        let updated = m365_to_stored_tokens(refreshed_m365, &current.auth_mode, Some(&current));
 
         let mut guard = self.tokens.write().await;
         self.persist_tokens(&updated)?;

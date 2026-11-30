@@ -506,7 +506,7 @@ fn draw_toasts(frame: &mut Frame, area: Rect, ui: &UiState) {
         return;
     };
     let theme = &ui.theme;
-    let color = match toast.kind {
+    let color = match toast.level {
         ToastKind::Info => theme.accent,
         ToastKind::Success => theme.success,
         ToastKind::Warning => theme.warning,

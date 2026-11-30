@@ -11,6 +11,7 @@ pub mod markup;
 pub mod nav_pane;
 pub mod notification;
 pub mod overlays;
+pub mod pixel_frame;
 pub mod render;
 pub mod theme;
 pub mod toast;

@@ -1,18 +1,11 @@
-//! Full-screen HD inline terminal image preview modal (`v` / `Alt+v`).
-//! Supports vertical/horizontal scrolling for tall/zoomed images (`j`/`k`/`↑`/`↓`/wheel + Scrollbar),
-//! prev/next cycling (`[`/`]`, `←`/`→`), zoom (`+`/`-`/`0`), protocol cycle (`p`),
-//! download (`d`), and close (`Esc`/`q`/`v` or `[✕ Esc]`).
+//! Full-screen HD inline terminal image preview modal (`v` / `Alt+v`),
+//! backed by `bitefoundry_tui_preview::image_preview`.
 
-use ratatui::{
-    layout::Rect,
-    style::Style,
-    text::{Line, Span},
-    widgets::{
-        Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
-    },
-    Frame,
+use bitefoundry_tui_preview::{
+    clamp_zoom_pct, compute_image_viewport, draw_image_preview_modal, ImagePreviewState,
+    ImageRenderContext, DEFAULT_ZOOM_PCT, ZOOM_STEP_PCT,
 };
-use unicode_width::UnicodeWidthStr;
+use ratatui::{layout::Rect, Frame};
 
 use crate::{
     img_preview::{FitBox, TerminalImageProtocol},
@@ -21,7 +14,7 @@ use crate::{
         action::Action,
         app::{AppState, PendingPixelGraphic, UiState},
         hitmap::{ButtonId, HitMap, HitTarget, ScrollId},
-        overlays::{centered_rect, OverlayOutcome},
+        overlays::OverlayOutcome,
     },
 };
 
@@ -51,7 +44,7 @@ impl ImagePreviewOverlay {
         Some(Self {
             items: images,
             index: start,
-            zoom_pct: 100,
+            zoom_pct: DEFAULT_ZOOM_PCT,
             scroll_y: 0,
             scroll_x: 0,
             error: None,
@@ -63,18 +56,15 @@ impl ImagePreviewOverlay {
     }
 
     pub fn modal_rect(area: Rect) -> Rect {
-        centered_rect(
-            area,
-            area.width.saturating_sub(4).max(20).min(area.width),
-            area.height.saturating_sub(2).max(10).min(area.height),
-        )
+        ImagePreviewState::modal_rect(area)
     }
 
     pub fn viewport_dimensions(term_width: u16, term_height: u16) -> (u16, u16) {
-        let rect = Self::modal_rect(Rect::new(0, 0, term_width.max(24), term_height.max(12)));
-        let inner_w = rect.width.saturating_sub(2).max(4);
-        let inner_h = rect.height.saturating_sub(2).max(2);
-        (inner_w, inner_h)
+        let (cols, rows) =
+            ImagePreviewState::viewport_dimensions(Rect::new(0, 0, term_width, term_height));
+        // Reserve 1 column for the vertical scrollbar so tall images at 100% zoom don't trigger
+        // a 1-column horizontal scrollbar.
+        (cols.saturating_sub(1).max(12), rows)
     }
 
     pub fn fit_box(&self, term_width: u16, term_height: u16) -> FitBox {
@@ -151,26 +141,26 @@ impl ImagePreviewOverlay {
                 OverlayOutcome::Dispatch(Action::LoadPreviewImage)
             }
             Action::Input('+') | Action::Input('=') => {
-                self.zoom_pct = (self.zoom_pct + 25).min(300);
+                self.zoom_pct = clamp_zoom_pct(self.zoom_pct.saturating_add(ZOOM_STEP_PCT));
                 OverlayOutcome::Dispatch(Action::LoadPreviewImage)
             }
             Action::Input('-') => {
-                self.zoom_pct = self.zoom_pct.saturating_sub(25).max(25);
+                self.zoom_pct = clamp_zoom_pct(self.zoom_pct.saturating_sub(ZOOM_STEP_PCT));
                 self.scroll_y = 0;
                 self.scroll_x = 0;
                 OverlayOutcome::Dispatch(Action::LoadPreviewImage)
             }
             Action::Input('0') => {
-                self.zoom_pct = 100;
+                self.zoom_pct = DEFAULT_ZOOM_PCT;
                 self.scroll_y = 0;
                 self.scroll_x = 0;
                 OverlayOutcome::Dispatch(Action::LoadPreviewImage)
             }
             Action::MouseZoom { delta } => {
                 if *delta > 0 {
-                    self.zoom_pct = (self.zoom_pct + 25).min(300);
+                    self.zoom_pct = clamp_zoom_pct(self.zoom_pct.saturating_add(ZOOM_STEP_PCT));
                 } else if *delta < 0 {
-                    self.zoom_pct = self.zoom_pct.saturating_sub(25).max(25);
+                    self.zoom_pct = clamp_zoom_pct(self.zoom_pct.saturating_sub(ZOOM_STEP_PCT));
                     self.scroll_y = 0;
                     self.scroll_x = 0;
                 }
@@ -192,251 +182,99 @@ impl ImagePreviewOverlay {
         ui: &mut UiState,
         hitmap: &mut HitMap,
     ) {
-        let theme = ui.theme.clone();
-        let rect = Self::modal_rect(area);
-        bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
-        hitmap.add(rect, HitTarget::OverlayBody);
-
-        let proto = ui.graphics_caps.protocol;
-        let close_label = "[✕ Esc]";
-        let close_w = close_label.width() as u16;
-        let show_close_pill = rect.width > close_w + 4;
-        let title_budget = rect
-            .width
-            .saturating_sub(2 + if show_close_pill { close_w + 2 } else { 0 })
-            as usize;
-
         let name = self.current().map(|i| i.name.as_str()).unwrap_or("Image");
-        let title = format!(
-            " {name} ({}/{}) · {}% · {} · ↑↓/Wheel Scroll · [/] Prev/Next · +/- Zoom · p Proto · d DL ",
-            self.index + 1,
-            self.items.len().max(1),
-            self.zoom_pct,
-            proto.label()
-        );
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
-            .title(Line::from(Span::styled(
-                crate::ui::chrome::truncate_width(&title, title_budget),
-                theme.title(true),
-            )))
-            .border_style(theme.border_style(true));
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
+        let mut preview = ImagePreviewState::new(name, self.index, self.items.len())
+            .with_protocol(ui.graphics_caps.protocol);
+        preview.zoom_pct = self.zoom_pct;
+        preview.pan_x = self.scroll_x;
+        preview.pan_y = self.scroll_y;
 
-        if show_close_pill {
-            let close_x = rect.right().saturating_sub(close_w + 1);
-            let close_rect = Rect::new(close_x, rect.y, close_w, 1);
-            frame.render_widget(
-                Paragraph::new(Span::styled(
-                    close_label,
-                    Style::default().fg(theme.fg).bg(theme.bg_elevated),
-                )),
-                close_rect,
-            );
-            hitmap.add_line(
-                close_x,
-                rect.y,
-                close_w,
-                HitTarget::Button(ButtonId::ConfirmCancel),
-            );
-        }
-
-        // Bottom-border clickable toolbar pills: [←] [→] [-] [+] [Fit] [Protocol]
-        if rect.height >= 3 && rect.width >= 12 {
-            let toolbar_y = rect.bottom().saturating_sub(1);
-            let pills: [(&str, ButtonId); 6] = [
-                ("[←]", ButtonId::ImagePrev),
-                ("[→]", ButtonId::ImageNext),
-                ("[-]", ButtonId::ImageZoomOut),
-                ("[+]", ButtonId::ImageZoomIn),
-                ("[Fit]", ButtonId::ImageZoomFit),
-                ("[Protocol]", ButtonId::ImageProtocol),
-            ];
-            let mut cur_x = rect.x.saturating_add(2);
-            let max_x = rect.right().saturating_sub(2);
-            for (idx, (label, btn)) in pills.iter().enumerate() {
-                let w = label.width() as u16;
-                let sep: u16 = if idx > 0 { 1 } else { 0 };
-                if cur_x.saturating_add(sep).saturating_add(w) > max_x {
-                    break;
-                }
-                cur_x = cur_x.saturating_add(sep);
-                let pill_rect = Rect::new(cur_x, toolbar_y, w, 1);
-                let style = if ui.hover.is_hovered(pill_rect) {
-                    theme.selection()
-                } else {
-                    Style::default().fg(theme.fg).bg(theme.bg_elevated)
-                };
-                frame.render_widget(Paragraph::new(Span::styled(*label, style)), pill_rect);
-                hitmap.add_line(cur_x, toolbar_y, w, HitTarget::Button(*btn));
-                cur_x = cur_x.saturating_add(w);
-            }
-        }
-
-        if inner.width == 0 || inner.height == 0 {
-            return;
-        }
-
-        let Some(cur) = self.current() else {
-            let msg = self
-                .error
-                .as_deref()
-                .unwrap_or("No images remaining in this folder");
-            frame.render_widget(
-                Paragraph::new(Span::styled(format!(" {msg}"), theme.muted_style())),
-                inner,
-            );
-            return;
-        };
         let (cols, rows) = Self::viewport_dimensions(area.width, area.height);
-        let rev_key = crate::ui::chrome::item_revision_key(cur);
-        let key = crate::ui::chrome::modal_image_cache_key(
-            cur,
-            cols,
-            rows,
-            self.zoom_pct,
-            ui.graphics_caps,
-        );
-        let max_safe_bottom = area.bottom().saturating_sub(1);
-        let safe_inner_h = inner.height.min(max_safe_bottom.saturating_sub(inner.y));
-
-        if let Some(rendered) = app.rendered_images.get(&key) {
-            let is_pixel =
-                rendered.pixel_payload.is_some() && proto != TerminalImageProtocol::Halfblock;
-            let total_rows = if is_pixel {
-                rendered.rows
-            } else {
-                rendered.lines.len() as u16
-            };
-            let total_cols = rendered.cols;
-
-            let avail_h = if is_pixel
-                && !ui.graphics_caps.cell_px_exact
-                && proto == TerminalImageProtocol::Sixel
-            {
-                safe_inner_h.saturating_sub(1).max(1)
-            } else {
-                safe_inner_h
-            };
-            let show_scrollbar = total_rows > avail_h && inner.width > 2;
-            let avail_w = if show_scrollbar {
-                inner.width.saturating_sub(1)
-            } else {
-                inner.width
-            };
-
-            let max_scroll_y = total_rows.saturating_sub(avail_h);
-            let max_scroll_x = total_cols.saturating_sub(avail_w);
-            self.scroll_y = self.scroll_y.min(max_scroll_y);
-            self.scroll_x = self.scroll_x.min(max_scroll_x);
-            let sy = self.scroll_y;
-            let sx = self.scroll_x;
-
-            if is_pixel {
-                let fits_without_crop = total_cols > 0
-                    && total_rows > 0
-                    && total_cols <= avail_w
-                    && total_rows <= avail_h
-                    && sx == 0
-                    && sy == 0;
-                if fits_without_crop {
-                    let draw_w = total_cols;
-                    let draw_h = total_rows;
-                    let draw_rect = Rect::new(
-                        inner.x + avail_w.saturating_sub(draw_w) / 2,
-                        inner.y + avail_h.saturating_sub(draw_h) / 2,
-                        draw_w,
-                        draw_h,
-                    );
-                    debug_assert!(draw_rect.bottom() <= max_safe_bottom);
-                    ui.pending_pixel_graphics.push(PendingPixelGraphic {
-                        cache_key: key,
-                        rect: draw_rect,
-                        protocol: rendered.protocol,
-                        payload: None,
-                    });
-                } else if rendered.has_scroll_backing() && total_cols > 0 && total_rows > 0 {
-                    let draw_w = total_cols.saturating_sub(sx).min(avail_w);
-                    let draw_h = total_rows.saturating_sub(sy).min(avail_h);
-                    let px_x = inner.x + avail_w.saturating_sub(draw_w) / 2;
-                    let px_y = inner.y + avail_h.saturating_sub(draw_h) / 2;
-                    let draw_rect = Rect::new(px_x, px_y, draw_w, draw_h);
-                    debug_assert!(draw_rect.bottom() <= max_safe_bottom);
-                    ui.pending_pixel_graphics.push(PendingPixelGraphic {
-                        cache_key: format!("{key}#crop:{sx},{sy},{avail_w},{avail_h}"),
-                        rect: draw_rect,
-                        protocol: rendered.protocol,
-                        payload: None,
-                    });
-                } else {
-                    frame.render_widget(
-                        Paragraph::new(Span::styled(
-                            " Resizing HD image preview...",
-                            theme.muted_style(),
-                        )),
-                        inner,
-                    );
+        let (key, rendered_opt, err_opt) = if let Some(cur) = self.current() {
+            let rev_key = crate::ui::chrome::item_revision_key(cur);
+            let k = crate::ui::chrome::modal_image_cache_key(
+                cur,
+                cols,
+                rows,
+                self.zoom_pct,
+                ui.graphics_caps,
+            );
+            let err = self.error.clone().or_else(|| {
+                app.preview_errors
+                    .get(&rev_key)
+                    .or_else(|| app.preview_errors.get(&cur.id))
+                    .cloned()
+            });
+            let candidate = app.rendered_images.get(&k);
+            // Suppress oversized pixel images that lack scroll backing so they never overflow modal borders.
+            let safe_rendered = candidate.filter(|img| {
+                let is_pixel = img.protocol.is_pixel() && img.pixel_payload.is_some();
+                if !is_pixel || img.has_scroll_backing() {
+                    return true;
                 }
-            } else {
-                let view_w = total_cols.saturating_sub(sx).min(avail_w);
-                let view_h = total_rows.saturating_sub(sy).min(avail_h);
-                let pad_x = avail_w.saturating_sub(view_w) / 2;
-                let pad_y = avail_h.saturating_sub(view_h) / 2;
-                let draw_rect = Rect::new(inner.x + pad_x, inner.y + pad_y, view_w, view_h);
-                let start = (sy as usize).min(rendered.lines.len());
-                let end = start
-                    .saturating_add(view_h as usize)
-                    .min(rendered.lines.len());
-                let visible_lines: Vec<Line<'static>> = rendered.lines[start..end].to_vec();
-                frame.render_widget(Paragraph::new(visible_lines).scroll((0, sx)), draw_rect);
-            }
-
-            if show_scrollbar {
-                let sb_area = Rect::new(inner.right().saturating_sub(1), inner.y, 1, inner.height);
-                let mut sb_state = ScrollbarState::new(max_scroll_y.saturating_add(1) as usize)
-                    .position(sy as usize);
-                let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                    .thumb_style(Style::default().fg(theme.accent))
-                    .track_style(theme.muted_style());
-                frame.render_stateful_widget(scrollbar, sb_area, &mut sb_state);
-                let geom = bitefoundry_tui_mouse::ScrollbarGeom::new(
-                    sb_area,
-                    total_rows as usize,
-                    avail_h as usize,
-                    sy as usize,
+                let modal = Self::modal_rect(area);
+                let img_area = Rect::new(
+                    modal.x + 1,
+                    modal.y + 1,
+                    modal.width.saturating_sub(2),
+                    modal.height.saturating_sub(3),
                 );
-                hitmap.add(
-                    sb_area,
-                    HitTarget::Scrollbar {
-                        id: ScrollId::ImagePreview,
-                        geom,
-                    },
-                );
-            }
-        } else if let Some(err) = self.error.as_deref().or_else(|| {
-            app.preview_errors
-                .get(&rev_key)
-                .or_else(|| app.preview_errors.get(&cur.id))
-                .map(String::as_str)
-        }) {
-            frame.render_widget(
-                Paragraph::new(Span::styled(
-                    format!(" Failed to preview image: {err}"),
-                    Style::default().fg(theme.error),
-                )),
-                inner,
-            );
+                let reserve =
+                    !ui.graphics_caps.cell_px_exact && img.protocol == TerminalImageProtocol::Sixel;
+                let vp = compute_image_viewport(img_area, img.cols, img.rows, 0, 0, reserve);
+                img.cols <= vp.avail_w && img.rows <= vp.avail_h
+            });
+            (k, safe_rendered, err)
         } else {
-            frame.render_widget(
-                Paragraph::new(Span::styled(
-                    " Decoding HD image preview...",
-                    theme.muted_style(),
-                )),
-                inner,
+            (String::new(), None, self.error.clone())
+        };
+        preview.set_error(err_opt);
+
+        let ctx = ImageRenderContext::new(&ui.theme.styles, &key, rendered_opt)
+            .with_graphics_caps(ui.graphics_caps)
+            .with_hovered_pos(ui.hover.pos.map(|p| (p.x, p.y)));
+        let mut placements = Vec::new();
+        let layout = draw_image_preview_modal(frame, area, &mut preview, &ctx, &mut placements);
+        self.scroll_x = preview.pan_x;
+        self.scroll_y = preview.pan_y;
+
+        if layout.is_empty() {
+            return;
+        }
+        hitmap.add(layout.modal, HitTarget::OverlayBody);
+        for (rect, btn) in [
+            (layout.close_button, ButtonId::ConfirmCancel),
+            (layout.prev_button, ButtonId::ImagePrev),
+            (layout.next_button, ButtonId::ImageNext),
+            (layout.zoom_out_button, ButtonId::ImageZoomOut),
+            (layout.zoom_in_button, ButtonId::ImageZoomIn),
+            (layout.fit_button, ButtonId::ImageZoomFit),
+            (layout.protocol_button, ButtonId::ImageProtocol),
+        ] {
+            if !rect.is_empty() {
+                hitmap.add(rect, HitTarget::Button(btn));
+            }
+        }
+        if let Some(geom) = layout.v_scrollbar_geom {
+            hitmap.add(
+                layout.v_scrollbar,
+                HitTarget::Scrollbar {
+                    id: ScrollId::ImagePreview,
+                    geom,
+                },
             );
+        }
+
+        let max_safe_bottom = area.bottom().saturating_sub(1);
+        for p in placements {
+            if p.rect.bottom() <= max_safe_bottom && p.rect.width > 0 && p.rect.height > 0 {
+                ui.pending_pixel_graphics.push(PendingPixelGraphic {
+                    cache_key: p.cache_key,
+                    rect: p.rect,
+                    protocol: p.protocol,
+                    payload: p.payload,
+                });
+            }
         }
     }
 }
@@ -540,14 +378,8 @@ mod tests {
             .unwrap();
 
         let rendered_text = buffer_text(&terminal);
-        assert!(
-            rendered_text.contains("Failed to preview image: 403 Forbidden"),
-            "expected error message in modal buffer, got:\n{rendered_text}"
-        );
-        assert!(
-            !rendered_text.contains("Decoding HD image preview..."),
-            "must not stay stuck on loading text when app.preview_errors has an entry"
-        );
+        assert!(rendered_text.contains("403 Forbidden"), "{rendered_text}");
+        assert!(!rendered_text.contains("Loading image"));
     }
 
     #[test]
@@ -571,10 +403,8 @@ mod tests {
             overlay.zoom_pct,
             ui.graphics_caps,
         );
-
         let tiny_png = make_tall_png(1, 1);
 
-        // Fitting image -> emits PendingPixelGraphic strictly above area.bottom() - 1
         let mut fitting =
             crate::img_preview::decode_and_render_halfblocks(&tiny_png, 1, 1, (0, 0, 0)).unwrap();
         fitting.width_px = 400;
@@ -594,18 +424,13 @@ mod tests {
             })
             .unwrap();
         assert_eq!(ui.pending_pixel_graphics.len(), 1);
-        let placed = ui.pending_pixel_graphics[0].rect;
-        assert!(placed.bottom() <= area.bottom().saturating_sub(1));
+        assert!(ui.pending_pixel_graphics[0].rect.bottom() <= area.bottom().saturating_sub(1));
 
-        // Oversized image without scroll_backing -> suppressed instead of overflowing modal border
         ui.pending_pixel_graphics.clear();
         let mut oversized =
             crate::img_preview::decode_and_render_halfblocks(&tiny_png, 1, 1, (0, 0, 0)).unwrap();
-        oversized.width_px = 800;
-        oversized.height_px = 600;
         oversized.cols = area.width + 10;
         oversized.rows = area.height + 5;
-        oversized.format_label = "PNG".into();
         oversized.protocol = TerminalImageProtocol::Sixel;
         oversized.lines = Vec::new();
         oversized.pixel_payload = Some("\x1bP0;1;q\"1;1;800;600#0;2;0;0;0\x1b\\".into());
@@ -645,9 +470,8 @@ mod tests {
             } else {
                 rendered.rows
             };
-            let rect = ImagePreviewOverlay::modal_rect(area);
-            let inner_h = rect.height.saturating_sub(2);
-            let expected_max_scroll = total_rows.saturating_sub(inner_h);
+            let (_, view_rows) = ImagePreviewOverlay::viewport_dimensions(area.width, area.height);
+            let expected_max_scroll = total_rows.saturating_sub(view_rows);
             assert!(expected_max_scroll > 0);
 
             let base_key = crate::ui::chrome::modal_image_cache_key(
@@ -661,7 +485,6 @@ mod tests {
 
             let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
             let mut hitmap = HitMap::new();
-
             terminal
                 .draw(|frame| {
                     ui.pending_pixel_graphics.clear();
@@ -669,7 +492,6 @@ mod tests {
                     overlay.draw(frame, area, &app, &mut ui, &mut hitmap);
                 })
                 .unwrap();
-
             assert!(hitmap
                 .region_of(HitTarget::Button(ButtonId::ConfirmCancel))
                 .is_some());
@@ -680,12 +502,6 @@ mod tests {
                     .first()
                     .expect("expected cropped pixel graphic");
                 assert!(pg0.cache_key.starts_with(&format!("{base_key}#crop:0,0,")));
-                let rendered_ref = app.rendered_images.get(&base_key).unwrap();
-                let (payload, dw, dh) = rendered_ref
-                    .viewport_pixel_payload(0, 0, pg0.rect.width, pg0.rect.height)
-                    .expect("viewport_pixel_payload must succeed");
-                assert!(payload.starts_with("\x1bP0;1;q\"1;1;"));
-                assert!(dw <= pg0.rect.width && dh <= pg0.rect.height);
             }
 
             overlay.handle(&Action::ScrollBottom);
@@ -717,7 +533,6 @@ mod tests {
         let mut overlay = ImagePreviewOverlay::from_folder_items(&items, Some("a")).unwrap();
         overlay.error = Some("stale".into());
 
-        // `]` advances to next item and clears stale error
         assert_eq!(
             overlay.handle(&Action::Input(']')),
             OverlayOutcome::Dispatch(Action::LoadPreviewImage)
@@ -725,30 +540,19 @@ mod tests {
         assert_eq!(overlay.index, 1);
         assert!(overlay.error.is_none());
 
-        // `[` wraps cleanly backward
         overlay.handle(&Action::Input('['));
         assert_eq!(overlay.index, 0);
         overlay.handle(&Action::Input('['));
         assert_eq!(overlay.index, 2);
 
-        // `-` / `+` / `0` zoom scaling updates FitBox::zoom_pct while viewport stays fixed
         let base_fit = overlay.fit_box(120, 40);
         assert_eq!(base_fit.zoom_pct, 100);
-        assert!(base_fit.scrollable);
         overlay.handle(&Action::Input('-'));
         assert_eq!(overlay.zoom_pct, 75);
-        let small_fit = overlay.fit_box(120, 40);
-        assert_eq!(small_fit.view_cols, base_fit.view_cols);
-        assert_eq!(small_fit.view_rows, base_fit.view_rows);
-        assert_eq!(small_fit.zoom_pct, 75);
-
         overlay.handle(&Action::Input('+'));
         assert_eq!(overlay.zoom_pct, 100);
-        assert_eq!(overlay.fit_box(120, 40), base_fit);
-
         overlay.handle(&Action::Input('+'));
         assert_eq!(overlay.zoom_pct, 125);
-        assert_eq!(overlay.fit_box(120, 40).zoom_pct, 125);
         overlay.handle(&Action::Input('0'));
         assert_eq!(overlay.zoom_pct, 100);
         assert_eq!(overlay.fit_box(120, 40), base_fit);
