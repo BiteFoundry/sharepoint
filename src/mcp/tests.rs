@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use super::*;
 
 #[test]
@@ -152,6 +154,8 @@ fn every_tool_has_valid_annotations_and_strict_input_schema() {
                 "{tool_name}: missing boolean annotations.{key}"
             );
         }
+        validate_schema_additional_properties(&tool["inputSchema"])
+            .unwrap_or_else(|e| panic!("{tool_name}: {e}"));
         assert_eq!(
             tool["inputSchema"]["additionalProperties"],
             json!(false),
@@ -289,11 +293,27 @@ async fn mcp_protocol_framing_and_error_codes() {
     )
     .await
     .unwrap();
-    assert_eq!(unknown_tool["result"]["isError"], true);
+    assert_eq!(unknown_tool["error"]["code"], INVALID_PARAMS);
     assert_eq!(
-        unknown_tool["result"]["content"][0]["text"],
+        unknown_tool["error"]["message"],
         "unknown tool: no_such_tool"
     );
+
+    // Bounded line framing & UTF-8 safe truncation via bitefoundry-mcp
+    let mut reader = tokio::io::BufReader::with_capacity(8, b"ok\nxxxxxxxxxx\nafter\n".as_slice());
+    assert_eq!(
+        read_line_bounded(&mut reader, 6).await.unwrap(),
+        BoundedLine::Line("ok".to_string())
+    );
+    assert_eq!(
+        read_line_bounded(&mut reader, 6).await.unwrap(),
+        BoundedLine::TooLong
+    );
+    assert_eq!(
+        read_line_bounded(&mut reader, 6).await.unwrap(),
+        BoundedLine::Line("after".to_string())
+    );
+    assert!(truncate_output_chars("가나다라마바", 3).starts_with("가나다"));
 }
 
 #[tokio::test]

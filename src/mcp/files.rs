@@ -13,7 +13,13 @@ use crate::{
     storage::Storage,
 };
 
-use super::{args::Args, context::map_graph_err};
+use super::{
+    args::{
+        bool_or, conflict_behavior, err_msg, item_target, opt_str, opt_usize, req_str,
+        upload_if_match, usize_or, Args,
+    },
+    context::map_graph_err,
+};
 
 pub(super) async fn list_files(
     graph: &GraphClient,
@@ -21,11 +27,15 @@ pub(super) async fn list_files(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
-    let target = args.str("parent_id").or_else(|| args.str("path"));
-    let limit = args.usize("limit", 100)?;
-    let offline = args.bool("offline");
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
+    let target = match opt_str(args, "parent_id")? {
+        Some(pid) => Some(pid),
+        None => opt_str(args, "path")?,
+    };
+    let limit = usize_or(args, "limit", 100)?;
+    let offline = bool_or(args, "offline", false)?;
+    let compact = bool_or(args, "compact", false)?;
     let drive = map_graph_err(
         graph,
         resolver::resolve_target_drive(
@@ -54,11 +64,7 @@ pub(super) async fn list_files(
         .await,
     )
     .await?;
-    Ok(cli::folder_listing_json(
-        &drive,
-        &listing,
-        args.bool("compact"),
-    ))
+    Ok(cli::folder_listing_json(&drive, &listing, compact))
 }
 
 pub(super) async fn get_file_info(
@@ -67,10 +73,10 @@ pub(super) async fn get_file_info(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let item_q = args.item_target()?;
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
-    let offline = args.bool("offline");
+    let item_q = item_target(args)?;
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
+    let offline = bool_or(args, "offline", false)?;
     let drive = map_graph_err(
         graph,
         resolver::resolve_target_drive(
@@ -89,11 +95,7 @@ pub(super) async fn get_file_info(
         resolver::resolve_item(graph, storage, &drive.id, &item_q, offline).await,
     )
     .await?;
-    let compact = match args.get("compact") {
-        None => true,
-        Some(Value::Bool(flag)) => *flag,
-        Some(_) => return Err("compact must be a boolean".to_string()),
-    };
+    let compact = bool_or(args, "compact", true)?;
     let fields: Option<Vec<String>> = match args.get("fields") {
         None | Some(Value::Null) => None,
         Some(val) => {
@@ -128,10 +130,10 @@ pub(super) async fn read_text_file(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let item_q = args.item_target()?;
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
-    let max_bytes = args.usize("max_bytes", cli::DEFAULT_TEXT_PREVIEW_MAX_BYTES)?;
+    let item_q = item_target(args)?;
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
+    let max_bytes = usize_or(args, "max_bytes", cli::DEFAULT_TEXT_PREVIEW_MAX_BYTES)?;
     let drive = map_graph_err(
         graph,
         resolver::resolve_target_drive(
@@ -185,10 +187,13 @@ pub(super) async fn download_file(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let item_q = args.item_target()?;
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
-    let dir = args.str("dir").or_else(|| args.str("out_dir"));
+    let item_q = item_target(args)?;
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
+    let dir = match opt_str(args, "dir")? {
+        Some(d) => Some(d),
+        None => opt_str(args, "out_dir")?,
+    };
     let drive = map_graph_err(
         graph,
         resolver::resolve_target_drive(
@@ -232,13 +237,13 @@ pub(super) async fn upload_file(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
-    let parent_id = args.str("parent_id");
-    let file_name = args.str("file_name");
-    let target_item_id = args.str("item_id");
-    let if_match = args.upload_if_match()?;
-    let explicit_conflict = args.conflict_behavior()?;
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
+    let parent_id = opt_str(args, "parent_id")?;
+    let file_name = opt_str(args, "file_name")?;
+    let target_item_id = opt_str(args, "item_id")?;
+    let if_match = upload_if_match(args)?;
+    let explicit_conflict = conflict_behavior(args)?;
     let drive = map_graph_err(
         graph,
         resolver::resolve_target_drive(
@@ -269,7 +274,7 @@ pub(super) async fn upload_file(
         None => (None, Some(String::new())),
     };
 
-    let uploaded = if let Some(lp) = args.str("local_path") {
+    let uploaded = if let Some(lp) = opt_str(args, "local_path")? {
         let path = PathBuf::from(lp);
         let mut opts = cli::resolve_upload_options_for_local_file(
             storage,
@@ -313,7 +318,7 @@ pub(super) async fn upload_file(
         .await?;
         cli::refresh_download_baseline_after_upload(storage, &path, &item, &opts);
         item
-    } else if let Some(b64) = args.str("content_base64") {
+    } else if let Some(b64) = opt_str(args, "content_base64")? {
         let name =
             file_name.ok_or_else(|| "file_name is required with content_base64".to_string())?;
         let bytes = B64_STANDARD
@@ -339,7 +344,7 @@ pub(super) async fn upload_file(
                 .await,
         )
         .await?
-    } else if let Some(text) = args.raw().get("content_text").and_then(Value::as_str) {
+    } else if let Some(text) = args.optional_text("content_text").map_err(err_msg)? {
         let name =
             file_name.ok_or_else(|| "file_name is required with content_text".to_string())?;
         let opts = UploadOptions {
@@ -355,7 +360,7 @@ pub(super) async fn upload_file(
                     &drive.id,
                     resolved_parent_id.as_deref(),
                     &name,
-                    text.as_bytes().to_vec(),
+                    text.into_bytes(),
                     Some("text/plain; charset=utf-8"),
                     &opts,
                 )
@@ -375,10 +380,10 @@ pub(super) async fn create_folder(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let name = args.required_str("name")?;
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
-    let parent_id = args.str("parent_id");
+    let name = req_str(args, "name")?;
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
+    let parent_id = opt_str(args, "parent_id")?;
     let drive = map_graph_err(
         graph,
         resolver::resolve_target_drive(
@@ -425,11 +430,17 @@ pub(super) async fn move_or_rename_item(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let item_q = args.item_target()?;
-    let new_name = args.str("new_name").or_else(|| args.str("name"));
-    let new_parent_id = args.str("new_parent_id").or_else(|| args.str("parent_id"));
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
+    let item_q = item_target(args)?;
+    let new_name = match opt_str(args, "new_name")? {
+        Some(n) => Some(n),
+        None => opt_str(args, "name")?,
+    };
+    let new_parent_id = match opt_str(args, "new_parent_id")? {
+        Some(p) => Some(p),
+        None => opt_str(args, "parent_id")?,
+    };
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
     let drive = map_graph_err(
         graph,
         resolver::resolve_target_drive(
@@ -486,12 +497,11 @@ pub(super) async fn delete_item(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    if !args.bool("confirm") {
-        return Err("delete_item requires confirm: true".to_string());
-    }
-    let item_q = args.item_target()?;
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
+    args.required_true("confirm")
+        .map_err(|_| "delete_item requires confirm: true".to_string())?;
+    let item_q = item_target(args)?;
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
     let drive = map_graph_err(
         graph,
         resolver::resolve_target_drive(
@@ -527,11 +537,11 @@ pub(super) async fn search_files(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let query = args.required_str("query")?;
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
-    let remote = args.bool_or("remote", true);
-    let limit = args.usize("limit", 30)?;
+    let query = req_str(args, "query")?;
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
+    let remote = bool_or(args, "remote", true)?;
+    let limit = usize_or(args, "limit", 30)?;
     let drive_id = if drive_q.is_some() || site_q.is_some() {
         Some(
             map_graph_err(
@@ -567,14 +577,12 @@ pub(super) async fn create_share_link(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let item_q = args.item_target()?;
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
-    let link_type = args.str("type").unwrap_or_else(|| "view".to_string());
-    let scope = args
-        .str("scope")
-        .unwrap_or_else(|| "organization".to_string());
-    let expires = args.str("expires");
+    let item_q = item_target(args)?;
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
+    let link_type = opt_str(args, "type")?.unwrap_or_else(|| "view".to_string());
+    let scope = opt_str(args, "scope")?.unwrap_or_else(|| "organization".to_string());
+    let expires = opt_str(args, "expires")?;
     let drive = map_graph_err(
         graph,
         resolver::resolve_target_drive(
@@ -614,8 +622,8 @@ pub(super) async fn list_recent(
     storage: &Storage,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let limit = args.usize("limit", 30)?;
-    let offline = args.bool("offline");
+    let limit = usize_or(args, "limit", 30)?;
+    let offline = bool_or(args, "offline", false)?;
     let items = if limit == 0 {
         Vec::new()
     } else if offline {
@@ -635,8 +643,8 @@ pub(super) async fn list_shared_with_me(
     storage: &Storage,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let limit = args.usize("limit", 30)?;
-    let offline = args.bool("offline");
+    let limit = usize_or(args, "limit", 30)?;
+    let offline = bool_or(args, "offline", false)?;
     let items = if limit == 0 {
         Vec::new()
     } else if offline {
@@ -657,10 +665,10 @@ pub(super) async fn list_versions(
     persona: Persona,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let item_q = args.item_target()?;
-    let limit = args.optional_usize("limit")?;
-    let drive_q = args.str("drive");
-    let site_q = args.str("site");
+    let item_q = item_target(args)?;
+    let limit = opt_usize(args, "limit")?;
+    let drive_q = opt_str(args, "drive")?;
+    let site_q = opt_str(args, "site")?;
     let drive = map_graph_err(
         graph,
         resolver::resolve_target_drive(

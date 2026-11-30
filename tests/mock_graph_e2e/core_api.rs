@@ -263,7 +263,8 @@ async fn e2e_http_api_and_mcp_tools_parity() {
         .unwrap();
     assert_eq!(bad_if_match.status(), StatusCode::BAD_REQUEST);
     let bad_if_match_body: Value = bad_if_match.json().await.unwrap();
-    assert!(bad_if_match_body["error"]
+    assert_eq!(bad_if_match_body["ok"], false);
+    assert!(bad_if_match_body["error"]["message"]
         .as_str()
         .unwrap_or("")
         .contains("If-Match requires a non-empty ETag"));

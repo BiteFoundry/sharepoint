@@ -14,7 +14,7 @@ sharepoint serve --port 8790 --api-key my-secret
 - **Key.** Every `/v1` route needs `Authorization: Bearer <key>`. Without `--api-key`, the server generates a random key at startup and prints it once to stderr. `--allow-keyless` serves without a key, on a loopback address only.
 - **Bind address.** The default is `127.0.0.1`. A non-loopback `--bind` needs `--api-key`.
 - **Host header.** Requests must name the server as `localhost`, `127.0.0.1`, `::1` or the bound address. Add a reverse-proxy name with `--allowed-host <name>` (repeatable). Other hosts get `403`, on every route including `/health`.
-- **CORS.** Browser origins on a loopback host (any port) are allowed. Add others with `--cors-origin <scheme://host[:port]>` (repeatable, exact match).
+- **CORS / CSRF.** Cross-origin requests (`Origin`) and `Sec-Fetch-Site: cross-site` requests are refused with `403` by default. Allow specific browser origins with `--cors-origin <scheme://host[:port]>` (repeatable, exact match, no wildcards).
 - **Local paths.** `local_path` on upload and `dir` on download read and write this machine's files. They work on a server with a key. On a keyless server they return `403` unless it was started with `--allow-local-paths`; send `content_base64` / `content_text`, or omit `dir` to use the configured download directory.
 
 ## Cache and cost

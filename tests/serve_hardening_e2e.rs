@@ -150,7 +150,7 @@ async fn preflight(api: &str, origin: &str) -> reqwest::Response {
 }
 
 #[tokio::test]
-async fn cors_preflight_rejects_localhost_evil_com() {
+async fn cors_preflight_and_simple_requests_reject_unlisted_origins_with_403() {
     let h = start(RouterPolicy::from_api_key(Some("k".to_string()))).await;
 
     for hostile in [
@@ -158,68 +158,74 @@ async fn cors_preflight_rejects_localhost_evil_com() {
         "http://127.0.0.1.evil.com",
         "http://localhost:1@evil.com",
         "https://app.example.com",
+        "http://localhost:5173",
+        "null",
     ] {
         let resp = preflight(&h.api, hostile).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "preflight from unlisted origin {hostile} must return 403"
+        );
         assert!(
             resp.headers().get("access-control-allow-origin").is_none(),
             "preflight from {hostile} must not be granted CORS access"
         );
     }
 
-    for local in [
-        "http://localhost:5173",
-        "http://127.0.0.1:3000",
-        "http://[::1]:8080",
-    ] {
-        let resp = preflight(&h.api, local).await;
-        assert_eq!(
-            resp.headers()
-                .get("access-control-allow-origin")
-                .and_then(|v| v.to_str().ok()),
-            Some(local),
-            "preflight from {local} must be echoed"
-        );
-    }
-
-    // Plain cross-origin GET from the look-alike origin: no CORS grant either.
+    // Plain cross-origin GET and Sec-Fetch-Site: cross-site requests are refused with 403.
     let get = reqwest::Client::new()
         .get(format!("{}/health", h.api))
         .header("Origin", "http://localhost.evil.com")
         .send()
         .await
         .unwrap();
+    assert_eq!(get.status(), StatusCode::FORBIDDEN);
     assert!(get.headers().get("access-control-allow-origin").is_none());
+
+    let cross_site = reqwest::Client::new()
+        .get(format!("{}/health", h.api))
+        .header("Sec-Fetch-Site", "cross-site")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross_site.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
 async fn cors_origin_opt_in_is_exact() {
     let h = start(RouterPolicy {
-        cors_origins: vec!["https://app.example.com".to_string()],
+        cors_origins: vec![
+            "https://app.example.com".to_string(),
+            "http://localhost:5173".to_string(),
+        ],
         ..RouterPolicy::from_api_key(Some("k".to_string()))
     })
     .await;
 
-    let ok = preflight(&h.api, "https://app.example.com").await;
-    assert_eq!(
-        ok.headers()
-            .get("access-control-allow-origin")
-            .and_then(|v| v.to_str().ok()),
-        Some("https://app.example.com")
-    );
+    for allowed in ["https://app.example.com", "http://localhost:5173"] {
+        let ok = preflight(&h.api, allowed).await;
+        assert_eq!(ok.status(), StatusCode::OK, "preflight for {allowed}");
+        assert_eq!(
+            ok.headers()
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some(allowed)
+        );
+    }
     for hostile in [
         "https://app.example.com.evil.com",
         "http://app.example.com",
         "https://app.example.com:8443",
+        "http://localhost:3000",
     ] {
         let resp = preflight(&h.api, hostile).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{hostile}");
         assert!(
             resp.headers().get("access-control-allow-origin").is_none(),
             "{hostile} must not match the configured origin"
         );
     }
-    // Loopback origins keep working next to the opt-in origin.
-    let local = preflight(&h.api, "http://localhost:5173").await;
-    assert!(local.headers().get("access-control-allow-origin").is_some());
 }
 
 #[tokio::test]
@@ -238,9 +244,10 @@ async fn host_header_allowlist_blocks_rebinding() {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{route}");
         let body: Value = resp.json().await.unwrap();
-        let msg = body["error"].as_str().unwrap();
-        assert!(msg.contains("attacker.example"), "{msg}");
-        assert!(msg.contains("--allowed-host"), "{msg}");
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["error"]["code"], "forbidden_host");
+        let msg = body["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("Host header"), "{msg}");
     }
     let lookalike = http
         .get(format!("{}/health", h.api))
@@ -306,7 +313,8 @@ async fn keyless_server_rejects_local_path_and_dir() {
         .unwrap();
     assert_eq!(upload.status(), StatusCode::FORBIDDEN);
     let body: Value = upload.json().await.unwrap();
-    assert!(body["error"]
+    assert_eq!(body["ok"], false);
+    assert!(body["error"]["message"]
         .as_str()
         .unwrap()
         .contains("--allow-local-paths"));
@@ -329,7 +337,8 @@ async fn keyless_server_rejects_local_path_and_dir() {
             .unwrap();
         assert_eq!(download.status(), StatusCode::FORBIDDEN, "{key}");
         let body: Value = download.json().await.unwrap();
-        assert!(body["error"]
+        assert_eq!(body["ok"], false);
+        assert!(body["error"]["message"]
             .as_str()
             .unwrap()
             .contains("--allow-local-paths"));

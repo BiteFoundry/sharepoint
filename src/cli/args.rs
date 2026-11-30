@@ -530,12 +530,14 @@ pub enum DaemonAction {
 
 pub fn try_fast_help_or_version() -> Option<Result<()>> {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 2 && matches!(args[1].as_str(), "-V" | "--version") {
-        let persona = Persona::detect();
-        println!("{} {}", persona.bin_name(), env!("CARGO_PKG_VERSION"));
-        return Some(Ok(()));
-    }
-    None
+    let persona = Persona::detect();
+    let version = bitefoundry_runtime::cli::try_fast_help_or_version(
+        &args,
+        persona.bin_name(),
+        env!("CARGO_PKG_VERSION"),
+    )?;
+    println!("{version}");
+    Some(Ok(()))
 }
 
 fn is_hyphen_literal_value(s: &str) -> bool {

@@ -205,7 +205,9 @@ async fn regression_sharepoint_sp_07_http_content_uses_decode_text_file_and_retu
         "PNG preview must return HTTP 415"
     );
     let http_png_body: Value = http_png_resp.json().await.unwrap();
-    assert!(http_png_body.get("error").and_then(Value::as_str).is_some());
+    assert_eq!(http_png_body["ok"], false);
+    assert_eq!(http_png_body["error"]["code"], "unsupported_media_type");
+    assert!(http_png_body["error"]["message"].as_str().is_some());
     assert!(http_png_body.get("content").is_none());
 
     // 4. Regression control: max_bytes enforced, metadata route works, POST /v1/download returns raw PNG bytes

@@ -10,7 +10,10 @@ use crate::{
     storage::Storage,
 };
 
-use super::{args::Args, context::map_graph_err};
+use super::{
+    args::{bool_or, opt_str, req_str, usize_or, Args},
+    context::map_graph_err,
+};
 
 pub(super) async fn whoami(
     config: &AppConfig,
@@ -44,9 +47,9 @@ pub(super) async fn list_sites(
     storage: &Storage,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let search = args.str("search");
-    let limit = args.usize("limit", 50)?;
-    let offline = args.bool("offline");
+    let search = opt_str(args, "search")?;
+    let limit = usize_or(args, "limit", 50)?;
+    let offline = bool_or(args, "offline", false)?;
     let sites = map_graph_err(
         graph,
         cli::fetch_sites(
@@ -69,8 +72,8 @@ pub(super) async fn list_drives(
     storage: &Storage,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let site = args.str("site");
-    let offline = args.bool("offline");
+    let site = opt_str(args, "site")?;
+    let offline = bool_or(args, "offline", false)?;
     let found = map_graph_err(
         graph,
         cli::discover_drives(graph, storage, site.as_deref(), false, offline, false).await,
@@ -86,7 +89,7 @@ pub(super) async fn list_drives(
 }
 
 pub(super) async fn list_lists(graph: &GraphClient, args: &Args<'_>) -> Result<Value, String> {
-    let site_id = args.required_str("site_id")?;
+    let site_id = req_str(args, "site_id")?;
     let lists = map_graph_err(graph, graph.list_lists(&site_id).await).await?;
     Ok(json!({
         "lists": lists,
@@ -95,8 +98,8 @@ pub(super) async fn list_lists(graph: &GraphClient, args: &Args<'_>) -> Result<V
 }
 
 pub(super) async fn list_items(graph: &GraphClient, args: &Args<'_>) -> Result<Value, String> {
-    let site_id = args.required_str("site_id")?;
-    let list_id = args.required_str("list_id")?;
+    let site_id = req_str(args, "site_id")?;
+    let list_id = req_str(args, "list_id")?;
     let fields = match args.get("fields") {
         Some(fields) => serde_json::from_value::<Vec<String>>(fields.clone())
             .map_err(|_| "fields must be an array of internal column names".to_string())?,
@@ -136,8 +139,8 @@ pub(super) async fn list_items(graph: &GraphClient, args: &Args<'_>) -> Result<V
 }
 
 pub(super) async fn list_columns(graph: &GraphClient, args: &Args<'_>) -> Result<Value, String> {
-    let site_id = args.required_str("site_id")?;
-    let list_id = args.required_str("list_id")?;
+    let site_id = req_str(args, "site_id")?;
+    let list_id = req_str(args, "list_id")?;
     let columns = map_graph_err(graph, graph.list_columns(&site_id, &list_id).await).await?;
     Ok(json!({ "columns": columns }))
 }
@@ -146,10 +149,10 @@ pub(super) async fn update_list_item_field(
     graph: &GraphClient,
     args: &Args<'_>,
 ) -> Result<Value, String> {
-    let site_id = args.required_str("site_id")?;
-    let list_id = args.required_str("list_id")?;
-    let item_id = args.required_str("item_id")?;
-    let field = args.required_str("field")?;
+    let site_id = req_str(args, "site_id")?;
+    let list_id = req_str(args, "list_id")?;
+    let item_id = req_str(args, "item_id")?;
+    let field = req_str(args, "field")?;
     let value = args
         .get("value")
         .cloned()

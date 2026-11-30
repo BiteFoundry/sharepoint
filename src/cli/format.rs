@@ -367,25 +367,18 @@ pub(super) fn json_error_value(err: &anyhow::Error) -> Value {
         "error"
     };
 
-    let mut error = serde_json::Map::new();
-    error.insert("code".to_string(), json!(code));
-    if let Some(status) = http_status {
-        error.insert("http_status".to_string(), json!(status));
-    }
-    error.insert("message".to_string(), json!(message));
+    let mut envelope = bitefoundry_runtime::cli::JsonErrorEnvelope::new(code, message)
+        .with_optional_http_status(http_status);
     if let Some(amb) = ambiguous {
         let candidates: Vec<Value> = amb
             .candidates
             .iter()
             .map(|(name, id)| json!({ "name": name, "id": id }))
             .collect();
-        error.insert("candidates".to_string(), Value::Array(candidates));
+        envelope = envelope.with_candidates(candidates);
     }
 
-    json!({
-        "ok": false,
-        "error": Value::Object(error),
-    })
+    envelope.to_value()
 }
 
 pub fn normalize_download_dir(config: &AppConfig, override_dir: Option<&str>) -> PathBuf {
