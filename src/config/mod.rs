@@ -3,7 +3,6 @@
 //!
 //! Shared foundation module: treat public signatures here as stable across all modules.
 
-mod atomic;
 mod paths;
 
 #[cfg(test)]
@@ -15,13 +14,13 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use bitefoundry_runtime::write_atomic_config;
 use serde::{Deserialize, Serialize};
 
-pub use atomic::{canonicalize_existing_ancestor, write_atomic, write_atomic_0600};
 pub use paths::{
-    config_dir, config_file_path, credential_fallback_path, data_dir, db_path,
-    default_download_dir, ensure_parent, legacy_teams_config_dir, persist_config_keys,
-    persist_keys,
+    canonicalize_existing_ancestor, config_dir, config_file_path, credential_fallback_path,
+    data_dir, db_path, default_download_dir, ensure_parent, legacy_teams_config_dir,
+    persist_config_keys, persist_keys,
 };
 #[cfg(test)]
 pub(crate) use tests::{EnvVarGuard, TEST_ENV_LOCK};
@@ -443,9 +442,9 @@ impl AppConfig {
 
     /// Writes this whole struct to `path`. See [`AppConfig::save`] for when not to use it.
     pub fn save_to(&self, path: &Path) -> Result<()> {
-        ensure_parent(path)?;
         let raw = toml::to_string_pretty(self).context("Failed to serialize config")?;
-        write_atomic(path, raw.as_bytes())
+        write_atomic_config(path, raw.as_bytes())
+            .with_context(|| format!("Failed to save config: {}", path.display()))
     }
 
     pub fn effective_scopes(&self) -> Vec<String> {

@@ -1,3 +1,5 @@
+use bitefoundry_auth::write_atomic_0600;
+
 use super::*;
 
 pub(crate) static TEST_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -394,7 +396,7 @@ fn test_write_atomic_symlink_hardening() {
 
     if try_symlink_file(&real_cfg, &cfg_link) {
         // Non-secret write follows symlink, updates target atomically, and preserves symlink.
-        write_atomic(&cfg_link, b"notify = false\n").unwrap();
+        write_atomic_config(&cfg_link, b"notify = false\n").unwrap();
         assert!(
             fs::symlink_metadata(&cfg_link)
                 .unwrap()
@@ -404,12 +406,12 @@ fn test_write_atomic_symlink_hardening() {
         );
         assert_eq!(fs::read(&real_cfg).unwrap(), b"notify = false\n");
 
-        // Secret write (mode_0600 == true) must refuse symlink destination.
+        // Secret write (0600) must refuse symlink destination.
         let real_cred = dotfiles_dir.join("credentials.json");
         fs::write(&real_cred, b"{\"old\":true}").unwrap();
         let cred_link = dir.path().join("credentials.json");
         assert!(try_symlink_file(&real_cred, &cred_link));
-        let err = write_atomic(&cred_link, b"{\"new\":true}").unwrap_err();
+        let err = write_atomic_0600(&cred_link, b"{\"new\":true}").unwrap_err();
         assert!(
             format!("{err:#}").contains("Refusing to write sensitive file through symlink"),
             "unexpected error: {err:#}"
@@ -420,9 +422,9 @@ fn test_write_atomic_symlink_hardening() {
         let missing_target = dotfiles_dir.join("missing.toml");
         let dangling_link = dir.path().join("dangling.toml");
         assert!(try_symlink_file(&missing_target, &dangling_link));
-        let err = write_atomic(&dangling_link, b"notify = true\n").unwrap_err();
+        let err = write_atomic_config(&dangling_link, b"notify = true\n").unwrap_err();
         assert!(
-            format!("{err:#}").contains("dangling"),
+            format!("{err:#}").contains("broken symlink"),
             "unexpected error: {err:#}"
         );
     }
@@ -430,11 +432,11 @@ fn test_write_atomic_symlink_hardening() {
     // Directory target must be refused (directly and via symlink).
     let target_dir = dir.path().join("a_dir");
     fs::create_dir_all(&target_dir).unwrap();
-    assert!(write_atomic(&target_dir, b"x").is_err());
+    assert!(write_atomic_config(&target_dir, b"x").is_err());
 
     let dir_link = dir.path().join("dir_link");
     if try_symlink_dir(&target_dir, &dir_link) {
-        let err = write_atomic(&dir_link, b"x").unwrap_err();
+        let err = write_atomic_config(&dir_link, b"x").unwrap_err();
         assert!(
             format!("{err:#}").contains("directory"),
             "unexpected error: {err:#}"

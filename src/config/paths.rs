@@ -4,10 +4,9 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use bitefoundry_runtime::write_atomic_config;
 
-use super::{
-    expand_tilde, first_non_empty_env, write_atomic, APP_DIR_NAME, LEGACY_TEAMS_APP_DIR_NAME,
-};
+use super::{expand_tilde, first_non_empty_env, APP_DIR_NAME, LEGACY_TEAMS_APP_DIR_NAME};
 
 pub fn config_dir() -> PathBuf {
     if let Some(override_dir) =
@@ -71,7 +70,8 @@ pub fn persist_keys(path: &Path, updates: &[(&str, toml::Value)]) -> Result<()> 
         table.insert((*key).to_string(), value.clone());
     }
     let raw = toml::to_string_pretty(&table).context("Failed to serialize config")?;
-    write_atomic(path, raw.as_bytes())
+    write_atomic_config(path, raw.as_bytes())
+        .with_context(|| format!("Failed to save config: {}", path.display()))
 }
 
 /// [`persist_keys`] on the user's config file.
@@ -119,4 +119,37 @@ pub fn ensure_parent(path: &Path) -> Result<()> {
             .with_context(|| format!("Failed to create directory: {}", parent.display()))?;
     }
     Ok(())
+}
+
+/// Canonicalizes the deepest existing ancestor of `path` and re-appends any
+/// non-existent tail components, falling back to `std::path::absolute`.
+pub fn canonicalize_existing_ancestor(path: &Path) -> PathBuf {
+    let base = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut cur = base.as_path();
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    loop {
+        if let Ok(canon) = fs::canonicalize(cur) {
+            let mut out = canon;
+            for part in tail.into_iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        let Some(name) = cur.file_name() else {
+            break;
+        };
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        if parent == cur {
+            break;
+        }
+        tail.push(name);
+        cur = parent;
+    }
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
