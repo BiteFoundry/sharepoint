@@ -507,7 +507,7 @@ async fn text_preview_and_markup_cache_bound_across_96_files_and_folder_return()
     }
     app.current_items = items;
     app.active_selected_id = Some("fld-0".into());
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
     ui.focus = Focus::List;
 
     for idx in 1..=96 {
@@ -573,7 +573,7 @@ async fn folder_drive_and_sync_transitions_clear_preview_and_reject_stale_respon
     let doc = make_text_file("drv-1", "shared-id", "spec.md", "text/markdown");
     app.current_items = vec![sub.clone(), doc.clone()];
     app.active_selected_id = Some(doc.id.clone());
-    ui.list_scroll.selected_idx = Some(1);
+    ui.list_selected = Some(1);
     ui.focus = Focus::List;
 
     app.set_text_preview("drv-1", "shared-id", "# Drive One Spec\n".into());
@@ -677,7 +677,7 @@ async fn folder_drive_and_sync_transitions_clear_preview_and_reject_stale_respon
     let sub_d2 = make_folder("drv-2", "fld-2", "Child");
     app.current_items = vec![sub_d2, doc_d2.clone()];
     app.active_selected_id = Some("fld-2".into());
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
     dispatch(Action::Activate, &mut app, &mut ui);
     assert!(app.text_previews.is_none());
     assert!(ui.markup_cache.is_none());
@@ -767,7 +767,7 @@ async fn out_of_order_responses_pending_dedup_and_revisit_refetch() {
     let item_b = make_text_file("drv-1", "file-10", "b.txt", "text/plain");
     app.current_items = vec![item_a.clone(), item_b.clone()];
     app.active_selected_id = Some(item_a.id.clone());
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
     ui.focus = Focus::List;
 
     // 1. Start loading A (held open on server), then move A -> B -> A while A is pending.
@@ -891,7 +891,7 @@ async fn explicit_html_overlay_and_browser_serve_use_requested_file_after_select
     let md_item = make_text_file("drv-1", "md-1", "notes.md", "text/markdown");
     app.current_items = vec![html_item.clone(), md_item.clone()];
     app.active_selected_id = Some(md_item.id.clone());
-    ui.list_scroll.selected_idx = Some(1);
+    ui.list_selected = Some(1);
     app.set_text_preview("drv-1", "md-1", "# Active Notes\n".into());
     let _ = draw_inspector_frame(&app, &mut ui);
 
@@ -1068,7 +1068,7 @@ async fn external_edit_same_id_refreshes_tui_text_html_image_and_versions() {
     let img_v1 = make_rev_item("drv-1", "item-img", "pic.png", "image/png", 1);
     app.current_items = vec![doc_v1.clone(), html_v1.clone(), img_v1.clone()];
     app.active_selected_id = Some("item-doc".into());
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
 
     // 1. Load Markdown v1 + versions v1
     app.ensure_inspector_loaded(&ui);
@@ -1149,7 +1149,7 @@ async fn external_edit_same_id_refreshes_tui_text_html_image_and_versions() {
     st.version.store(1, Ordering::SeqCst);
     app.current_items = vec![doc_v1.clone(), html_v1.clone(), img_v1.clone()];
     app.active_selected_id = Some("item-html".into());
-    ui.list_scroll.selected_idx = Some(1);
+    ui.list_selected = Some(1);
     app.sync_inspector_preview_for(Some(&html_v1), &mut ui);
     app.ensure_inspector_loaded(&ui);
     let mut saw_html_v1 = false;
@@ -1217,7 +1217,7 @@ async fn external_edit_same_id_refreshes_tui_text_html_image_and_versions() {
     st.version.store(1, Ordering::SeqCst);
     app.current_items = vec![doc_v1.clone(), html_v1.clone(), img_v1.clone()];
     app.active_selected_id = Some("item-img".into());
-    ui.list_scroll.selected_idx = Some(2);
+    ui.list_selected = Some(2);
     app.sync_inspector_preview_for(Some(&img_v1), &mut ui);
     app.ensure_inspector_loaded(&ui);
     let v1_img_key = app.inline_image_cache_key(&img_v1);
@@ -1267,7 +1267,7 @@ async fn external_edit_same_id_refreshes_tui_text_html_image_and_versions() {
     };
     app.current_items = vec![img_drv2.clone()];
     app.active_selected_id = Some("item-img".into());
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
     app.ensure_inspector_loaded(&ui);
     let d2_img_key = app.inline_image_cache_key(&img_drv2);
     let mut saw_img_d2 = false;
@@ -1735,7 +1735,7 @@ async fn post_delete_clamps_selection_clears_last_ghost_overlay_pins_and_version
     app.storage.upsert_drive_items(&all).unwrap();
     app.current_items = all;
     app.active_selected_id = Some("b".into());
-    ui.list_scroll.selected_idx = Some(2);
+    ui.list_selected = Some(2);
 
     // Pin `fld-pin`
     let pin = PinnedTarget {
@@ -1761,7 +1761,7 @@ async fn post_delete_clamps_selection_clears_last_ghost_overlay_pins_and_version
         },
         &mut ui,
     );
-    assert_eq!(ui.list_scroll.selected_idx, Some(2));
+    assert_eq!(ui.list_selected, Some(2));
     assert_eq!(app.active_selected_id.as_deref(), Some("c"));
 
     // Delete pinned folder -> removed from app.pins and SQLite!
@@ -1808,7 +1808,7 @@ async fn post_delete_clamps_selection_clears_last_ghost_overlay_pins_and_version
     app.storage.delete_drive_item("d1", "c").unwrap();
     app.current_items = vec![c.clone()];
     app.active_selected_id = Some("c".into());
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
     app.load_active_folder(&mut ui);
     assert!(
         app.current_items.is_empty(),

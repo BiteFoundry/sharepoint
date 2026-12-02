@@ -28,6 +28,17 @@ pub struct Storage {
 
 impl Storage {
     pub fn open(path: &Path) -> Result<Self> {
+        match Self::open_once(path) {
+            Err(err) if bitefoundry_sqlite::is_corruption_error(&err) && path.exists() => {
+                let backup = bitefoundry_sqlite::quarantine_corrupt_db(path).map_err(|_| err)?;
+                eprintln!("Quarantined corrupt SQLite DB to {}", backup.display());
+                Self::open_once(path)
+            }
+            result => result,
+        }
+    }
+
+    fn open_once(path: &Path) -> Result<Self> {
         let pool = SqlitePool::open(path)?;
         let trigram_enabled = {
             let mut conn = pool.write_conn();
@@ -313,6 +324,47 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_quarantines_corrupt_db_and_recreates_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.db");
+        let corrupt = [0; 4096];
+        std::fs::write(&path, corrupt).unwrap();
+
+        let storage = Storage::open(&path).unwrap();
+        assert!(storage.list_sites().unwrap().is_empty());
+        let backups: Vec<_> = dir
+            .path()
+            .read_dir()
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("cache.db.corrupt-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(&backups[0]).unwrap(), corrupt);
+        assert!(Storage::open(&path)
+            .unwrap()
+            .list_sites()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn open_leaves_directory_at_database_path_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.db");
+        std::fs::create_dir(&path).unwrap();
+
+        assert!(Storage::open(&path).is_err());
+        assert!(path.is_dir());
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    }
 
     #[test]
     fn test_sites_drives_items_fts5_and_korean_short_like_fallback() {

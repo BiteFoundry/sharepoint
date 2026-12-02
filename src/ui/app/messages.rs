@@ -284,7 +284,7 @@ impl AppState {
             } else {
                 self.current_items.clear();
                 self.active_selected_id = None;
-                ui.list_scroll.selected_idx = None;
+                ui.list_selected = None;
                 self.clear_inspector_preview(ui);
             }
         }

@@ -270,7 +270,7 @@ pub fn draw(frame: &mut Frame, app: &mut AppState, ui: &mut UiState) -> Option<(
         ui.zoomed_pane,
     );
     ui.nav_area = plan.nav.unwrap_or_default();
-    ui.list_scroll.area = Rect::default();
+    ui.list_area = Rect::default();
     ui.inspector_scroll.area = Rect::default();
     ui.list_body_area = Rect::default();
     ui.inspector_body_area = Rect::default();
@@ -471,7 +471,7 @@ fn draw_status_bar(
         ("[Ctrl+P Palette]", ButtonId::CommandPalette),
         ("[Ctrl+F Upload]", ButtonId::UploadFile),
         ("[Ctrl+R Sync]", ButtonId::Refresh),
-        ("[Ctrl+, Prefs]", ButtonId::Settings),
+        ("[, Prefs]", ButtonId::Settings),
         ("[? Help]", ButtonId::Help),
     ];
     if ui.zoomed_pane.is_some() {

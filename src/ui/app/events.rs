@@ -106,7 +106,7 @@ impl AppState {
                         if unavailable && matches!(self.active_source, ActiveViewSource::Recent) {
                             self.current_items.clear();
                             self.active_selected_id = None;
-                            ui.list_scroll.selected_idx = None;
+                            ui.list_selected = None;
                             self.loading_folder = false;
                             self.clear_inspector_preview(ui);
                         }
@@ -118,7 +118,7 @@ impl AppState {
                         {
                             self.current_items.clear();
                             self.active_selected_id = None;
-                            ui.list_scroll.selected_idx = None;
+                            ui.list_selected = None;
                             self.loading_folder = false;
                             self.clear_inspector_preview(ui);
                         }

@@ -276,8 +276,10 @@ mod tests {
         assert_ne!(theme.border_style(true).fg, theme.border_style(false).fg);
     }
 
-    #[test]
-    fn presets_construct_cleanly() {
+    #[tokio::test]
+    async fn presets_construct_cleanly() {
+        let _lock = crate::config::TEST_ENV_LOCK.lock().await;
+        let _clear_no_color = crate::config::EnvVarGuard::set(&[("NO_COLOR", None)]);
         assert!(!Theme::detect(ThemePreset::Dark).no_color);
         assert!(!Theme::detect(ThemePreset::Light).no_color);
         assert!(!Theme::detect(ThemePreset::Ansi256).no_color);

@@ -194,7 +194,10 @@ async fn dispatch_system_and_site_cmd(
             )
             .await
         }
-        Command::Mcp => system::cmd_mcp(config.clone()).await,
+        Command::Mcp {
+            read_only,
+            max_output_chars,
+        } => system::cmd_mcp(config.clone(), read_only, max_output_chars).await,
         Command::Update {
             check,
             force,

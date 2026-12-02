@@ -311,7 +311,7 @@ fn try_dispatch_search(
                 app.sync_ctrl.set_focus(FocusTarget::default());
                 app.current_items = vec![item.clone()];
                 app.active_selected_id = Some(item.id.clone());
-                ui.list_scroll.selected_idx = Some(0);
+                ui.list_selected = Some(0);
                 ui.inspector_scroll.top();
                 ui.focus = Focus::Inspector;
                 app.sync_inspector_preview_for(Some(&item), ui);

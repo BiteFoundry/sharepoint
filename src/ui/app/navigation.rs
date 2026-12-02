@@ -240,25 +240,25 @@ impl AppState {
 
     pub(crate) fn reconcile_selection_after_items_update(&mut self, ui: &mut UiState) {
         let items = self.sorted_visible_items();
-        let prev_idx = ui.list_scroll.selected_idx;
+        let prev_idx = ui.list_selected;
         let selected = if items.is_empty() {
-            ui.list_scroll.selected_idx = None;
+            ui.list_selected = None;
             self.active_selected_id = None;
             None
         } else if let Some(ref selected_id) = self.active_selected_id {
             if let Some(pos) = items.iter().position(|item| item.id == *selected_id) {
-                ui.list_scroll.selected_idx = Some(pos);
+                ui.list_selected = Some(pos);
                 items.get(pos)
             } else {
                 let fallback = prev_idx.unwrap_or(0).min(items.len() - 1);
-                ui.list_scroll.selected_idx = Some(fallback);
+                ui.list_selected = Some(fallback);
                 self.active_selected_id = Some(items[fallback].id.clone());
                 ui.inspector_scroll.top();
                 items.get(fallback)
             }
         } else {
             let fallback = prev_idx.unwrap_or(0).min(items.len() - 1);
-            ui.list_scroll.selected_idx = Some(fallback);
+            ui.list_selected = Some(fallback);
             self.active_selected_id = Some(items[fallback].id.clone());
             ui.inspector_scroll.top();
             items.get(fallback)
@@ -269,7 +269,9 @@ impl AppState {
     pub fn navigate_to_active_folder(&mut self, ui: &mut UiState) {
         self.current_items.clear();
         self.active_selected_id = None;
-        ui.list_scroll.selected_idx = None;
+        ui.list_selected = None;
+        ui.list_scroll = 0;
+        ui.list_follow_selected = true;
         ui.inspector_scroll.top();
         self.clear_inspector_preview(ui);
         self.load_active_folder(ui);

@@ -13,7 +13,7 @@ mod tests;
 use anyhow::Result;
 use bitefoundry_mcp::{
     handle_json_line, run_stdio, BoxFuture, McpError, McpHandler, McpServerConfig, McpToolDef,
-    ToolCallOutput, LATEST_PROTOCOL_VERSION,
+    ReadOnlyPolicy, ToolCallOutput, LATEST_PROTOCOL_VERSION,
 };
 #[cfg(test)]
 use bitefoundry_mcp::{
@@ -77,13 +77,23 @@ impl McpHandler for SharepointMcpHandler {
 }
 
 /// Runs the stdio MCP server until stdin reaches EOF.
-pub async fn run(config: AppConfig, graph: GraphClient, storage: Storage) -> Result<()> {
+pub async fn run(
+    config: AppConfig,
+    graph: GraphClient,
+    storage: Storage,
+    read_only: bool,
+    max_output_chars: usize,
+) -> Result<()> {
     eprintln!(
         "{SERVER_NAME} MCP server ready (protocol {LATEST_PROTOCOL_VERSION}, user_id={})",
         graph.my_user_id().unwrap_or("unknown")
     );
     let handler = SharepointMcpHandler::new(config, graph, storage);
-    run_stdio(server_config(), handler).await?;
+    let server = server_config()
+        .with_read_only(read_only)
+        .with_read_only_policy(ReadOnlyPolicy::HideFromListAndReject)
+        .with_max_output_chars(max_output_chars);
+    run_stdio(server, handler).await?;
     eprintln!("{SERVER_NAME} MCP server: stdin closed, shutting down");
     Ok(())
 }

@@ -477,7 +477,7 @@ pub const SHAREPOINT_ACTION_DESCRIPTORS: &[ActionDescriptor<
     },
     ActionDescriptor {
         id: SharePointActionId::OpenThemePicker,
-        keys: &["Ctrl+T"],
+        keys: &["Ctrl+T", "T"],
         leader: None,
         chord: None,
         label: "Theme: Switch Theme",
@@ -543,7 +543,7 @@ pub const SHAREPOINT_ACTION_DESCRIPTORS: &[ActionDescriptor<
     },
     ActionDescriptor {
         id: SharePointActionId::OpenSettings,
-        keys: &["Ctrl+,"],
+        keys: &[",", "Ctrl+,"],
         leader: None,
         chord: None,
         label: "Settings",

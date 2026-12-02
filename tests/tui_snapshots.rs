@@ -311,7 +311,7 @@ fn select_item_by_id(app: &mut AppState, ui: &mut UiState, id: &str) {
     let items = app.sorted_visible_items();
     let idx = items.iter().position(|i| i.id == id).unwrap_or(0);
     app.active_selected_id = items.get(idx).map(|i| i.id.clone());
-    ui.list_scroll.selected_idx = Some(idx);
+    ui.list_selected = Some(idx);
     ui.inspector_scroll.offset = 0;
 }
 
@@ -630,7 +630,7 @@ fn snapshot_narrow_files_72x24() {
 #[test]
 fn snapshot_overlay_context_menu_120x36() {
     let mut fx = SnapshotFixture::sharepoint_library();
-    let sel_idx = fx.ui.list_scroll.selected_idx.unwrap_or(2);
+    let sel_idx = fx.ui.list_selected.unwrap_or(2);
     let mut menu = ContextMenu::build(
         ContextTarget::DriveItem(sel_idx),
         (44, 7),

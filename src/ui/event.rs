@@ -9,9 +9,10 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 
 use crate::ui::{
     action::Action,
-    app::{Focus, UiState},
+    app::{Focus, NarrowPane, UiState},
     hitmap::HitMap,
     keymap::Keymap,
+    render::{layout_mode, LayoutMode},
 };
 
 /// Leader-aware key event resolver that handles active `which-key` leader states
@@ -52,12 +53,22 @@ pub fn resolve_key_with_leader(key: KeyEvent, ui: &mut UiState) -> Option<Action
         }
     }
 
-    key_to_action(
-        key,
-        ui.effective_focus(),
-        &ui.keymap,
-        ui.accepts_text_input(),
-    )
+    let focus = ui.effective_focus();
+    if focus != Focus::Overlay
+        && layout_mode(ui.term_width) == LayoutMode::Narrow
+        && key.modifiers == KeyModifiers::NONE
+    {
+        let pane = match key.code {
+            KeyCode::Char('1') => Some(NarrowPane::Sidebar),
+            KeyCode::Char('2') => Some(NarrowPane::Files),
+            KeyCode::Char('3') => Some(NarrowPane::Inspector),
+            _ => None,
+        };
+        if let Some(pane) = pane {
+            return Some(Action::SelectNarrowPane(pane));
+        }
+    }
+    key_to_action(key, focus, &ui.keymap, ui.accepts_text_input())
 }
 
 /// Maps a crossterm `KeyEvent` to an `Action` respecting text input focus,

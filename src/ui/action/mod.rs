@@ -275,7 +275,7 @@ pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
             | Some(HitTarget::WebLinkUrl) => {
                 if app.active_item().is_some() {
                     ui.focus = Focus::Inspector;
-                    let idx = ui.list_scroll.selected_idx.unwrap_or(0);
+                    let idx = ui.list_selected.unwrap_or(0);
                     ContextTarget::DriveItem(idx)
                 } else {
                     ContextTarget::Global
@@ -285,7 +285,7 @@ pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
                 let pos = ratatui::layout::Position::new(column, row);
                 if ui.inspector_scroll.area.contains(pos) && app.active_item().is_some() {
                     ui.focus = Focus::Inspector;
-                    let idx = ui.list_scroll.selected_idx.unwrap_or(0);
+                    let idx = ui.list_selected.unwrap_or(0);
                     ContextTarget::DriveItem(idx)
                 } else {
                     ContextTarget::Global
@@ -302,7 +302,7 @@ pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
         let active_item = app.active_item();
         let target =
             if (ui.focus == Focus::List || ui.focus == Focus::Inspector) && active_item.is_some() {
-                let idx = ui.list_scroll.selected_idx.unwrap_or(0);
+                let idx = ui.list_selected.unwrap_or(0);
                 ContextTarget::DriveItem(idx)
             } else {
                 ContextTarget::Global

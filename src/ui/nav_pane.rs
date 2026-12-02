@@ -131,7 +131,7 @@ pub fn build_nav_rows(app: &AppState, ui: &UiState) -> Vec<NavRow> {
     rows
 }
 
-pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap: &mut HitMap) {
+pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hitmap: &mut HitMap) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -166,9 +166,19 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap:
         return;
     }
     let selected = ui.nav_selected.min(rows.len().saturating_sub(1));
-    let skip = bitefoundry_tui_chrome::selection_offset(selected, rows.len(), list_h, 0);
+    ui.nav_scroll = if ui.nav_follow_selected {
+        bitefoundry_tui_chrome::selection_offset(selected, rows.len(), list_h, ui.nav_scroll)
+    } else {
+        ui.nav_scroll.min(rows.len().saturating_sub(list_h))
+    };
 
-    for (vis_idx, (row_idx, row)) in rows.iter().enumerate().skip(skip).take(list_h).enumerate() {
+    for (vis_idx, (row_idx, row)) in rows
+        .iter()
+        .enumerate()
+        .skip(ui.nav_scroll)
+        .take(list_h)
+        .enumerate()
+    {
         let y = area.y + 1 + vis_idx as u16;
         let is_selected = focused && row_idx == selected;
         let is_active = is_row_active(row, app);

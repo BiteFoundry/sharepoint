@@ -27,7 +27,7 @@ pub fn draw_list(
     if area.width == 0 || area.height == 0 {
         return;
     }
-    ui.list_scroll.area = area;
+    ui.list_area = area;
     hitmap.add(area, HitTarget::Pane(Focus::List));
 
     draw_list_header(frame, area, app, ui, hitmap);
@@ -47,7 +47,17 @@ pub fn draw_list(
     ui.list_body_area = body_area;
 
     let items = app.sorted_visible_items();
-    ui.list_scroll.total_lines = items.len();
+    let visible = list_visible_items(area, ui.density);
+    ui.list_scroll = if ui.list_follow_selected {
+        bitefoundry_tui_chrome::selection_offset(
+            ui.list_selected.unwrap_or(0),
+            items.len(),
+            visible,
+            ui.list_scroll,
+        )
+    } else {
+        ui.list_scroll.min(items.len().saturating_sub(visible))
+    };
     if items.is_empty() {
         draw_empty_list_state(frame, body_area, app, ui);
         return;
@@ -300,8 +310,7 @@ fn draw_list_rows(
     let theme = &ui.theme;
     let focused = ui.focus == Focus::List;
     let selected = ui
-        .list_scroll
-        .selected_idx
+        .list_selected
         .unwrap_or(0)
         .min(items.len().saturating_sub(1));
     let row_height: usize = if ui.density == DensityMode::Cozy {
@@ -310,12 +319,10 @@ fn draw_list_rows(
         1
     };
     let visible_items = list_visible_items(area, ui.density);
-    let skip = bitefoundry_tui_chrome::selection_offset(selected, items.len(), visible_items, 0);
-
     for (vis_idx, (idx, item)) in items
         .iter()
         .enumerate()
-        .skip(skip)
+        .skip(ui.list_scroll)
         .take(visible_items)
         .enumerate()
     {
@@ -409,14 +416,9 @@ pub fn register_list_scrollbar(
     if total <= visible_items {
         return;
     }
-    let selected = ui
-        .list_scroll
-        .selected_idx
-        .unwrap_or(0)
-        .min(total.saturating_sub(1));
-    let skip = bitefoundry_tui_chrome::selection_offset(selected, total, visible_items, 0);
     let track = Rect::new(body.right().saturating_sub(1), body.y, 1, body.height);
-    let geom = bitefoundry_tui_mouse::ScrollbarGeom::new(track, total, visible_items, skip);
+    let geom =
+        bitefoundry_tui_mouse::ScrollbarGeom::new(track, total, visible_items, ui.list_scroll);
     hitmap.add(
         track,
         HitTarget::Scrollbar {

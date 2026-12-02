@@ -179,6 +179,17 @@ pub(super) async fn cmd_doctor(
     let tokens = auth.current_tokens().await;
     let user_id = tokens.as_ref().and_then(|t| t.user_id.clone());
     let caps = img_preview::detect_graphics_caps(config.image_protocol);
+    let db_path = config::db_path(user_id.as_deref());
+    let db_on_network_fs = bitefoundry_sqlite::is_network_filesystem(&db_path);
+    let db_journal_hint =
+        db_on_network_fs.then_some("Use DELETE journal mode on network filesystems.");
+    let db_open_error =
+        rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|conn| {
+                conn.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))
+            })
+            .err()
+            .map(|err| err.to_string());
     let mut online_probe = json!(null);
     if online {
         if let Ok(graph) = GraphClient::new(config.clone(), auth.clone()) {
@@ -198,7 +209,10 @@ pub(super) async fn cmd_doctor(
         "version": env!("CARGO_PKG_VERSION"),
         "persona": persona.as_str(),
         "config_file": config::config_file_path(),
-        "db_path": config::db_path(user_id.as_deref()),
+        "db_path": db_path,
+        "db_on_network_fs": db_on_network_fs,
+        "db_journal_hint": db_journal_hint,
+        "db_open_error": db_open_error,
         "download_dir": config.resolved_download_dir(),
         "graph_base_url": config.graph_base_url,
         "serve_port_default": config::DEFAULT_SERVE_PORT,
@@ -216,10 +230,14 @@ pub(super) async fn cmd_doctor(
             persona.display_name()
         );
         println!("Config:         {}", config::config_file_path().display());
-        println!(
-            "SQLite DB:      {}",
-            config::db_path(user_id.as_deref()).display()
-        );
+        println!("SQLite DB:      {}", db_path.display());
+        println!("DB network FS:  {db_on_network_fs}");
+        if let Some(hint) = db_journal_hint {
+            println!("DB journal:     {hint}");
+        }
+        if let Some(err) = db_open_error {
+            println!("DB open error:  {err}");
+        }
         println!(
             "Download dir:   {}",
             config.resolved_download_dir().display()
@@ -296,9 +314,13 @@ pub(super) async fn cmd_serve(
     .await
 }
 
-pub(super) async fn cmd_mcp(config: AppConfig) -> Result<()> {
+pub(super) async fn cmd_mcp(
+    config: AppConfig,
+    read_only: bool,
+    max_output_chars: usize,
+) -> Result<()> {
     let (_, graph, storage) = init_runtime(&config, true).await?;
-    crate::mcp::run(config, graph, storage).await
+    crate::mcp::run(config, graph, storage, read_only, max_output_chars).await
 }
 
 pub(super) async fn cmd_update(

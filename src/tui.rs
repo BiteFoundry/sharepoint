@@ -142,7 +142,7 @@ impl LayoutSnapshot {
                 app.loading_folder,
                 app.folder_stack.len(),
                 app.current_items.len(),
-                ui.list_scroll.selected_idx,
+                ui.list_selected,
             ),
             term_size: (ui.term_width, ui.term_height),
         }

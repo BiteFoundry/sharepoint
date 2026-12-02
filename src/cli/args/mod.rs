@@ -436,7 +436,14 @@ pub enum Command {
     },
     /// Start the Model Context Protocol (MCP) server over stdio
     #[command(visible_alias = "mcp-server")]
-    Mcp,
+    Mcp {
+        /// Hide and reject tools that write locally or to Microsoft Graph
+        #[arg(long)]
+        read_only: bool,
+        /// Character budget for tool response content
+        #[arg(long, default_value_t = bitefoundry_mcp::DEFAULT_MAX_OUTPUT_CHARS)]
+        max_output_chars: usize,
+    },
     /// Check GitHub Releases and self-update the binary with SHA-256 verification
     Update {
         #[arg(long)]

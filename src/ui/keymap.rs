@@ -140,6 +140,7 @@ impl Keymap {
         map.bind(any, Char('q'), M::CONTROL, Action::QuitConfirm);
         map.bind(any, Esc, M::NONE, Action::CloseOverlay);
         map.bind(any, Tab, M::NONE, Action::NextFocus);
+        map.bind(any, Tab, M::SHIFT, Action::PrevFocus);
         map.bind(any, BackTab, M::SHIFT, Action::PrevFocus);
         map.bind(any, Enter, M::NONE, Action::Activate);
         map.bind(any, Char('k'), M::NONE, Action::MoveUp);
@@ -178,16 +179,24 @@ impl Keymap {
             M::CONTROL,
             Action::OpenOverlay(OverlayKind::CommandPalette),
         );
-        map.bind(
-            any,
-            Char(','),
-            M::CONTROL,
-            Action::OpenOverlay(OverlayKind::Settings),
-        );
+        for modifiers in [M::NONE, M::CONTROL] {
+            map.bind(
+                any,
+                Char(','),
+                modifiers,
+                Action::OpenOverlay(OverlayKind::Settings),
+            );
+        }
         map.bind(
             any,
             Char('t'),
             M::CONTROL,
+            Action::OpenOverlay(OverlayKind::ThemePicker),
+        );
+        map.bind(
+            any,
+            Char('T'),
+            M::SHIFT,
             Action::OpenOverlay(OverlayKind::ThemePicker),
         );
         map.bind(

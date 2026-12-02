@@ -9,6 +9,7 @@ use crate::models::{DriveItem, MarkupKind, PinnedTarget};
 use super::super::app::{ActiveViewSource, AppState, Focus, NarrowPane, UiMsg, UiState};
 use super::super::drive_view::{inspector_body_height, list_visible_items};
 use super::super::nav_pane::{build_nav_rows, NavRow};
+use super::super::render::{layout_mode, LayoutMode};
 use super::super::toast::ToastKind;
 use super::{dispatch, dispatch_workspace, Action, SharePointActionScope, SHAREPOINT_ACTIONS};
 
@@ -140,9 +141,14 @@ fn try_dispatch_focus_and_layout(
         }
         Action::ToggleNavRail => {
             ui.show_nav_rail = !ui.show_nav_rail;
+            if !ui.show_nav_rail && ui.focus == Focus::Nav {
+                ui.focus = Focus::List;
+                ui.narrow_pane = NarrowPane::Files;
+            }
             app.save_ui_prefs(ui);
         }
         Action::SelectNarrowPane(p) => {
+            ui.zoomed_pane = None;
             ui.narrow_pane = p;
             ui.focus = match p {
                 NarrowPane::Sidebar => Focus::Nav,
@@ -159,6 +165,16 @@ fn try_dispatch_focus_and_layout(
             );
         }
         other => return Err(other),
+    }
+    if matches!(action, Action::NextFocus | Action::PrevFocus) {
+        ui.narrow_pane = match ui.focus {
+            Focus::Nav => NarrowPane::Sidebar,
+            Focus::List | Focus::Overlay => NarrowPane::Files,
+            Focus::Inspector => NarrowPane::Inspector,
+        };
+        if layout_mode(ui.term_width) == LayoutMode::Narrow {
+            ui.zoomed_pane = None;
+        }
     }
     Ok(false)
 }
@@ -180,7 +196,7 @@ fn try_dispatch_movement(
             Focus::List => {
                 let len = app.current_items.len();
                 if len > 0 {
-                    let cur = ui.list_scroll.selected_idx.unwrap_or(0).min(len - 1);
+                    let cur = ui.list_selected.unwrap_or(0).min(len - 1);
                     select_list_index(cur.saturating_sub(1), app, ui);
                 }
             }
@@ -199,7 +215,7 @@ fn try_dispatch_movement(
             Focus::List => {
                 let len = app.current_items.len();
                 if len > 0 {
-                    let cur = ui.list_scroll.selected_idx.unwrap_or(0).min(len - 1);
+                    let cur = ui.list_selected.unwrap_or(0).min(len - 1);
                     select_list_index((cur + 1).min(len - 1), app, ui);
                 }
             }
@@ -250,7 +266,10 @@ fn try_dispatch_movement(
             Focus::Overlay => {}
         },
         Action::Activate => match ui.focus {
-            Focus::Nav => activate_nav_row(ui.nav_selected, app, ui),
+            Focus::Nav => {
+                ui.nav_follow_selected = true;
+                activate_nav_row(ui.nav_selected, app, ui);
+            }
             Focus::List => {
                 if let Some(item) = app.active_item() {
                     if item.is_folder {
@@ -288,6 +307,9 @@ fn try_dispatch_movement(
             }
         }
         other => return Err(other),
+    }
+    if ui.focus == Focus::Nav {
+        ui.nav_follow_selected = true;
     }
     Ok(false)
 }
@@ -411,9 +433,10 @@ fn open_folder_item(item: &DriveItem, app: &mut AppState, ui: &mut UiState) {
 }
 
 pub(super) fn select_list_index(idx: usize, app: &mut AppState, ui: &mut UiState) {
+    ui.list_follow_selected = true;
     let items = app.sorted_visible_items();
     if items.is_empty() {
-        ui.list_scroll.selected_idx = None;
+        ui.list_selected = None;
         app.active_selected_id = None;
         app.clear_inspector_preview(ui);
         return;
@@ -421,7 +444,7 @@ pub(super) fn select_list_index(idx: usize, app: &mut AppState, ui: &mut UiState
     let clamped = idx.min(items.len() - 1);
     let selected = &items[clamped];
     let changed = app.active_selected_id.as_deref() != Some(selected.id.as_str());
-    ui.list_scroll.selected_idx = Some(clamped);
+    ui.list_selected = Some(clamped);
     app.active_selected_id = Some(selected.id.clone());
     if changed {
         ui.inspector_scroll.top();
@@ -480,8 +503,8 @@ fn page_list_selection(direction: i32, app: &mut AppState, ui: &mut UiState) {
     if len == 0 {
         return;
     }
-    let page = list_visible_items(ui.list_scroll.area, ui.density);
-    let cur = ui.list_scroll.selected_idx.unwrap_or(0).min(len - 1);
+    let page = list_visible_items(ui.list_area, ui.density);
+    let cur = ui.list_selected.unwrap_or(0).min(len - 1);
     let next = if direction < 0 {
         cur.saturating_sub(page)
     } else {

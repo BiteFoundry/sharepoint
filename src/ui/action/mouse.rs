@@ -29,27 +29,20 @@ pub(super) fn try_dispatch(
                 } else {
                     ui.inspector_scroll.scroll_down(delta as usize, vh);
                 }
-            } else if ui.list_scroll.area.contains(pos) {
-                let len = app.current_items.len();
-                if len > 0 {
-                    let cur = ui.list_scroll.selected_idx.unwrap_or(0).min(len - 1);
-                    let next = if delta < 0 {
-                        cur.saturating_sub(1)
-                    } else {
-                        (cur + 1).min(len - 1)
-                    };
-                    navigation::select_list_index(next, app, ui);
-                }
+            } else if ui.list_area.contains(pos) {
+                let visible = list_visible_items(ui.list_area, ui.density);
+                ui.list_scroll = ui
+                    .list_scroll
+                    .saturating_add_signed(delta as isize)
+                    .min(app.current_items.len().saturating_sub(visible));
+                ui.list_follow_selected = false;
             } else if ui.nav_area.contains(pos) {
-                let rows = build_nav_rows(app, ui);
-                if !rows.is_empty() {
-                    let cur = ui.nav_selected.min(rows.len() - 1);
-                    ui.nav_selected = if delta < 0 {
-                        cur.saturating_sub(1)
-                    } else {
-                        (cur + 1).min(rows.len() - 1)
-                    };
-                }
+                let visible = ui.nav_area.height.saturating_sub(2) as usize;
+                ui.nav_scroll = ui
+                    .nav_scroll
+                    .saturating_add_signed(delta as isize)
+                    .min(build_nav_rows(app, ui).len().saturating_sub(visible));
+                ui.nav_follow_selected = false;
             } else if delta < 0 {
                 return Ok(dispatch_workspace(Action::MoveUp, app, ui));
             } else {
@@ -298,7 +291,7 @@ fn handle_click_at_with_alt(
         Some(HitTarget::PaneDivider(id)) => {
             let initial_w = match id {
                 DividerId::Nav => ui.nav_area.width,
-                DividerId::List => ui.list_scroll.area.width,
+                DividerId::List => ui.list_area.width,
             };
             ui.divider_drag.start(id, column, initial_w);
             return false;
@@ -315,12 +308,13 @@ fn handle_click_at_with_alt(
         Some(HitTarget::NavRow(idx)) => {
             ui.focus = Focus::Nav;
             ui.nav_selected = idx;
+            ui.nav_follow_selected = true;
             navigation::activate_nav_row(idx, app, ui);
         }
         Some(HitTarget::ListItem(idx)) => {
             let pos = Position::new(column, row);
             let click_kind = ui.clicks.record_at(pos, now);
-            let already_sel = ui.list_scroll.selected_idx == Some(idx);
+            let already_sel = ui.list_selected == Some(idx);
             ui.focus = Focus::List;
             navigation::select_list_index(idx, app, ui);
             if click_kind.is_double() && already_sel {
@@ -469,7 +463,7 @@ fn drag_pane_for_focus(focus: Focus, ui: &UiState) -> Rect {
             if ui.list_body_area.width > 0 && ui.list_body_area.height > 0 {
                 ui.list_body_area
             } else {
-                ui.list_scroll.area
+                ui.list_area
             }
         }
         Focus::Nav => ui.nav_area,
@@ -501,9 +495,10 @@ fn apply_scroll_offset(id: ScrollId, offset: usize, app: &mut AppState, ui: &mut
             if total == 0 {
                 return;
             }
-            let visible = list_visible_items(ui.list_scroll.area, ui.density);
+            let visible = list_visible_items(ui.list_area, ui.density);
             let max_off = total.saturating_sub(visible);
             let clamped = offset.min(max_off);
+            ui.list_scroll = clamped;
             let target_idx = if clamped == 0 {
                 0
             } else {

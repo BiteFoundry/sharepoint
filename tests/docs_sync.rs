@@ -223,7 +223,13 @@ fn action_registry_matches_help_overlay_and_readme() {
             missing_in_help.push(format!("{:?} ({key_str})", desc.id));
         }
         let backticked = format!("`{key_str}`");
-        if !readme.contains(&backticked) {
+        let documented = readme.contains(&backticked)
+            || readme.lines().any(|line| {
+                desc.keys
+                    .iter()
+                    .all(|key| line.contains(&format!("`{key}`")))
+            });
+        if !documented {
             missing_in_readme.push(format!("{:?} ({backticked})", desc.id));
         }
     }

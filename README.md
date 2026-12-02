@@ -5,12 +5,12 @@
 **Browse SharePoint and OneDrive files, inspect version history, and edit SharePoint list rows from the terminal.**
 
 [![npm version](https://img.shields.io/npm/v/%40bitefoundry%2Fsharepoint?style=flat-square&color=038387&label=npm)](https://www.npmjs.com/package/@bitefoundry/sharepoint)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-2b3137?style=flat-square)](docs/NPM.md)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-2b3137?style=flat-square)](https://github.com/BiteFoundry/sharepoint/blob/master/docs/NPM.md)
 [![Built with Rust & Ratatui](https://img.shields.io/badge/built%20with-Rust%20%2B%20Ratatui-dea584?style=flat-square)](https://github.com/BiteFoundry/sharepoint/blob/master/Cargo.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-3fb950?style=flat-square)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3fb950?style=flat-square)](https://github.com/BiteFoundry/sharepoint/blob/master/LICENSE)
 [![BiteFoundry/sharepoint MCP server](https://glama.ai/mcp/servers/BiteFoundry/sharepoint/badges/score.svg)](https://glama.ai/mcp/servers/BiteFoundry/sharepoint)
 
-[BiteFoundry](https://bitefoundry.dev/#app-sharepoint) · [Latest release notes](https://github.com/BiteFoundry/sharepoint/releases/latest) · [Engineering design](docs/design.md)
+[BiteFoundry](https://bitefoundry.dev/#app-sharepoint) · [Latest release notes](https://github.com/BiteFoundry/sharepoint/releases/latest) · [Engineering design](https://github.com/BiteFoundry/sharepoint/blob/master/docs/design.md)
 
 <br />
 
@@ -72,7 +72,7 @@ sharepoint info FILE_ID --drive DRIVE_ID --json
 
 Read file metadata from a specific drive. For version history, add `--versions` while online. When paging list rows, reuse the same site, list, and field selection. For full detail, add `--full` in the CLI or pass `compact: false` to `get_file_info` in MCP.
 
-Build both commands with `cargo install --locked --path .` from a checkout. Both executables are also available in the same GitHub release archive. [Install and upgrade](docs/NPM.md)
+Build both commands with `cargo install --locked --path .` from a checkout. Both executables are also available in the same GitHub release archive. [Install and upgrade](https://github.com/BiteFoundry/sharepoint/blob/master/docs/NPM.md)
 
 ### Company-managed Microsoft Entra sign-in
 
@@ -122,6 +122,7 @@ All TUI keybindings are sourced from the single `SHAREPOINT_ACTIONS` registry (s
 | Key | Action |
 | --- | --- |
 | `Tab / Shift+Tab` | Cycle focus (Sidebar → File List → Inspector) |
+| `1` / `2` / `3` | Show Sidebar / File List / Inspector in terminals under 80 columns |
 | `g s` · `g f` · `g p` | Docked `which-key` Go menu: jump to Sidebar, Files list, or Inspector preview |
 | `g g` / `G` | Jump to top / jump to bottom |
 | `j` / `k` · `↑` / `↓` | Move selection / scroll Inspector preview |
@@ -143,7 +144,8 @@ All TUI keybindings are sourced from the single `SHAREPOINT_ACTIONS` registry (s
 | `. / Right-click` | Context Menu |
 | `Ctrl+R / F5` | Sync / Refresh all |
 | `Ctrl+T` / `T` | **Live-Preview Theme Picker** (14 built-in + custom `.toml` themes, `/` filter, `Esc` revert) |
-| `Ctrl+,` / `Ctrl+B` / `?` / `Ctrl+Q` | Settings / Toggle sidebar / Keyboard shortcuts help / Quit |
+| `,` / `Ctrl+,` | Settings |
+| `Ctrl+B` / `?` / `Ctrl+Q` | Toggle sidebar / Keyboard shortcuts help / Quit |
 
 ### Themes & Customization
 
@@ -268,7 +270,7 @@ curl -H "Authorization: Bearer dev-secret" \
 
 The API always needs a Bearer key. Without `--api-key`, `serve` generates one and prints it once to stderr; `--allow-keyless` turns the key off on a loopback address. A non-loopback `--bind` requires `--api-key`. The server answers only requests whose `Host` names it (add a proxy name with `--allowed-host`) and allows CORS from loopback origins plus any `--cors-origin`. Uploads from `local_path` and downloads into `dir` need a key or `--allow-local-paths`.
 
-Full route reference & OpenAPI 3.1 spec: [docs/API.md](docs/API.md) · [docs/openapi.yaml](docs/openapi.yaml).
+Full route reference & OpenAPI 3.1 spec: [docs/API.md](https://github.com/BiteFoundry/sharepoint/blob/master/docs/API.md) · [docs/openapi.yaml](https://github.com/BiteFoundry/sharepoint/blob/master/docs/openapi.yaml).
 
 ### Model Context Protocol (`sharepoint mcp`)
 
@@ -287,7 +289,13 @@ Exposes 20 SharePoint & OneDrive tools: `whoami`, `list_sites`, `list_drives`, `
 }
 ```
 
-Full tool catalog & schemas: [docs/MCP.md](docs/MCP.md).
+Full tool catalog & schemas: [docs/MCP.md](https://github.com/BiteFoundry/sharepoint/blob/master/docs/MCP.md).
+
+## Security & Privacy
+
+- SharePoint and OneDrive requests use the configured credentials and their Microsoft Graph permissions. The CLI stores sign-in credentials in the OS keyring when available, with a local `credentials.json` fallback.
+- The local SQLite cache stores site, library, and file metadata for offline browsing and search. `sharepoint doctor` reports the cache path, SQLite open errors, and supported network filesystem detections. On a detected network filesystem, the cache uses DELETE journal mode.
+- Run `sharepoint mcp --read-only` to hide and block tools that write to Microsoft Graph or save downloads to disk. Use `--max-output-chars <usize>` to set the character budget for tool responses.
 
 ---
 
@@ -299,6 +307,8 @@ Full tool catalog & schemas: [docs/MCP.md](docs/MCP.md).
 | [`@bitefoundry/outlook`](https://github.com/BiteFoundry/outlook) | `outlook` | Microsoft Outlook mail, calendar & contacts |
 | [`@bitefoundry/onenote`](https://github.com/BiteFoundry/onenote) | `onenote` | Microsoft OneNote notebooks, sections, pages & XHTML/Markdown |
 | **`@bitefoundry/sharepoint`** *(this repo)* | `sharepoint`, `bitefoundry-onedrive` | Microsoft SharePoint sites, document libraries & OneDrive files |
+| [`@bitefoundry/gdocs`](https://github.com/BiteFoundry/google/tree/master/npm/gdocs) | `gdocs` | Google Docs documents and editing |
+| [`@bitefoundry/linear`](https://github.com/BiteFoundry/linear) | `linear` | Linear issues, cycles, projects & triage |
 | [`@bitefoundry/atlassian`](https://github.com/BiteFoundry/atlassian) | `atlassian`, `confluence`, `conf` | Atlassian Jira issues, boards, sprints & Confluence pages |
 | [`@bitefoundry/notion`](https://github.com/BiteFoundry/notion) | `notion` | Notion pages, databases, blocks & Markdown sync |
 | [`@bitefoundry/obsidian`](https://github.com/BiteFoundry/obsidian) | `bitefoundry-obsidian` | Obsidian local vaults, backlinks & knowledge graph |

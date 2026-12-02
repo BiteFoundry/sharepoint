@@ -303,12 +303,12 @@ async fn cycle_sort_mode_keeps_selected_idx_and_active_id_synchronized() {
         },
     ];
     app.active_selected_id = Some("big-old".into());
-    ui.list_scroll.selected_idx = Some(1);
+    ui.list_selected = Some(1);
 
     for _ in 0..4 {
         super::dispatch(super::Action::CycleSortMode, &mut app, &mut ui);
         let sorted = app.sorted_visible_items();
-        let idx = ui.list_scroll.selected_idx.expect("selected_idx");
+        let idx = ui.list_selected.expect("selected_idx");
         assert_eq!(
             Some(sorted[idx].id.as_str()),
             app.active_selected_id.as_deref(),
@@ -428,25 +428,20 @@ async fn right_click_sets_list_focus_prevents_stacking_and_targets_inspector() {
 
 #[tokio::test]
 async fn narrow_mode_clears_hidden_pane_rects_for_mouse_scroll() {
+    use crate::ui::hitmap::HitTarget;
     use ratatui::{backend::TestBackend, layout::Rect, Terminal};
 
-    let (mut app, mut ui, _rx) = build_action_test_env();
-    app.current_items = vec![
-        crate::models::DriveItem {
-            id: "a".into(),
+    let (mut app, mut ui, mut rx) = build_action_test_env();
+    app.current_items = (0..40)
+        .map(|idx| crate::models::DriveItem {
+            id: idx.to_string(),
             drive_id: "d1".into(),
-            name: "a.txt".into(),
+            name: format!("file-{idx:02}.txt"),
             ..Default::default()
-        },
-        crate::models::DriveItem {
-            id: "b".into(),
-            drive_id: "d1".into(),
-            name: "b.txt".into(),
-            ..Default::default()
-        },
-    ];
-    app.active_selected_id = Some("a".into());
-    ui.list_scroll.selected_idx = Some(0);
+        })
+        .collect();
+    app.active_selected_id = Some("0".into());
+    ui.list_selected = Some(0);
 
     // Render Wide first so inspector_scroll.area is populated
     let mut wide = Terminal::new(TestBackend::new(140, 30)).unwrap();
@@ -465,10 +460,10 @@ async fn narrow_mode_clears_hidden_pane_rects_for_mouse_scroll() {
         })
         .unwrap();
     assert_eq!(ui.inspector_scroll.area, Rect::default());
-    assert_ne!(ui.list_scroll.area, Rect::default());
+    assert_ne!(ui.list_area, Rect::default());
 
-    // Wheel scroll inside list pane moves selection (not hijacked by stale inspector rect)
-    let lr = ui.list_scroll.area;
+    // Wheel scroll moves the viewport without selecting a different file.
+    let lr = ui.list_area;
     super::dispatch(
         super::Action::MouseScroll {
             delta: 3,
@@ -478,8 +473,160 @@ async fn narrow_mode_clears_hidden_pane_rects_for_mouse_scroll() {
         &mut app,
         &mut ui,
     );
-    assert_eq!(ui.list_scroll.selected_idx, Some(1));
-    assert_eq!(app.active_selected_id.as_deref(), Some("b"));
+    assert_eq!(ui.list_scroll, 3);
+    assert!(!ui.list_follow_selected);
+    assert_eq!(ui.list_selected, Some(0));
+    assert_eq!(app.active_selected_id.as_deref(), Some("0"));
+    assert!(rx.try_recv().is_err());
+
+    narrow
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    assert_eq!(ui.list_scroll, 3);
+    assert_eq!(
+        ui.hitmap.hit(ui.list_body_area.y, lr.x + 2),
+        Some(HitTarget::ListItem(3))
+    );
+    super::dispatch(super::Action::MoveDown, &mut app, &mut ui);
+    narrow
+        .draw(|f| {
+            crate::ui::draw(f, &mut app, &mut ui);
+        })
+        .unwrap();
+    assert!(ui.list_follow_selected);
+    assert_eq!(ui.list_selected, Some(1));
+    assert_eq!(ui.list_scroll, 1);
+}
+
+#[tokio::test]
+async fn unfocused_sidebar_wheel_scrolls_on_first_tick_and_stays_scrolled() {
+    use super::{Action, Focus};
+    use crate::ui::hitmap::HitTarget;
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    ui.show_nav_rail = true;
+    app.sites = (0..40)
+        .map(|idx| crate::models::SharePointSite {
+            id: idx.to_string(),
+            name: format!("Site {idx}"),
+            ..Default::default()
+        })
+        .collect();
+
+    let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
+    for (focus, offset) in [(Focus::List, 3), (Focus::Inspector, 6)] {
+        ui.focus = focus;
+        term.draw(|frame| {
+            crate::ui::draw(frame, &mut app, &mut ui);
+        })
+        .unwrap();
+        let (column, row) = (ui.nav_area.x + 2, ui.nav_area.y + 1);
+        super::dispatch(
+            Action::MouseScroll {
+                delta: 3,
+                column,
+                row,
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert_eq!(ui.nav_scroll, offset);
+        assert!(!ui.nav_follow_selected);
+        assert_eq!(ui.focus, focus);
+        assert_eq!(ui.nav_selected, 0);
+        term.draw(|frame| {
+            crate::ui::draw(frame, &mut app, &mut ui);
+        })
+        .unwrap();
+        assert_eq!(ui.nav_scroll, offset);
+        assert_eq!(ui.hitmap.hit(row, column), Some(HitTarget::NavRow(offset)));
+    }
+
+    ui.focus = Focus::Nav;
+    super::dispatch(Action::MoveDown, &mut app, &mut ui);
+    term.draw(|frame| {
+        crate::ui::draw(frame, &mut app, &mut ui);
+    })
+    .unwrap();
+    assert!(ui.nav_follow_selected);
+    assert_eq!(ui.nav_scroll, 1);
+}
+
+#[tokio::test]
+async fn narrow_keys_switch_rendered_panes_and_open_preferences() {
+    use super::{Focus, NarrowPane};
+    use crate::ui::{event::resolve_key_with_leader, overlays::Overlay};
+    use ratatui::{
+        backend::TestBackend,
+        crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+        Terminal,
+    };
+
+    let _env_lock = crate::config::TEST_ENV_LOCK.lock().await;
+    let config_dir = tempfile::tempdir().unwrap();
+    let path = config_dir.path().to_string_lossy();
+    let _env = crate::config::EnvVarGuard::set(&[("SHAREPOINT_CONFIG_DIR", Some(path.as_ref()))]);
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    ui.show_nav_rail = true;
+    let mut term = Terminal::new(TestBackend::new(60, 24)).unwrap();
+    term.draw(|frame| {
+        crate::ui::draw(frame, &mut app, &mut ui);
+    })
+    .unwrap();
+    let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+
+    for (key, pane, focus) in [
+        (plain(KeyCode::Char('1')), NarrowPane::Sidebar, Focus::Nav),
+        (plain(KeyCode::Char('2')), NarrowPane::Files, Focus::List),
+        (
+            plain(KeyCode::Char('3')),
+            NarrowPane::Inspector,
+            Focus::Inspector,
+        ),
+        (plain(KeyCode::Tab), NarrowPane::Sidebar, Focus::Nav),
+        (
+            KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
+            NarrowPane::Inspector,
+            Focus::Inspector,
+        ),
+        (plain(KeyCode::Char('1')), NarrowPane::Sidebar, Focus::Nav),
+        (
+            KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL),
+            NarrowPane::Files,
+            Focus::List,
+        ),
+    ] {
+        let action = resolve_key_with_leader(key, &mut ui).unwrap();
+        super::dispatch(action, &mut app, &mut ui);
+        term.draw(|frame| {
+            crate::ui::draw(frame, &mut app, &mut ui);
+        })
+        .unwrap();
+        assert_eq!(ui.narrow_pane, pane);
+        assert_eq!(ui.focus, focus);
+        assert_eq!(ui.nav_area.width > 0, pane == NarrowPane::Sidebar);
+        assert_eq!(ui.list_area.width > 0, pane == NarrowPane::Files);
+        assert_eq!(
+            ui.inspector_scroll.area.width > 0,
+            pane == NarrowPane::Inspector
+        );
+    }
+    assert!(!ui.show_nav_rail);
+
+    let comma = resolve_key_with_leader(plain(KeyCode::Char(',')), &mut ui).unwrap();
+    super::dispatch(comma, &mut app, &mut ui);
+    assert!(matches!(ui.overlays.last(), Some(Overlay::Settings(_))));
+    ui.pop_overlay();
+    let theme = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('T'), KeyModifiers::SHIFT),
+        &mut ui,
+    )
+    .unwrap();
+    super::dispatch(theme, &mut app, &mut ui);
+    assert!(matches!(ui.overlays.last(), Some(Overlay::ThemePicker(_))));
 }
 
 #[tokio::test]
@@ -829,7 +976,7 @@ fn folder(drive_id: &str, id: &str, name: &str) -> crate::models::DriveItem {
 fn select_only(app: &mut super::AppState, ui: &mut super::UiState, item: crate::models::DriveItem) {
     app.active_selected_id = Some(item.id.clone());
     app.current_items = vec![item];
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
 }
 
 fn my_drive() -> crate::models::DriveInfo {
@@ -1206,30 +1353,30 @@ async fn right_opens_list_folder_and_left_collapses_or_climbs_in_nav() {
         })
         .collect();
     app.active_selected_id = Some("f-00".into());
-    ui.list_scroll.selected_idx = Some(0);
-    ui.list_scroll.area = ratatui::layout::Rect::new(0, 0, 60, 12);
+    ui.list_selected = Some(0);
+    ui.list_area = ratatui::layout::Rect::new(0, 0, 60, 12);
     ui.inspector_scroll.area = ratatui::layout::Rect::new(60, 0, 40, 12);
     ui.inspector_scroll.total_lines = 200;
     ui.inspector_scroll.offset = 0;
-    let page = super::list_visible_items(ui.list_scroll.area, ui.density);
+    let page = super::list_visible_items(ui.list_area, ui.density);
     let space = keymap
         .resolve(Focus::List, key(KeyCode::Char(' ')))
         .unwrap();
     assert_eq!(space, Action::ScrollPageDown);
     super::dispatch(space.clone(), &mut app, &mut ui);
-    assert_eq!(ui.list_scroll.selected_idx, Some(page));
+    assert_eq!(ui.list_selected, Some(page));
     assert_eq!(
         ui.inspector_scroll.offset, 0,
         "Space in the list must not scroll the inspector"
     );
     super::dispatch(Action::ScrollPageUp, &mut app, &mut ui);
-    assert_eq!(ui.list_scroll.selected_idx, Some(0));
+    assert_eq!(ui.list_selected, Some(0));
 
     // ... and the preview in the inspector.
     ui.focus = Focus::Inspector;
     super::dispatch(space, &mut app, &mut ui);
     assert!(ui.inspector_scroll.offset > 0);
-    assert_eq!(ui.list_scroll.selected_idx, Some(0));
+    assert_eq!(ui.list_selected, Some(0));
 
     // --- Nav: Left steps out / collapses, Right expands and never collapses.
     app.sites = vec![crate::models::SharePointSite {
@@ -1450,7 +1597,7 @@ async fn timed_double_click_enters_folder_while_slow_reclick_only_focuses() {
     };
     app.current_items = vec![folder];
     app.active_selected_id = Some("fld-projects".into());
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
     ui.focus = super::Focus::Nav;
 
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
@@ -2007,7 +2154,7 @@ async fn wave_s2_pane_zoom_korean_ime_esc_and_status_indicator() {
         ..Default::default()
     }];
     app.active_selected_id = Some("f1".into());
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
     ui.focus = super::Focus::Inspector;
 
     // 'z' zooms the active Inspector pane
@@ -2199,7 +2346,7 @@ async fn wave_s2_which_key_leaders_g_and_y_with_korean_ime_and_popup() {
         },
     ];
     app.active_selected_id = Some("item-1".into());
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
     ui.focus = super::Focus::List;
 
     // Press 'g' -> opens leader popup and renders which-key card
@@ -2270,7 +2417,7 @@ async fn wave_s2_which_key_leaders_g_and_y_with_korean_ime_and_popup() {
     );
     assert_eq!(shift_g, Some(super::Action::ScrollBottom));
     super::dispatch(shift_g.unwrap(), &mut app, &mut ui);
-    assert_eq!(ui.list_scroll.selected_idx, Some(1));
+    assert_eq!(ui.list_selected, Some(1));
 
     for ch in ['g', 'g'] {
         let a = crate::ui::event::resolve_key_with_leader(
@@ -2279,7 +2426,7 @@ async fn wave_s2_which_key_leaders_g_and_y_with_korean_ime_and_popup() {
         );
         super::dispatch(a.unwrap(), &mut app, &mut ui);
     }
-    assert_eq!(ui.list_scroll.selected_idx, Some(0));
+    assert_eq!(ui.list_selected, Some(0));
 
     // Yank leader 'y' chords: yl (URL), yp (Path), yi (ID), yy (Quick)
     for (chord, expected_substr) in [
@@ -2345,7 +2492,7 @@ async fn wave_s2_destructive_delete_and_overwrite_confirms_require_shift_y() {
         ..Default::default()
     }];
     app.active_selected_id = Some("f1".into());
-    ui.list_scroll.selected_idx = Some(0);
+    ui.list_selected = Some(0);
 
     // 1. Delete item opens DestructiveUppercaseY confirm with structured blast_radius
     super::dispatch(super::Action::ConfirmDeleteSelected, &mut app, &mut ui);
@@ -2454,7 +2601,7 @@ async fn wave_s2_color_tiers_and_ascii_icons_render_matrix() {
             ..Default::default()
         }];
         app.active_selected_id = Some("f1".into());
-        ui.list_scroll.selected_idx = Some(0);
+        ui.list_selected = Some(0);
 
         let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
         term.draw(|f| {

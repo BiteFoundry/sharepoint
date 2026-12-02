@@ -455,7 +455,7 @@ impl<'a> Client<'a> {
 
     async fn mcp_call(&self, name: &str, args: Value) -> Value {
         let replies = self
-            .mcp_exchange(&[
+            .mcp_exchange(&[], &[
                 json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
                     "protocolVersion": "2025-06-18", "capabilities": {},
                     "clientInfo": { "name": "compact-paging-e2e", "version": "1" }
@@ -467,10 +467,11 @@ impl<'a> Client<'a> {
         replies[1]["result"].clone()
     }
 
-    async fn mcp_exchange(&self, requests: &[Value]) -> Vec<Value> {
+    async fn mcp_exchange(&self, flags: &[&str], requests: &[Value]) -> Vec<Value> {
         let mut child = self
             .command()
             .arg("mcp")
+            .args(flags)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1387,6 +1388,68 @@ async fn mcp_starts_unauthenticated_and_serves_initialize_tools_list_and_whoami(
 }
 
 #[tokio::test]
+async fn mcp_flags_hide_and_reject_writes_and_limit_tool_output() {
+    let profile = tempfile::tempdir().unwrap();
+    let exe = Path::new(env!("CARGO_BIN_EXE_sharepoint"));
+    let client = Client::new(exe, profile.path(), "http://127.0.0.1:1");
+    let replies = client
+        .mcp_exchange(
+            &["--read-only", "--max-output-chars", "96"],
+            &[
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+                json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "upload_file" } }),
+                json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "whoami" } }),
+            ],
+        )
+        .await;
+    let tools = replies[0]["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["name"] == "whoami"));
+    assert!(tools
+        .iter()
+        .all(|tool| tool["annotations"]["readOnlyHint"] == true));
+    assert!(!tools.iter().any(|tool| tool["name"] == "upload_file"));
+
+    let blocked = &replies[1]["result"];
+    assert_eq!(blocked["isError"], true);
+    assert!(blocked["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("--read-only mode"));
+
+    let result = &replies[2]["result"];
+    assert_eq!(result["isError"], false);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    let (kept, _) = text.split_once("\n\n... [truncated").unwrap();
+    assert_eq!(kept.chars().count(), 96);
+}
+
+#[tokio::test]
+async fn doctor_reports_unreadable_sqlite_without_replacing_it() {
+    let profile = tempfile::tempdir().unwrap();
+    let exe = Path::new(env!("CARGO_BIN_EXE_sharepoint"));
+    let client = Client::new(exe, profile.path(), "http://127.0.0.1:1");
+    let initial = cli_json(client.cli(&["doctor", "--json"]).await);
+    let path = Path::new(initial["db_path"].as_str().unwrap());
+    assert!(initial["db_open_error"].is_string());
+    assert!(initial["db_on_network_fs"].is_boolean());
+
+    let corrupt = [0; 4096];
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, corrupt).unwrap();
+    let json = cli_json(client.cli(&["doctor", "--json"]).await);
+    assert!(json["db_open_error"]
+        .as_str()
+        .unwrap()
+        .contains("not a database"));
+    let output = client.cli(&["doctor"]).await;
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("DB network FS:"));
+    assert!(text.contains("DB open error:"));
+    assert_eq!(std::fs::read(path).unwrap(), corrupt);
+}
+
+#[tokio::test]
 async fn tree_depth_range_and_folder_cap() {
     let (base, _state, server, profile, exe) = spawn_mock(MockState::default()).await;
     let client = Client::new(Path::new(&exe), profile.path(), &base);
@@ -1508,14 +1571,17 @@ async fn mcp_tool_catalog_and_site_discovery_failure_contract() {
 
     // MCP tools/list descriptions match spec
     let replies = authed
-        .mcp_exchange(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-                "protocolVersion": "2025-06-18", "capabilities": {},
-                "clientInfo": { "name": "catalog-check", "version": "1" }
-            }}),
-            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
-        ])
+        .mcp_exchange(
+            &[],
+            &[
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                    "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": { "name": "catalog-check", "version": "1" }
+                }}),
+                json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+                json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            ],
+        )
         .await;
     let tools = replies[1]["result"]["tools"].as_array().unwrap();
     let find_tool = |name: &str| {
