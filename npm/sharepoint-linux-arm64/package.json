@@ -1,6 +1,6 @@
 {
   "name": "@bitefoundry/sharepoint-linux-arm64",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "description": "Prebuilt sharepoint binary for Linux arm64",
   "repository": {
     "type": "git",
@@ -13,6 +13,9 @@
   ],
   "cpu": [
     "arm64"
+  ],
+  "libc": [
+    "glibc"
   ],
   "files": [
     "bin"

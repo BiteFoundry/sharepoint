@@ -528,6 +528,13 @@ impl GraphClient {
             timeout,
             allow_gone,
         } = spec;
+        if use_bearer && !super::media::should_send_bearer(&self.config.graph_base_url, url) {
+            let host = reqwest::Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_default();
+            bail!("Refusing to send Graph credentials to an unexpected host: {host}");
+        }
         let mut unauthorized_retried = false;
         let mut throttle_attempt = 0usize;
         let mut transport_retried = false;
@@ -590,14 +597,13 @@ impl GraphClient {
                 }
             }
 
-            if matches!(
-                status,
-                StatusCode::TOO_MANY_REQUESTS
-                    | StatusCode::SERVICE_UNAVAILABLE
-                    | StatusCode::BAD_GATEWAY
-                    | StatusCode::GATEWAY_TIMEOUT
-            ) && throttle_attempt < MAX_THROTTLE_RETRIES
-            {
+            // 502/504 may arrive after the server applied a POST, so only replay idempotent methods.
+            let retryable = match status {
+                StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => true,
+                StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT => method != Method::POST,
+                _ => false,
+            };
+            if retryable && throttle_attempt < MAX_THROTTLE_RETRIES {
                 let delay_secs = parse_retry_after_secs(resp.headers(), throttle_attempt);
                 throttle_attempt += 1;
                 let jitter_ms: u64 = rand::thread_rng().gen_range(0..=250);
@@ -1022,5 +1028,143 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("exceeds in-memory limit"));
+    }
+
+    #[tokio::test]
+    async fn test_post_not_replayed_on_502_504_but_patch_and_503_are() {
+        use axum::{http::Uri, Json, Router};
+        use std::sync::Mutex;
+
+        let hits: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
+        let hits_srv = hits.clone();
+        let app = Router::new().fallback(move |uri: Uri| {
+            let hits = hits_srv.clone();
+            async move {
+                let path = uri.path().to_string();
+                let n = {
+                    let mut map = hits.lock().unwrap();
+                    let n = map.entry(path.clone()).or_insert(0);
+                    *n += 1;
+                    *n
+                };
+                let status = match (path.as_str(), n) {
+                    ("/v1.0/post-504", _) => StatusCode::GATEWAY_TIMEOUT,
+                    ("/v1.0/post-502", _) | ("/v1.0/patch-502", 1) => StatusCode::BAD_GATEWAY,
+                    ("/v1.0/post-503", 1) => StatusCode::SERVICE_UNAVAILABLE,
+                    _ => StatusCode::OK,
+                };
+                (status, Json(serde_json::json!({ "ok": true })))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let cfg = AppConfig {
+            graph_base_url: format!("http://{addr}/v1.0"),
+            ..Default::default()
+        };
+        let tok = crate::auth::StoredTokens {
+            access_token: "tok".into(),
+            refresh_token: None,
+            expires_at: 9_999_999_999,
+            client_id: "c".into(),
+            tenant_id: "t".into(),
+            user_id: Some("u1".into()),
+            user_display_name: None,
+            user_email: None,
+            auth_mode: "access_token".into(),
+        };
+        let client = GraphClient::new(cfg.clone(), AuthManager::from_tokens(cfg, tok)).unwrap();
+        let body = serde_json::json!({});
+        let count = |p: &str| hits.lock().unwrap().get(p).copied().unwrap_or(0);
+
+        for path in ["/post-504", "/post-502"] {
+            let res: Result<serde_json::Value> = client.post_json(path, &body).await;
+            assert!(res.is_err(), "POST {path} must not be replayed");
+            assert_eq!(count(&format!("/v1.0{path}")), 1);
+        }
+
+        let patched: Option<serde_json::Value> = client
+            .patch_json_optional("/patch-502", &body)
+            .await
+            .unwrap();
+        assert_eq!(patched.unwrap()["ok"], true);
+        assert_eq!(count("/v1.0/patch-502"), 2);
+
+        let posted: serde_json::Value = client.post_json("/post-503", &body).await.unwrap();
+        assert_eq!(posted["ok"], true);
+        assert_eq!(count("/v1.0/post-503"), 2);
+    }
+
+    #[tokio::test]
+    async fn test_bearer_refused_for_foreign_next_link_but_upload_chunk_allowed() {
+        use axum::{routing::get, Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let foreign_hits = Arc::new(AtomicUsize::new(0));
+        let foreign_srv = foreign_hits.clone();
+        let foreign_app = Router::new().fallback(move || {
+            let hits = foreign_srv.clone();
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                (StatusCode::CREATED, Json(serde_json::json!({ "id": "f1" })))
+            }
+        });
+        let foreign_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let foreign = foreign_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(foreign_listener, foreign_app).await;
+        });
+
+        let graph_app = Router::new().route(
+            "/v1.0/me/drive/recent",
+            get(move || async move {
+                Json(serde_json::json!({
+                    "value": [],
+                    "@odata.nextLink": format!("http://{foreign}/steal")
+                }))
+            }),
+        );
+        let graph_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let graph = graph_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(graph_listener, graph_app).await;
+        });
+
+        let cfg = AppConfig {
+            graph_base_url: format!("http://{graph}/v1.0"),
+            ..Default::default()
+        };
+        let tok = crate::auth::StoredTokens {
+            access_token: "tok".into(),
+            refresh_token: None,
+            expires_at: 9_999_999_999,
+            client_id: "c".into(),
+            tenant_id: "t".into(),
+            user_id: Some("u1".into()),
+            user_display_name: None,
+            user_email: None,
+            auth_mode: "access_token".into(),
+        };
+        let client = GraphClient::new(cfg.clone(), AuthManager::from_tokens(cfg, tok)).unwrap();
+
+        let err = client.list_recent_items(5).await.unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("Refusing to send Graph credentials to an unexpected host"),
+            "{err:#}"
+        );
+        assert_eq!(foreign_hits.load(Ordering::SeqCst), 0);
+
+        let (status, val) = client
+            .put_upload_chunk(&format!("http://{foreign}/upload"), b"abc", 0, 2, 3)
+            .await
+            .unwrap();
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(val["id"], "f1");
+        assert_eq!(foreign_hits.load(Ordering::SeqCst), 1);
     }
 }
