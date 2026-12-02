@@ -1419,8 +1419,17 @@ async fn mcp_flags_hide_and_reject_writes_and_limit_tool_output() {
     let result = &replies[2]["result"];
     assert_eq!(result["isError"], false);
     let text = result["content"][0]["text"].as_str().unwrap();
-    let (kept, _) = text.split_once("\n\n... [truncated").unwrap();
-    assert_eq!(kept.chars().count(), 96);
+    assert!(text.chars().count() <= 96);
+    let parsed: Value =
+        serde_json::from_str(text).expect("truncated MCP output must be valid JSON");
+    let truncation = &parsed["truncated"];
+    assert!(truncation["omitted_chars"]
+        .as_u64()
+        .is_some_and(|count| count > 0));
+    assert!(truncation["hint"]
+        .as_str()
+        .is_some_and(|hint| hint.contains("--max-output-chars")));
+    assert_eq!(parsed, result["structuredContent"]);
 }
 
 #[tokio::test]
