@@ -267,6 +267,7 @@ impl AppState {
     }
 
     pub fn navigate_to_active_folder(&mut self, ui: &mut UiState) {
+        ui.drag_selection.clear();
         self.current_items.clear();
         self.active_selected_id = None;
         ui.list_selected = None;

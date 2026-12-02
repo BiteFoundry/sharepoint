@@ -1878,11 +1878,37 @@ async fn image_preview_toolbar_pills_navigate_zoom_fit_and_cycle_protocol() {
     assert_ne!(ui.graphics_caps.protocol, proto_before);
 }
 
-#[tokio::test]
-async fn drag_selection_extracts_buffer_text_emits_osc52_and_toasts() {
-    use ratatui::{backend::TestBackend, style::Modifier, Terminal};
+fn redraw(
+    terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+    app: &mut super::AppState,
+    ui: &mut super::UiState,
+) {
+    terminal
+        .draw(|f| {
+            crate::ui::draw(f, app, ui);
+        })
+        .unwrap();
+}
 
-    let (mut app, mut ui, _rx) = build_action_test_env();
+fn press(
+    code: ratatui::crossterm::event::KeyCode,
+    mods: ratatui::crossterm::event::KeyModifiers,
+    app: &mut super::AppState,
+    ui: &mut super::UiState,
+) -> bool {
+    let key = ratatui::crossterm::event::KeyEvent::new(code, mods);
+    let action = crate::ui::event::resolve_key_with_leader(key, ui).expect("key maps to an action");
+    super::dispatch(action, app, ui)
+}
+
+fn text_preview_env(
+    text: &str,
+) -> (
+    super::AppState,
+    super::UiState,
+    tokio::sync::mpsc::UnboundedReceiver<super::UiMsg>,
+) {
+    let (mut app, ui, rx) = build_action_test_env();
     let item = crate::models::DriveItem {
         id: "note-1".into(),
         drive_id: "d1".into(),
@@ -1893,19 +1919,121 @@ async fn drag_selection_extracts_buffer_text_emits_osc52_and_toasts() {
     };
     app.current_items = vec![item];
     app.active_selected_id = Some("note-1".into());
-    app.set_text_preview("d1", "note-1", "Hello SharePoint Selection!".into());
+    app.set_text_preview("d1", "note-1", text.into());
+    (app, ui, rx)
+}
 
+#[tokio::test]
+async fn drag_selection_persists_after_mouse_up_and_copies_only_on_ctrl_c_or_y() {
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+    use ratatui::{backend::TestBackend, style::Modifier, Terminal};
+
+    let (mut app, mut ui, _rx) = text_preview_env("Hello SharePoint Selection!");
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-    terminal
-        .draw(|f| {
-            crate::ui::draw(f, &mut app, &mut ui);
-        })
-        .unwrap();
-
+    redraw(&mut terminal, &mut app, &mut ui);
     let body = ui.inspector_body_area;
     assert!(body.width > 10 && body.height > 2);
 
-    // Down inside Inspector body -> Pending
+    let select = |app: &mut super::AppState, ui: &mut super::UiState| {
+        let (x, y) = (body.x + 1, body.y);
+        super::dispatch(super::Action::Click { column: x, row: y }, app, ui);
+        assert!(ui.drag_selection.is_pending());
+        let (column, row) = (body.x + 16, body.y);
+        super::dispatch(super::Action::MouseDrag { column, row }, app, ui);
+        assert!(ui.drag_selection.is_active());
+        super::dispatch(super::Action::MouseUp { column, row }, app, ui);
+    };
+
+    // Mouse-up commits a persistent selection without auto-copying.
+    select(&mut app, &mut ui);
+    assert!(ui.drag_selection.has_selection());
+    assert!(ui.pending_osc52.is_none());
+    assert!(ui
+        .toasts
+        .latest()
+        .is_none_or(|t| !t.message.starts_with("Copied")));
+    redraw(&mut terminal, &mut app, &mut ui);
+    assert!(terminal.backend().buffer()[(body.x + 2, body.y)]
+        .modifier
+        .contains(Modifier::REVERSED));
+
+    // Ctrl+C copies (clipboard + OSC 52 + toast) instead of quitting; selection stays.
+    assert!(!press(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+        &mut app,
+        &mut ui
+    ));
+    let osc52 = ui.pending_osc52.take().expect("OSC 52 queued on Ctrl+C");
+    assert!(osc52.contains("]52;c;"));
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.starts_with("Copied selection (")));
+    assert!(ui.drag_selection.has_selection());
+
+    // `y` copies too, without starting the y-leader.
+    assert!(!press(
+        KeyCode::Char('y'),
+        KeyModifiers::NONE,
+        &mut app,
+        &mut ui
+    ));
+    assert!(ui.pending_osc52.take().is_some());
+    assert!(ui.leader.is_none());
+
+    // Esc clears the selection and is consumed (focus stays in the inspector).
+    assert!(!press(KeyCode::Esc, KeyModifiers::NONE, &mut app, &mut ui));
+    assert!(!ui.drag_selection.has_selection());
+    assert_eq!(ui.focus, super::Focus::Inspector);
+    redraw(&mut terminal, &mut app, &mut ui);
+    assert!(!terminal.backend().buffer()[(body.x + 2, body.y)]
+        .modifier
+        .contains(Modifier::REVERSED));
+
+    // A plain click clears a committed selection; opening an overlay does too.
+    select(&mut app, &mut ui);
+    let (x, y) = (body.x + 3, body.y + 1);
+    super::dispatch(
+        super::Action::Click { column: x, row: y },
+        &mut app,
+        &mut ui,
+    );
+    super::dispatch(
+        super::Action::MouseUp { column: x, row: y },
+        &mut app,
+        &mut ui,
+    );
+    assert!(!ui.drag_selection.has_selection());
+    select(&mut app, &mut ui);
+    let help = super::Action::OpenOverlay(crate::ui::overlays::OverlayKind::Help);
+    super::dispatch(help, &mut app, &mut ui);
+    assert!(!ui.drag_selection.has_selection());
+
+    // Without a selection Ctrl+C still quits.
+    ui.overlays.clear();
+    assert!(press(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+        &mut app,
+        &mut ui
+    ));
+}
+
+#[tokio::test]
+async fn drag_selection_edge_scroll_copies_offscreen_inspector_lines() {
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let doc: Vec<String> = (0..80)
+        .map(|i| format!("Line {i:02} of the note"))
+        .collect();
+    let (mut app, mut ui, _rx) = text_preview_env(&doc.join("\n"));
+    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    redraw(&mut terminal, &mut app, &mut ui);
+    let body = ui.inspector_body_area;
+    assert_eq!(ui.inspector_scroll.offset, 0);
+
     super::dispatch(
         super::Action::Click {
             column: body.x + 1,
@@ -1914,49 +2042,55 @@ async fn drag_selection_extracts_buffer_text_emits_osc52_and_toasts() {
         &mut app,
         &mut ui,
     );
-    assert!(ui.drag_selection.is_pending());
-
-    // Drag across first metadata row (>= 2 cells) -> Active
-    super::dispatch(
-        super::Action::MouseDrag {
-            column: body.x + 16,
-            row: body.y,
-        },
-        &mut app,
-        &mut ui,
-    );
-    assert!(ui.drag_selection.is_active());
-
-    // Render frame while active -> captures buffer & applies highlight
-    terminal
-        .draw(|f| {
-            crate::ui::draw(f, &mut app, &mut ui);
-        })
-        .unwrap();
-    assert!(ui.last_frame_buf.is_some());
-    assert!(terminal.backend().buffer()[(body.x + 2, body.y)]
-        .modifier
-        .contains(Modifier::REVERSED));
-
-    // Release -> extracts text, populates pending_osc52, shows toast
+    redraw(&mut terminal, &mut app, &mut ui);
+    // Dragging below the pane edge auto-scrolls one line per event.
+    for _ in 0..30 {
+        super::dispatch(
+            super::Action::MouseDrag {
+                column: body.x + 7,
+                row: body.bottom(),
+            },
+            &mut app,
+            &mut ui,
+        );
+        redraw(&mut terminal, &mut app, &mut ui);
+    }
+    assert_eq!(ui.inspector_scroll.offset, 30);
     super::dispatch(
         super::Action::MouseUp {
-            column: body.x + 16,
-            row: body.y,
+            column: body.x + 7,
+            row: body.bottom(),
         },
         &mut app,
         &mut ui,
     );
-    assert!(!ui.drag_selection.is_active());
-    let osc52 = ui
-        .pending_osc52
-        .as_deref()
-        .expect("OSC 52 clipboard sequence must be queued");
-    assert!(osc52.contains("]52;c;"));
-    assert!(ui
-        .toasts
-        .latest()
-        .is_some_and(|t| t.message.starts_with("Copied selection (")));
+    assert!(ui.drag_selection.has_selection());
+
+    assert!(!press(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+        &mut app,
+        &mut ui
+    ));
+    assert!(ui.pending_osc52.is_some());
+    let copied = ui.drag_selection.selected_text().expect("selection text");
+    let lines: Vec<&str> = copied.lines().collect();
+    assert_eq!(lines.len(), usize::from(body.height) + 30);
+    let first_doc = lines
+        .iter()
+        .position(|l| l.trim() == "Line 00 of the note")
+        .expect("offscreen first line kept in the copy");
+    // Every doc line between stays in order; the last row is cut at the release column.
+    let last_doc = lines.len() - 1 - first_doc;
+    assert_eq!(lines[first_doc + 1].trim(), "Line 01 of the note");
+    assert_eq!(lines[lines.len() - 1].trim(), format!("Line {last_doc:02}"));
+
+    // Scrolling back to the top re-projects the fixed highlight onto the first rows.
+    ui.inspector_scroll.offset = 0;
+    redraw(&mut terminal, &mut app, &mut ui);
+    assert!(terminal.backend().buffer()[(body.x + 1, body.y + 1)]
+        .modifier
+        .contains(ratatui::style::Modifier::REVERSED));
 }
 
 #[tokio::test]
@@ -3363,6 +3497,6 @@ async fn wave_dd_rejects_self_non_folder_cross_drive_and_cancels_on_esc_and_pres
         &mut app,
         &mut ui,
     );
-    assert!(!ui.drag_selection.is_active());
-    assert!(ui.pending_osc52.is_some());
+    assert!(ui.drag_selection.has_selection());
+    assert!(ui.pending_osc52.is_none());
 }

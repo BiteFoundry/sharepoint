@@ -372,18 +372,9 @@ pub fn draw(frame: &mut Frame, app: &mut AppState, ui: &mut UiState) -> Option<(
     ui.overlays = overlays;
     ui.hitmap = hitmap;
 
-    if ui.drag_selection.is_active() {
-        ui.last_frame_buf = Some(frame.buffer_mut().clone());
-        if let Some((pane, anchor, cursor)) = ui.drag_selection.active_range() {
-            bitefoundry_tui_mouse::render_selection_highlight(
-                frame.buffer_mut(),
-                pane,
-                anchor,
-                cursor,
-                Style::default(),
-            );
-        }
-    }
+    let sel_scroll = ui.drag_selection_scroll();
+    ui.drag_selection
+        .record_and_highlight(frame.buffer_mut(), sel_scroll, Style::default());
 
     cursor_pos
 }

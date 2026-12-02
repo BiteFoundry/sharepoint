@@ -10,7 +10,6 @@ use bitefoundry_tui_chrome::{IconSet, LeaderState};
 use bitefoundry_tui_mouse::{
     ClickTracker, DragDropState, DragSelectionState, HoverState, PaneDividerDrag, ScrollbarDrag,
 };
-use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 
@@ -309,7 +308,6 @@ pub struct UiState {
     pub list_width_override: Option<u16>,
     pub list_body_area: Rect,
     pub inspector_body_area: Rect,
-    pub last_frame_buf: Option<Buffer>,
     pub pending_osc52: Option<String>,
     pub mouse_capture_dirty: bool,
 }
@@ -400,7 +398,6 @@ impl UiState {
             list_width_override: None,
             list_body_area: Rect::default(),
             inspector_body_area: Rect::default(),
-            last_frame_buf: None,
             pending_osc52: None,
             mouse_capture_dirty: false,
         }
@@ -439,7 +436,35 @@ impl UiState {
         self.leader = None;
         self.clicks.reset();
         self.item_drag.cancel();
+        self.drag_selection.clear();
         self.overlays.push(overlay);
+    }
+
+    /// Sidebar rows area (below the title row) used as the sidebar drag-selection pane.
+    pub fn nav_body_area(&self) -> Rect {
+        let nav = self.nav_area;
+        Rect::new(nav.x, nav.y + 1, nav.width, nav.height.saturating_sub(2))
+    }
+
+    /// Logical row scroll offset of a drag-selectable `pane` (inspector body, list body, sidebar).
+    pub fn pane_scroll_offset(&self, pane: Rect) -> usize {
+        if pane == self.inspector_body_area {
+            self.inspector_scroll.offset
+        } else if pane == self.list_body_area {
+            // Cozy rows are two lines tall.
+            self.list_scroll * (1 + usize::from(self.density == DensityMode::Cozy))
+        } else if pane == self.nav_body_area() {
+            self.nav_scroll
+        } else {
+            0
+        }
+    }
+
+    /// Scroll offset of the pane holding the current drag selection.
+    pub fn drag_selection_scroll(&self) -> usize {
+        self.drag_selection
+            .pane()
+            .map_or(0, |pane| self.pane_scroll_offset(pane))
     }
 
     pub fn pop_overlay(&mut self) -> Option<Overlay> {

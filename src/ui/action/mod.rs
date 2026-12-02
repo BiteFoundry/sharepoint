@@ -218,6 +218,21 @@ pub enum Action {
 /// Dispatches an `Action`, mutating `app` and `ui`.
 /// Returns `true` when the application should exit.
 pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
+    // A committed mouse selection turns Ctrl+C / `y` into copy and Esc into clear.
+    if ui.drag_selection.has_selection() {
+        match action {
+            Action::Quit | Action::BeginLeader('y') => {
+                mouse::copy_selection(ui);
+                return false;
+            }
+            Action::CloseOverlay => {
+                ui.drag_selection.clear();
+                return false;
+            }
+            _ => {}
+        }
+    }
+
     if matches!(action, Action::Quit) {
         return true;
     }

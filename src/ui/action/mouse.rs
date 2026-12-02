@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use bitefoundry_tui_mouse::{encode_osc52_auto, extract_selection_text};
+use bitefoundry_tui_mouse::encode_osc52_auto;
 use ratatui::layout::{Position, Rect};
 
 use super::super::app::{AppState, Focus, NarrowPane, UiState};
@@ -134,9 +134,37 @@ pub(super) fn handle_drag(column: u16, row: u16, app: &mut AppState, ui: &mut Ui
         return false;
     }
 
-    // 4. Universal buffer drag text selection
-    let _ = ui.drag_selection.on_drag(Position::new(column, row));
+    // 4. Universal buffer drag text selection; dragging past the pane edge auto-scrolls it.
+    let pos = Position::new(column, row);
+    ui.drag_selection
+        .on_drag_at(pos, ui.drag_selection_scroll());
+    let delta = ui.drag_selection.edge_scroll_delta(row);
+    if let Some(pane) = ui.drag_selection.pane().filter(|_| delta != 0) {
+        let scroll = Action::MouseScroll {
+            delta: delta as i32,
+            column: pane.x,
+            row: pane.y,
+        };
+        let _ = try_dispatch(scroll, app, ui);
+        ui.drag_selection
+            .on_drag_at(pos, ui.drag_selection_scroll());
+    }
     false
+}
+
+/// Copies the committed drag selection (clipboard + OSC 52 + toast), keeping it highlighted.
+pub(super) fn copy_selection(ui: &mut UiState) {
+    let Some(text) = ui.drag_selection.selected_text() else {
+        return;
+    };
+    #[cfg(not(test))]
+    let _ = crate::ui::app::copy_text_to_clipboard(&text);
+    ui.pending_osc52 = Some(encode_osc52_auto(&text));
+    let chars = text.chars().count();
+    ui.toast(
+        format!("Copied selection ({chars} chars)"),
+        ToastKind::Success,
+    );
 }
 
 pub(super) fn handle_up(column: u16, row: u16, app: &mut AppState, ui: &mut UiState) -> bool {
@@ -161,22 +189,10 @@ pub(super) fn handle_up(column: u16, row: u16, app: &mut AppState, ui: &mut UiSt
         return should_quit;
     }
 
-    // 4. Finish buffer drag text selection -> copy to system clipboard + OSC 52 + toast
-    if let Some((pane, anchor, cursor)) = ui.drag_selection.on_up(Position::new(column, row)) {
-        if let Some(buf) = ui.last_frame_buf.take() {
-            let text = extract_selection_text(&buf, pane, anchor, cursor);
-            if !text.is_empty() {
-                #[cfg(not(test))]
-                let _ = crate::ui::app::copy_text_to_clipboard(&text);
-                ui.pending_osc52 = Some(encode_osc52_auto(&text));
-                let chars = text.chars().count();
-                ui.toast(
-                    format!("Copied selection ({chars} chars)"),
-                    ToastKind::Success,
-                );
-            }
-        }
-    }
+    // 4. Commit drag text selection: stays highlighted until Ctrl+C / y copies or Esc clears.
+    let scroll = ui.drag_selection_scroll();
+    ui.drag_selection
+        .on_up_at(Position::new(column, row), scroll);
 
     false
 }
@@ -303,7 +319,9 @@ fn handle_click_at_with_alt(
         Some(HitTarget::Pane(focus)) => {
             ui.focus = focus;
             let pane = drag_pane_for_focus(focus, ui);
-            ui.drag_selection.on_down(pane, Position::new(column, row));
+            let scroll = ui.pane_scroll_offset(pane);
+            ui.drag_selection
+                .on_down_at(pane, Position::new(column, row), scroll);
         }
         Some(HitTarget::NavRow(idx)) => {
             ui.focus = Focus::Nav;
@@ -322,7 +340,8 @@ fn handle_click_at_with_alt(
             }
             if alt || !drag_drop::arm_list_item_drag(idx, pos, app, ui) {
                 let pane = drag_pane_for_focus(Focus::List, ui);
-                ui.drag_selection.on_down(pane, pos);
+                let scroll = ui.pane_scroll_offset(pane);
+                ui.drag_selection.on_down_at(pane, pos, scroll);
             }
         }
         Some(HitTarget::BreadcrumbUp) => {
@@ -466,7 +485,7 @@ fn drag_pane_for_focus(focus: Focus, ui: &UiState) -> Rect {
                 ui.list_area
             }
         }
-        Focus::Nav => ui.nav_area,
+        Focus::Nav => ui.nav_body_area(),
         Focus::Overlay => Rect::default(),
     }
 }

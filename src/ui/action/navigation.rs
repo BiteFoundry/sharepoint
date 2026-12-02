@@ -149,6 +149,7 @@ fn try_dispatch_focus_and_layout(
         }
         Action::SelectNarrowPane(p) => {
             ui.zoomed_pane = None;
+            ui.drag_selection.clear();
             ui.narrow_pane = p;
             ui.focus = match p {
                 NarrowPane::Sidebar => Focus::Nav,
@@ -448,6 +449,7 @@ pub(super) fn select_list_index(idx: usize, app: &mut AppState, ui: &mut UiState
     app.active_selected_id = Some(selected.id.clone());
     if changed {
         ui.inspector_scroll.top();
+        ui.drag_selection.clear();
     }
     app.sync_inspector_preview_for(Some(selected), ui);
     app.ensure_inspector_loaded(ui);
