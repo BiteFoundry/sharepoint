@@ -98,9 +98,9 @@ fn draw_inspector_header(
         ));
         right_pills.push((
             if ui.icons.is_ascii() {
-                "[Web Serve (o)]"
+                "[Web Serve (H)]"
             } else {
-                "[🌐 Serve (o)]"
+                "[🌐 Serve (H)]"
             },
             theme.reaction_style(false),
             ButtonId::ServeHtml,
@@ -209,7 +209,7 @@ fn draw_inspector_action_bar(
         insp_pills.push(("[v: HD]", ButtonId::ImagePreview));
     } else if markup_kind == Some(MarkupKind::Html) {
         insp_pills.push(("[v: Interactive]", ButtonId::HtmlPreview));
-        insp_pills.push(("[o: Serve]", ButtonId::ServeHtml));
+        insp_pills.push(("[H: Serve]", ButtonId::ServeHtml));
     }
     insp_pills.push(("[u: Links]", ButtonId::LinksModal));
     insp_pills.push(("[o: Open]", ButtonId::OpenInBrowser));

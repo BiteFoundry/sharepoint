@@ -381,6 +381,20 @@ async fn http_offline_sites_endpoint_returns_seeded_cache_json() {
 }
 
 #[tokio::test]
+async fn http_drive_discovery_propagates_total_failure() {
+    let srv = spawn_test_server(Storage::open_in_memory().unwrap(), RouterPolicy::default()).await;
+    let resp = reqwest::get(format!("{}/v1/drives", srv.base_url))
+        .await
+        .unwrap();
+    assert!(resp.status().is_server_error());
+    assert!(resp
+        .text()
+        .await
+        .unwrap()
+        .contains("Drive discovery failed"));
+}
+
+#[tokio::test]
 async fn http_offline_drives_endpoint_returns_seeded_cache_json() {
     let srv = spawn_test_server(seed_test_storage(), RouterPolicy::default()).await;
     let client = reqwest::Client::new();

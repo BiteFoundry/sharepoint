@@ -65,7 +65,7 @@ All claims below separate **code-verified invariants** (enforced by automated te
 - **Bounded active-item preview cache**:
   - `src/ui/app/cache.rs` and `src/ui/app/state.rs` retain only the single active text preview (`text_previews: Option<(String, String)>`) keyed by `(drive_id, item_id)` and content revision (`e_tag`/`c_tag`) with a monotonic `text_preview_gen` counter for `O(1)` markup cache invalidation. Switching selection immediately drops the prior item's preview buffer.
   - Raw image bytes are bounded in `raw_image_bytes` (`VecDeque<(String, Arc<[u8]>)>`) by both `MAX_RAW_IMAGE_ENTRIES = 8` and `img_preview::MAX_IMAGE_CACHE_BYTES` via LRU eviction (`cache_raw_image`), while `inflight_raw_images` deduplicates concurrent inline and modal downloads for the same item revision.
-  - Local HTML serving (`NativeHtmlServer`) is initialized lazily (`0 MB` idle until `o` is pressed on an HTML file) and shut down cleanly on TUI exit.
+  - Local HTML serving (`NativeHtmlServer`) is initialized lazily (`0 MB` idle until `H` is pressed on an HTML file) and shut down cleanly on TUI exit.
 - **Bounded frame pacing & allocation-free layout invalidation**:
   - `FramePacer` (`bitefoundry_tui_chrome::FramePacer`) paces rendering while dual-bounded event draining (`BATCH_EVENT_CAP = 4096`, `BATCH_TIME_CAP = 16ms`) coalesces `MouseEventKind::Moved` storms (`coalesce_pushed_event`) and stops draining immediately when a click, scroll, resize, or layout transition invalidates the hitmap.
   - `LayoutSnapshot` is `Copy` (statically checked via `assert_copy::<LayoutSnapshot>()` in `tui::tests::layout_snapshot_is_copy_and_detects_layout_changes`), so per-event layout invalidation performs zero heap allocations.

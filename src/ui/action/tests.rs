@@ -979,6 +979,75 @@ fn select_only(app: &mut super::AppState, ui: &mut super::UiState, item: crate::
     ui.list_selected = Some(0);
 }
 
+#[tokio::test]
+async fn search_views_reject_folder_mutations() {
+    use super::{Action, ActiveViewSource};
+    let (mut app, mut ui, _) = build_action_test_env();
+    for source in [
+        ActiveViewSource::SearchResult {
+            drive_id: "d1".into(),
+            item_id: "hit".into(),
+            label: "Search Result".into(),
+        },
+        ActiveViewSource::Drive {
+            drive_id: "search".into(),
+            label: "Search".into(),
+        },
+    ] {
+        app.active_source = source;
+        assert!(app.active_folder_target().is_none());
+        for action in [
+            Action::OpenFilePicker,
+            Action::UploadLocalFile("x".into()),
+            Action::ExecuteUploadLocalFile("x".into()),
+            Action::UploadClipboardImage,
+            Action::OpenNewFolder,
+            Action::CreateFolder {
+                name: "folder".into(),
+            },
+        ] {
+            ui.toast("Starting action", super::ToastKind::Info);
+            super::dispatch(action, &mut app, &mut ui);
+            assert!(ui.overlays.is_empty());
+            assert!(ui
+                .toasts
+                .latest()
+                .is_some_and(|t| t.level == super::ToastKind::Warning
+                    && t.message.contains("Search results")));
+        }
+    }
+}
+
+#[test]
+fn cycling_focus_exits_zoom_in_medium_and_wide_layouts() {
+    let (mut app, mut ui, _) = build_action_test_env();
+    for width in [100, 140] {
+        ui.term_width = width;
+        for action in [super::Action::NextFocus, super::Action::PrevFocus] {
+            ui.focus = super::Focus::List;
+            ui.zoomed_pane = Some(ui.focus);
+            super::dispatch(action, &mut app, &mut ui);
+            assert_ne!(ui.focus, super::Focus::List);
+            assert_eq!(ui.zoomed_pane, None);
+        }
+    }
+}
+
+#[test]
+fn unsafe_open_targets_report_an_error() {
+    let (mut app, mut ui, _) = build_action_test_env();
+    for url in [
+        "file:///blocked.txt",
+        r"\\server\share",
+        "javascript:void(0)",
+    ] {
+        super::dispatch(super::Action::OpenUrl(url.into()), &mut app, &mut ui);
+        assert!(ui.toasts.latest().is_some_and(
+            |t| t.level == super::ToastKind::Error && t.message == "Blocked unsafe URL"
+        ));
+    }
+}
+
 fn my_drive() -> crate::models::DriveInfo {
     crate::models::DriveInfo {
         id: "drv-me".into(),
@@ -2612,7 +2681,16 @@ async fn wave_s2_destructive_delete_and_overwrite_confirms_require_shift_y() {
     use bitefoundry_tui_chrome::ConfirmFriction;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    let (mut app, mut ui, _rx) = build_action_test_env();
+    let router = axum::Router::new().route(
+        "/drives/d1/root:/budget.xlsx:/content",
+        axum::routing::put(|| async {
+            axum::Json(serde_json::json!({"id":"f1","name":"budget.xlsx"}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (mut app, mut ui, mut rx, _) = build_nav_test_env(Some(&base));
     app.active_source = super::ActiveViewSource::Drive {
         drive_id: "d1".into(),
         label: "Docs".into(),
@@ -2662,7 +2740,19 @@ async fn wave_s2_destructive_delete_and_overwrite_confirms_require_shift_y() {
     assert!(ui.overlays.is_empty());
 
     // 2. Overwrite remote file opens DestructiveUppercaseY confirm
-    let local_overwrite = std::path::PathBuf::from("/tmp/budget.xlsx");
+    let dir = tempfile::tempdir().unwrap();
+    let local_overwrite = dir.path().join("budget.xlsx");
+    std::fs::write(&local_overwrite, b"new data").unwrap();
+    app.storage
+        .upsert_download_baseline(&crate::models::DownloadBaseline {
+            local_path: crate::storage::drives::normalize_local_baseline_path(&local_overwrite),
+            drive_id: "d1".into(),
+            item_id: "f1".into(),
+            remote_name: "budget.xlsx".into(),
+            e_tag: Some("stale".into()),
+            ..Default::default()
+        })
+        .unwrap();
     super::dispatch(
         super::Action::UploadLocalFile(local_overwrite),
         &mut app,
@@ -2690,6 +2780,17 @@ async fn wave_s2_destructive_delete_and_overwrite_confirms_require_shift_y() {
     assert_eq!(ko_shift_y, super::Action::Input('Y'));
     super::dispatch(ko_shift_y, &mut app, &mut ui);
     assert!(ui.overlays.is_empty());
+    let msg = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap();
+    match msg {
+        Some(super::UiMsg::ItemUploaded { .. }) => {}
+        Some(super::UiMsg::TaskError { error, .. }) => {
+            panic!("confirmed overwrite failed: {error}")
+        }
+        _ => panic!("expected an upload result"),
+    }
+    server.abort();
 
     // 3. Safe local QuitConfirm stays Standard friction
     super::dispatch(super::Action::QuitConfirm, &mut app, &mut ui);
@@ -3095,33 +3196,43 @@ async fn wave_dd_file_to_folder_and_breadcrumb_root_drop_and_rollback() {
         size: 100,
         ..Default::default()
     };
-    app.current_items = vec![fail_item];
-    app.active_selected_id = Some("fail-file".into());
-    super::dispatch(
-        super::Action::MoveItem {
+    for source in [
+        app.active_source.clone(),
+        super::ActiveViewSource::SearchResult {
             drive_id: "d1".into(),
             item_id: "fail-file".into(),
-            item_name: "locked.docx".into(),
-            dest_parent_id: "root".into(),
-            dest_label: "My Files".into(),
+            label: "Search Result".into(),
         },
-        &mut app,
-        &mut ui,
-    );
-    assert!(app.current_items.is_empty(), "optimistically removed");
-    let fail_msg = recv_move_msg(&mut ui_rx).await;
-    assert!(matches!(fail_msg, super::UiMsg::ItemMoveFailed { .. }));
-    app.apply_ui_msg(fail_msg, &mut ui);
-    assert_eq!(
-        app.current_items.len(),
-        1,
-        "failed move must roll back optimistically removed item"
-    );
-    assert_eq!(app.current_items[0].id, "fail-file");
-    assert!(ui
-        .toasts
-        .latest()
-        .is_some_and(|t| t.level == super::ToastKind::Error && t.message.contains("failed")));
+    ] {
+        app.active_source = source;
+        app.current_items = vec![fail_item.clone()];
+        app.active_selected_id = Some("fail-file".into());
+        super::dispatch(
+            super::Action::MoveItem {
+                drive_id: "d1".into(),
+                item_id: "fail-file".into(),
+                item_name: "locked.docx".into(),
+                dest_parent_id: "root".into(),
+                dest_label: "My Files".into(),
+            },
+            &mut app,
+            &mut ui,
+        );
+        assert!(app.current_items.is_empty(), "optimistically removed");
+        let fail_msg = recv_move_msg(&mut ui_rx).await;
+        assert!(matches!(fail_msg, super::UiMsg::ItemMoveFailed { .. }));
+        app.apply_ui_msg(fail_msg, &mut ui);
+        assert_eq!(
+            app.current_items.len(),
+            1,
+            "failed move must roll back optimistically removed item"
+        );
+        assert_eq!(app.current_items[0].id, "fail-file");
+        assert!(ui
+            .toasts
+            .latest()
+            .is_some_and(|t| t.level == super::ToastKind::Error && t.message.contains("failed")));
+    }
 
     server.abort();
 }

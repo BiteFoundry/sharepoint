@@ -145,6 +145,7 @@ pub enum Action {
     TogglePreviewRenderMode,
     OpenUrl(String),
     CopyUrlToClipboard(String),
+    CopyPreviewSource(String),
     ToggleInlineImages,
     OpenImagePreview,
     OpenHtmlPreview,

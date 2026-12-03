@@ -88,7 +88,7 @@ impl ContextMenu {
                         ));
                         list.push(MenuItem::new(
                             "Serve HTML Locally in Browser",
-                            Some("o"),
+                            Some("H"),
                             Action::ServeActiveHtml,
                         ));
                     }

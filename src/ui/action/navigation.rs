@@ -9,7 +9,6 @@ use crate::models::{DriveItem, MarkupKind, PinnedTarget};
 use super::super::app::{ActiveViewSource, AppState, Focus, NarrowPane, UiMsg, UiState};
 use super::super::drive_view::{inspector_body_height, list_visible_items};
 use super::super::nav_pane::{build_nav_rows, NavRow};
-use super::super::render::{layout_mode, LayoutMode};
 use super::super::toast::ToastKind;
 use super::{dispatch, dispatch_workspace, Action, SharePointActionScope, SHAREPOINT_ACTIONS};
 
@@ -173,9 +172,7 @@ fn try_dispatch_focus_and_layout(
             Focus::List | Focus::Overlay => NarrowPane::Files,
             Focus::Inspector => NarrowPane::Inspector,
         };
-        if layout_mode(ui.term_width) == LayoutMode::Narrow {
-            ui.zoomed_pane = None;
-        }
+        ui.zoomed_pane = None;
     }
     Ok(false)
 }

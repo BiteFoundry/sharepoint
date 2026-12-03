@@ -129,6 +129,7 @@ impl Keymap {
                 M::NONE,
                 Action::TogglePreviewRenderMode,
             );
+            map.bind(Some(focus), Char('H'), M::SHIFT, Action::ServeActiveHtml);
             map.bind(Some(focus), Char('o'), M::NONE, Action::OpenActiveWebUrl);
             map.bind(Some(focus), Char('p'), M::NONE, Action::TogglePinCurrent);
             map.bind(Some(focus), Char('.'), M::NONE, Action::OpenContextMenuHere);

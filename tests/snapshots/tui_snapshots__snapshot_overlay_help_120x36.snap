@@ -19,7 +19,7 @@ expression: rendered
           │  G                   Jump to bottom             up                                              █│19T16:35 ·
           │  Backspace / ←       Parent folder (or back from  v / Alt+v           HD Image / Interactive    █│
           │inspector)                                       HTML Preview                                    █│16T10:00 ·
-          │  S                   Cycle Sort Mode (Name /      o                   Serve Selected HTML       █│
+          │  S                   Cycle Sort Mode (Name /      H                   Serve Selected HTML       █│
           │Modified / Size / Type)                          Locally in Browser                              █│
           │  L                   Load More Items in This      m                   Toggle Markdown/HTML      █│──────────
           │Folder                                           Rendered Preview                                █│

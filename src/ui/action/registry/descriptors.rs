@@ -344,7 +344,7 @@ pub const SHAREPOINT_ACTION_DESCRIPTORS: &[ActionDescriptor<
     },
     ActionDescriptor {
         id: SharePointActionId::ServeActiveHtml,
-        keys: &["o"],
+        keys: &["H"],
         leader: None,
         chord: None,
         label: "Serve Selected HTML Locally in Browser",

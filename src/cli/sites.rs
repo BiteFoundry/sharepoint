@@ -82,15 +82,14 @@ pub(super) async fn cmd_drives(
             "warning: scanned the first {DRIVE_DISCOVERY_SITE_CAP} SharePoint sites and more exist; pass --site <NAME_OR_ID> for a specific site."
         );
     }
-    if found.sites_failed > 0 {
-        eprintln!(
-            "warning: could not list libraries for {} site(s).",
-            found.sites_failed
-        );
-    }
     if found.sites_scanned.is_some() && found.has_more.is_none() {
         eprintln!(
             "warning: SharePoint site discovery failed; only drives that could be listed are shown."
+        );
+    } else if found.sites_failed > 0 {
+        eprintln!(
+            "warning: {} drive discovery request(s) failed.",
+            found.sites_failed
         );
     }
     Ok(())

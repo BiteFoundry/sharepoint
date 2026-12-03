@@ -16,6 +16,11 @@ impl AppState {
         }
     }
 
+    pub(crate) fn is_search_view(&self) -> bool {
+        matches!(self.active_source, ActiveViewSource::SearchResult { .. })
+            || matches!(&self.active_source, ActiveViewSource::Drive { drive_id, .. } if drive_id == "search")
+    }
+
     /// Returns the SharePoint `site_id` owning the currently active library, if any.
     pub fn active_site_id(&self) -> Option<String> {
         let drive_id = self.active_drive_id()?;
@@ -30,15 +35,10 @@ impl AppState {
     /// Returns `Some((drive_id, parent_id))` only when viewing a real folder (`OneDriveRoot` or `Drive`),
     /// never for virtual views (`Recent` / `SharedWithMe`) or synthetic `SearchResult` views.
     pub fn active_folder_target(&self) -> Option<(String, Option<String>)> {
-        match &self.active_source {
-            ActiveViewSource::OneDriveRoot | ActiveViewSource::Drive { .. } => {
-                let drive_id = self.active_drive_id()?;
-                Some((drive_id, self.active_parent_id()))
-            }
-            ActiveViewSource::Recent
-            | ActiveViewSource::SharedWithMe
-            | ActiveViewSource::SearchResult { .. } => None,
+        if self.is_search_view() {
+            return None;
         }
+        Some((self.active_drive_id()?, self.active_parent_id()))
     }
 
     pub fn virtual_list_status_for_active(

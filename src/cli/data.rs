@@ -185,6 +185,10 @@ pub async fn discover_drives(
             false,
         ),
     );
+    let mut sites_failed = usize::from(me_res.is_err()) + usize::from(listed.is_err());
+    if let (Err(me), Err(sites)) = (&me_res, &listed) {
+        anyhow::bail!("Drive discovery failed (OneDrive: {me:#}; SharePoint sites: {sites:#})");
+    }
     if let Ok(me) = me_res {
         all.push(me);
     }
@@ -205,7 +209,6 @@ pub async fn discover_drives(
         .buffered(8)
         .collect()
         .await;
-    let mut sites_failed = 0;
     for result in results {
         match result {
             Ok(site_drives) => {

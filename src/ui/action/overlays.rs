@@ -303,6 +303,7 @@ fn try_dispatch_search(
                 let target_drive = item.effective_drive_id().to_string();
                 app.active_source = ActiveViewSource::SearchResult {
                     drive_id: target_drive,
+                    item_id: item.id.clone(),
                     label: "Search Result".to_string(),
                 };
                 app.origin_source = None;

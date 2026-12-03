@@ -83,8 +83,15 @@ pub enum ActiveViewSource {
     OneDriveRoot,
     Recent,
     SharedWithMe,
-    Drive { drive_id: String, label: String },
-    SearchResult { drive_id: String, label: String },
+    Drive {
+        drive_id: String,
+        label: String,
+    },
+    SearchResult {
+        drive_id: String,
+        item_id: String,
+        label: String,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -228,7 +235,7 @@ pub enum UiMsg {
         item_name: String,
         dest_label: String,
         original_item: Option<DriveItem>,
-        source_drive_id: String,
+        source_view: ActiveViewSource,
         source_parent_id: Option<String>,
         error: String,
     },
@@ -564,7 +571,7 @@ pub struct AppState {
     pub active_selected_id: Option<String>,
     /// True once the user has toggled the rendered-preview setting in this session.
     pub(super) render_markup_user_set: bool,
-    /// Lazy localhost Axum HTML server (`0 MB` idle until `o` is pressed).
+    /// Lazy localhost Axum HTML server (`0 MB` idle until HTML is served).
     pub html_server: NativeHtmlServer,
 }
 

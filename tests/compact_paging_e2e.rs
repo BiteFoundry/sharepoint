@@ -27,6 +27,7 @@ struct MockState {
     discovered_sites: Vec<SiteSpec>,
     failing_site_drives: HashSet<String>,
     fail_site_discovery: bool,
+    fail_personal_drive: bool,
     requests: Vec<String>,
 }
 
@@ -37,6 +38,7 @@ impl Default for MockState {
             discovered_sites: Vec::new(),
             failing_site_drives: HashSet::new(),
             fail_site_discovery: false,
+            fail_personal_drive: false,
             requests: Vec::new(),
         }
     }
@@ -115,14 +117,18 @@ impl MockGraph {
         self.state.lock().await.requests.push(uri.to_string());
     }
 
-    async fn me_drive(State(mock): State<Self>, uri: Uri) -> Json<Value> {
+    async fn me_drive(State(mock): State<Self>, uri: Uri) -> impl IntoResponse {
         mock.record(&uri).await;
+        if mock.state.lock().await.fail_personal_drive {
+            return StatusCode::FORBIDDEN.into_response();
+        }
         Json(json!({
             "id": "d1",
             "name": "OneDrive",
             "driveType": "personal",
             "webUrl": "https://contoso.example/me"
         }))
+        .into_response()
     }
 
     async fn get_drive(
@@ -1169,6 +1175,27 @@ async fn drives_scans_sites_after_the_tenth() {
 }
 
 #[tokio::test]
+async fn drives_preserves_partial_results_and_surfaces_total_failure() {
+    let (base, state, server, profile, exe) = spawn_mock(MockState {
+        fail_personal_drive: true,
+        ..Default::default()
+    })
+    .await;
+    let client = Client::new(Path::new(&exe), profile.path(), &base);
+    let partial = client.mcp_call("list_drives", json!({})).await;
+    assert_eq!(partial["isError"], false);
+    assert_eq!(partial["structuredContent"]["returned"], 12);
+    assert_eq!(partial["structuredContent"]["sites_failed"], 1);
+    state.lock().await.fail_site_discovery = true;
+    let out = client.cli(&["drives", "--json"]).await;
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Drive discovery failed"));
+    let failed = client.mcp_call("list_drives", json!({})).await;
+    assert_eq!(failed["isError"], true);
+    server.abort();
+}
+
+#[tokio::test]
 async fn drives_reports_failed_sites_and_site_cap() {
     // (a) 12 sites, 1 returns 403 on /drives
     let mut state_a = MockState::default();
@@ -1180,9 +1207,7 @@ async fn drives_reports_failed_sites_and_site_cap() {
     assert!(out_a.status.success());
     let drives_a: Vec<Value> = serde_json::from_slice(&out_a.stdout).unwrap();
     assert_eq!(drives_a.len(), 12);
-    assert!(
-        String::from_utf8_lossy(&out_a.stderr).contains("could not list libraries for 1 site(s)")
-    );
+    assert!(String::from_utf8_lossy(&out_a.stderr).contains("1 drive discovery request(s) failed"));
 
     let mcp_a = client_a.mcp_call("list_drives", json!({})).await;
     assert_eq!(mcp_a["isError"], false);
@@ -1198,6 +1223,7 @@ async fn drives_reports_failed_sites_and_site_cap() {
         discovered_sites: make_sites("d", 201),
         failing_site_drives: HashSet::new(),
         fail_site_discovery: false,
+        fail_personal_drive: false,
         requests: Vec::new(),
     };
     let (base_b, st_b, server_b, profile_b, exe_b) = spawn_mock(state_b).await;
@@ -1276,6 +1302,7 @@ async fn drives_site_prefix_ambiguity_preserves_candidates_without_404_fallback(
         discovered_sites: Vec::new(),
         failing_site_drives: HashSet::new(),
         fail_site_discovery: false,
+        fail_personal_drive: false,
         requests: Vec::new(),
     };
     let (base, st, server, profile, exe) = spawn_mock(state).await;

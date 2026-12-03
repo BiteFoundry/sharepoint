@@ -1,5 +1,6 @@
 //! Drive file mutation actions: download, upload, folder creation, rename, delete, share link.
 
+use crate::graph::drives::ConflictBehavior;
 use crate::models::{format_human_size, DriveItem};
 use crate::ops::{
     record_download_baseline, refresh_download_baseline_after_upload, rename_or_move_item_cached,
@@ -18,11 +19,24 @@ pub(super) fn try_dispatch(
     ui: &mut UiState,
 ) -> Result<bool, Action> {
     match action {
+        Action::OpenFilePicker
+        | Action::UploadLocalFile(_)
+        | Action::ExecuteUploadLocalFile(_)
+        | Action::UploadClipboardImage
+        | Action::OpenNewFolder
+        | Action::CreateFolder { .. }
+            if app.is_search_view() =>
+        {
+            ui.toast(
+                "Search results have no destination folder. Open a folder first.",
+                ToastKind::Warning,
+            );
+        }
         Action::DownloadSelected => handle_download_selected(app, ui),
         Action::OpenFilePicker => ui.push_overlay(Overlay::file_picker()),
         Action::UploadLocalFile(local_path) => handle_upload_local_file(local_path, app, ui),
         Action::ExecuteUploadLocalFile(local_path) => {
-            handle_execute_upload_local_file(local_path, app, ui);
+            handle_execute_upload_local_file(local_path, Some(ConflictBehavior::Replace), app, ui);
         }
         Action::UploadClipboardImage => {
             ui.toast("Reading clipboard image...", ToastKind::Info);
@@ -123,11 +137,12 @@ fn handle_upload_local_file(local_path: std::path::PathBuf, app: &mut AppState, 
         ));
         return;
     }
-    handle_execute_upload_local_file(local_path, app, ui);
+    handle_execute_upload_local_file(local_path, None, app, ui);
 }
 
 fn handle_execute_upload_local_file(
     local_path: std::path::PathBuf,
+    explicit_conflict: Option<ConflictBehavior>,
     app: &AppState,
     ui: &mut UiState,
 ) {
@@ -157,7 +172,7 @@ fn handle_execute_upload_local_file(
             None,
             &local_path,
             None,
-            None,
+            explicit_conflict,
         );
         match graph
             .upload_local_file_with_options(
@@ -303,9 +318,8 @@ fn handle_move_item(
                 || (it.drive_id == drive_id && it.id == item_id)
         })
         .cloned();
-    let (source_drive_id, source_parent_id) = app
-        .active_folder_target()
-        .unwrap_or_else(|| (drive_id.clone(), None));
+    let source_view = app.active_source.clone();
+    let source_parent_id = app.active_parent_id();
 
     // Optimistically remove the moved item from the active listing.
     if let Some(ref orig) = original_item {
@@ -349,7 +363,7 @@ fn handle_move_item(
                     item_name,
                     dest_label,
                     original_item,
-                    source_drive_id,
+                    source_view,
                     source_parent_id,
                     error: format!("{err:#}"),
                 });

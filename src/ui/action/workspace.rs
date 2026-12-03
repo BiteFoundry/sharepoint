@@ -1,6 +1,5 @@
 //! Workspace preferences, themes, external links/clipboard, sync refresh, paging, and updates.
 
-use crate::models::MarkupKind;
 use crate::sync::{SyncCommand, SIDEBAR_DRIVE_PREFETCH_SITES};
 
 use super::super::app::{
@@ -115,21 +114,21 @@ fn try_dispatch_links_and_yank(
 ) -> Result<bool, Action> {
     match action {
         Action::OpenActiveWebUrl => {
-            if let Some(item) = app.active_item() {
-                if item.markup_kind() == Some(MarkupKind::Html)
-                    && app.text_preview_for(&item).is_some()
-                {
-                    return Ok(dispatch_workspace(Action::ServeActiveHtml, app, ui));
-                }
-                if let Some(url) = item.web_url {
-                    return Ok(dispatch_workspace(Action::OpenUrl(url), app, ui));
-                }
+            if let Some(url) = app.active_item().and_then(|item| item.web_url) {
+                return Ok(dispatch_workspace(Action::OpenUrl(url), app, ui));
             }
             ui.toast("No web URL available for selected item", ToastKind::Warning);
         }
-        Action::OpenUrl(url) => match open::that(&url) {
+        Action::OpenUrl(url) if !bitefoundry_runtime::is_openable_url(&url) => {
+            ui.toast("Blocked unsafe URL", ToastKind::Error);
+        }
+        Action::OpenUrl(url) => match open::that(url.trim()) {
             Ok(()) => ui.toast(format!("Opened {url}"), ToastKind::Info),
             Err(err) => ui.toast(format!("Failed to open browser: {err}"), ToastKind::Error),
+        },
+        Action::CopyPreviewSource(source) => match copy_text_to_clipboard(&source) {
+            Ok(()) => ui.toast("Copied preview source to clipboard", ToastKind::Success),
+            Err(err) => ui.toast(format!("Clipboard error: {err}"), ToastKind::Error),
         },
         Action::CopyUrlToClipboard(url) => match copy_text_to_clipboard(&url) {
             Ok(()) => ui.toast(format!("Copied URL: {url}"), ToastKind::Success),
@@ -359,6 +358,7 @@ fn dispatch_sync_and_updates(action: Action, app: &mut AppState, ui: &mut UiStat
         | Action::ShowDownloadDir
         | Action::OpenActiveWebUrl
         | Action::OpenUrl(_)
+        | Action::CopyPreviewSource(_)
         | Action::CopyUrlToClipboard(_)
         | Action::YankSelectedLink
         | Action::YankSelectedPath

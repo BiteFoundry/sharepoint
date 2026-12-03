@@ -119,14 +119,14 @@ impl AppState {
                 item_name,
                 dest_label,
                 original_item,
-                source_drive_id,
+                source_view,
                 source_parent_id,
                 error,
             } => self.handle_item_move_failed(
                 item_name,
                 dest_label,
                 original_item,
-                source_drive_id,
+                source_view,
                 source_parent_id,
                 error,
                 ui,
@@ -602,13 +602,14 @@ impl AppState {
         item_name: String,
         dest_label: String,
         original_item: Option<DriveItem>,
-        source_drive_id: String,
+        source_view: ActiveViewSource,
         source_parent_id: Option<String>,
         error: String,
         ui: &mut UiState,
     ) {
         if let Some(orig) = original_item {
-            if self.active_folder_target() == Some((source_drive_id, source_parent_id))
+            if self.active_source == source_view
+                && self.active_parent_id() == source_parent_id
                 && !self.current_items.iter().any(|it| it.id == orig.id)
             {
                 self.current_items.push(orig);

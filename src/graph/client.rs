@@ -597,10 +597,14 @@ impl GraphClient {
                 }
             }
 
-            // 502/504 may arrive after the server applied a POST, so only replay idempotent methods.
+            // An upstream failure can arrive after a write has already committed.
             let retryable = match status {
-                StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => true,
-                StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT => method != Method::POST,
+                StatusCode::TOO_MANY_REQUESTS => true,
+                StatusCode::BAD_GATEWAY
+                | StatusCode::SERVICE_UNAVAILABLE
+                | StatusCode::GATEWAY_TIMEOUT => {
+                    matches!(method, Method::GET | Method::HEAD)
+                }
                 _ => false,
             };
             if retryable && throttle_attempt < MAX_THROTTLE_RETRIES {
@@ -1031,31 +1035,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_post_not_replayed_on_502_504_but_patch_and_503_are() {
-        use axum::{http::Uri, Json, Router};
-        use std::sync::Mutex;
+    async fn gateway_failures_do_not_replay_writes() {
+        use axum::{extract::Path, Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let hits: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
+        let hits = Arc::new(AtomicUsize::new(0));
         let hits_srv = hits.clone();
-        let app = Router::new().fallback(move |uri: Uri| {
-            let hits = hits_srv.clone();
-            async move {
-                let path = uri.path().to_string();
-                let n = {
-                    let mut map = hits.lock().unwrap();
-                    let n = map.entry(path.clone()).or_insert(0);
-                    *n += 1;
-                    *n
-                };
-                let status = match (path.as_str(), n) {
-                    ("/v1.0/post-504", _) => StatusCode::GATEWAY_TIMEOUT,
-                    ("/v1.0/post-502", _) | ("/v1.0/patch-502", 1) => StatusCode::BAD_GATEWAY,
-                    ("/v1.0/post-503", 1) => StatusCode::SERVICE_UNAVAILABLE,
-                    _ => StatusCode::OK,
-                };
-                (status, Json(serde_json::json!({ "ok": true })))
-            }
-        });
+        let app = Router::new().route(
+            "/v1.0/{status}",
+            axum::routing::any(move |Path(code): Path<u16>| {
+                let hits = hits_srv.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    (
+                        StatusCode::from_u16(code).unwrap(),
+                        [("Retry-After", "1")],
+                        Json(serde_json::json!({})),
+                    )
+                }
+            }),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -1079,24 +1078,34 @@ mod tests {
         };
         let client = GraphClient::new(cfg.clone(), AuthManager::from_tokens(cfg, tok)).unwrap();
         let body = serde_json::json!({});
-        let count = |p: &str| hits.lock().unwrap().get(p).copied().unwrap_or(0);
-
-        for path in ["/post-504", "/post-502"] {
-            let res: Result<serde_json::Value> = client.post_json(path, &body).await;
-            assert!(res.is_err(), "POST {path} must not be replayed");
-            assert_eq!(count(&format!("/v1.0{path}")), 1);
+        let if_match = [("If-Match", "etag".to_owned())];
+        for status in [502, 503, 504] {
+            let path = format!("/{status}");
+            let chunk_url = client.resolve_url(&path);
+            let before = hits.load(Ordering::SeqCst);
+            assert!(client
+                .post_json::<_, serde_json::Value>(&path, &body)
+                .await
+                .is_err());
+            assert!(client
+                .put_upload_chunk(&chunk_url, b"x", 0, 0, 2)
+                .await
+                .is_err());
+            assert!(client
+                .put_bytes_with_headers::<serde_json::Value>(&path, vec![1], None, &if_match)
+                .await
+                .is_err());
+            assert!(client
+                .patch_json_response(&path, &body, &if_match)
+                .await
+                .is_err());
+            assert!(client.delete_req(&path).await.is_err());
+            assert_eq!(
+                hits.load(Ordering::SeqCst) - before,
+                5,
+                "unexpected replay on {status}"
+            );
         }
-
-        let patched: Option<serde_json::Value> = client
-            .patch_json_optional("/patch-502", &body)
-            .await
-            .unwrap();
-        assert_eq!(patched.unwrap()["ok"], true);
-        assert_eq!(count("/v1.0/patch-502"), 2);
-
-        let posted: serde_json::Value = client.post_json("/post-503", &body).await.unwrap();
-        assert_eq!(posted["ok"], true);
-        assert_eq!(count("/v1.0/post-503"), 2);
     }
 
     #[tokio::test]

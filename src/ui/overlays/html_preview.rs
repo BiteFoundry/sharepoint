@@ -131,8 +131,10 @@ impl HtmlPreviewOverlay {
             }
             HtmlPreviewOutcome::OpenUrl(url) => OverlayOutcome::Dispatch(Action::OpenUrl(url)),
             HtmlPreviewOutcome::Toast(msg) => OverlayOutcome::Dispatch(Action::ShowToast(msg)),
+            HtmlPreviewOutcome::CopyRaw => OverlayOutcome::Dispatch(Action::CopyPreviewSource(
+                self.state.raw_html().to_owned(),
+            )),
             HtmlPreviewOutcome::Continue
-            | HtmlPreviewOutcome::CopyRaw
             | HtmlPreviewOutcome::ToggleMode
             | HtmlPreviewOutcome::ScrollChanged
             | HtmlPreviewOutcome::RequestReRender => OverlayOutcome::Handled,
@@ -154,6 +156,7 @@ impl HtmlPreviewOverlay {
             Action::Quit
                 | Action::QuitConfirm
                 | Action::ServeHtmlInBrowser { .. }
+                | Action::OpenActiveWebUrl
                 | Action::OpenUrl(_)
                 | Action::ShowToast(_)
         ) {
@@ -202,7 +205,7 @@ impl HtmlPreviewOverlay {
             Action::TogglePreviewRenderMode => self
                 .state
                 .handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE)),
-            Action::OpenActiveWebUrl | Action::ServeActiveHtml => self
+            Action::ServeActiveHtml => self
                 .state
                 .handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE)),
             Action::MoveUp => self.state.handle_scroll(-2),
@@ -596,6 +599,8 @@ mod tests {
             bitefoundry_html::SourceKind::Markdown
         );
         assert!(!overlay.session.js_active);
+        assert!(matches!(overlay.handle(&Action::Input('y'), &ui),
+            OverlayOutcome::Dispatch(Action::CopyPreviewSource(source)) if source == md));
 
         let mut terminal = Terminal::new(TestBackend::new(90, 20)).unwrap();
         let mut hitmap = HitMap::new();

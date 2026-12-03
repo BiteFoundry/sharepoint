@@ -136,7 +136,7 @@ All TUI keybindings are sourced from the single `SHAREPOINT_ACTIONS` registry (s
 | `Ctrl+F` | Upload file via interactive File Picker (`z` for `zoxide` jump; overwrites require `Shift+Y`) |
 | `Ctrl+V` | Encode clipboard image as PNG & upload to current folder |
 | `d` / `n` / `r` / `x / Del` | Download file / new folder / rename / delete (`Shift+Y` destructive confirmation) |
-| `s` / `o` / `p` | Create & copy share link / open in browser (or serve HTML locally) / pin target |
+| `s` / `o` / `H` / `p` | Create & copy share link / open in browser / serve HTML locally / pin target |
 | `v / Alt+v` / `m` / `u` / `h` | HD image or interactive HTML preview / toggle Markdown/HTML render / Link Extractor / toggle inline `href` URLs |
 | `/` | Hybrid local FTS5 + Microsoft Graph file search |
 | `z` | Toggle focused pane zoom (expand Sidebar, File List, or Inspector full-width) |

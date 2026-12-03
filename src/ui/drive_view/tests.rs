@@ -340,6 +340,7 @@ async fn html_item_header_pills_open_interactive_overlay_and_v_opens_html_previe
         id: "html-v-1".into(),
         drive_id: "d1".into(),
         name: "demo.html".into(),
+        web_url: Some("file:///blocked.html".into()),
         size: 180,
         ..Default::default()
     };
@@ -359,7 +360,7 @@ async fn html_item_header_pills_open_interactive_overlay_and_v_opens_html_previe
         "{screen}"
     );
     assert!(
-        screen.contains("🌐") && screen.contains("Serve (o)]"),
+        screen.contains("🌐") && screen.contains("Serve (H)]"),
         "{screen}"
     );
     assert!(screen.contains("[m: Rendered]"), "{screen}");
@@ -398,7 +399,11 @@ async fn html_item_header_pills_open_interactive_overlay_and_v_opens_html_previe
     ));
     dispatch(Action::CloseOverlay, &mut app, &mut ui);
 
-    // Clicking [🌐 Serve (o)] serves HTML via lazy NativeHtmlServer and emits UiMsg::HtmlServed
+    // Use a blocked URL to observe the browser action without launching an OS browser.
+    dispatch(Action::OpenActiveWebUrl, &mut app, &mut ui);
+    assert_eq!(ui.toasts.latest().unwrap().message, "Blocked unsafe URL");
+
+    // Clicking [🌐 Serve (H)] serves HTML via lazy NativeHtmlServer and emits UiMsg::HtmlServed
     dispatch(
         Action::Click {
             column: serve_rect.x + 1,
