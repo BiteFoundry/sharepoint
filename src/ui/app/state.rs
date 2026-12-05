@@ -127,7 +127,7 @@ pub struct PendingPixelGraphic {
     pub protocol: TerminalImageProtocol,
     /// Optional pre-encoded escape sequence payload (used by `HtmlPreviewOverlay` inline graphics
     /// whose cache lives on the overlay and is dropped on close).
-    pub payload: Option<String>,
+    pub payload: Option<Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::io::{self, BufWriter, Stdout};
+use std::sync::Arc;
 
 use anyhow::Result;
 use bitefoundry_media::pixel_layer::{
@@ -32,7 +33,7 @@ pub struct DrawState {
 }
 
 enum DeferredPixel {
-    Direct(String),
+    Direct(Arc<str>),
     Cached {
         base_key: String,
         crop: Option<(u16, u16, u16, u16)>,
@@ -153,7 +154,7 @@ pub fn draw_frame(
                         img.protocol,
                         w,
                         h,
-                        img.pixel_payload.as_ref().map_or(0, String::len),
+                        img.pixel_payload.as_deref().map_or(0, str::len),
                         DeferredPixel::Cached {
                             base_key: base_key.to_string(),
                             crop,
@@ -238,14 +239,14 @@ pub fn draw_frame(
             terminal.backend_mut().flush()
         },
         |idx, _| match &sources[idx] {
-            DeferredPixel::Direct(p) => Some(Cow::Borrowed(p.as_str())),
+            DeferredPixel::Direct(p) => Some(Cow::Borrowed(&**p)),
             DeferredPixel::Cached { base_key, crop } => {
                 app.rendered_images
                     .get(base_key)
                     .and_then(|img| match *crop {
                         Some((sx, sy, vw, vh)) => img
-                            .viewport_pixel_payload(sx, sy, vw, vh)
-                            .map(|(p, _, _)| Cow::Owned(p)),
+                            .viewport_pixel_payload_cow(sx, sy, vw, vh)
+                            .map(|(p, _, _)| p),
                         None => img.pixel_payload.as_deref().map(Cow::Borrowed),
                     })
             }

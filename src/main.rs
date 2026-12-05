@@ -68,8 +68,8 @@ mod tests {
         assert!(needs_multi_thread_runtime(["sp", "tui"]));
         assert!(needs_multi_thread_runtime(["sharepoint", "serve"]));
         assert!(needs_multi_thread_runtime(["sharepoint", "api"]));
-        assert!(needs_multi_thread_runtime(["sharepoint", "mcp"]));
-        assert!(needs_multi_thread_runtime(["sharepoint", "mcp-server"]));
+        assert!(!needs_multi_thread_runtime(["sharepoint", "mcp"]));
+        assert!(!needs_multi_thread_runtime(["sharepoint", "mcp-server"]));
         assert!(needs_multi_thread_runtime(["sharepoint", "daemon", "run"]));
 
         for sub in ["status", "stop", "start", "restart"] {
