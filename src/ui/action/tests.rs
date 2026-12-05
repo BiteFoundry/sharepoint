@@ -2386,9 +2386,14 @@ async fn wave_s2_pane_zoom_korean_ime_esc_and_status_indicator() {
         text.contains("ZOOM"),
         "zoomed frame must show ZOOM:\n{text}"
     );
+    let unzoom_hint = if ui.theme.supports_tonal_surfaces() {
+        "z Unzoom"
+    } else {
+        "[z] Unzoom"
+    };
     assert!(
-        text.contains("[z] Unzoom"),
-        "zoomed frame must show [z] Unzoom:\n{text}"
+        text.contains(unzoom_hint),
+        "zoomed frame must show {unzoom_hint}:\n{text}"
     );
     assert!(ui
         .hitmap
@@ -2578,7 +2583,12 @@ async fn wave_s2_which_key_leaders_g_and_y_with_korean_ime_and_popup() {
         popup_text.contains("Go to Sites / Sidebar"),
         "popup:\n{popup_text}"
     );
-    assert!(popup_text.contains("[Esc] Cancel"), "popup:\n{popup_text}");
+    let esc_hint = if ui.theme.supports_tonal_surfaces() {
+        "Esc Cancel"
+    } else {
+        "[Esc] Cancel"
+    };
+    assert!(popup_text.contains(esc_hint), "popup:\n{popup_text}");
 
     // Chord 's' -> focuses Nav sidebar and clears leader
     let s = crate::ui::event::resolve_key_with_leader(
