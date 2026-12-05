@@ -297,6 +297,21 @@ Full tool catalog & schemas: [docs/MCP.md](https://github.com/BiteFoundry/sharep
 - The local SQLite cache stores site, library, and file metadata for offline browsing and search. `sharepoint doctor` reports the cache path, SQLite open errors, and supported network filesystem detections. On a detected network filesystem, the cache uses DELETE journal mode.
 - Run `sharepoint mcp --read-only` to hide and block tools that write to Microsoft Graph or save downloads to disk. Use `--max-output-chars <usize>` to set the character budget for tool responses.
 
+### Verifying Release Binaries
+
+Download the asset and its matching `SHA256SUMS.txt` from the same GitHub Release. Current releases provide GitHub build-provenance attestations for the archives (`.tar.gz` and `.zip`), the standalone Windows x64 executable `sharepoint.exe`, and `SHA256SUMS.txt`. The same release also attests `bitefoundry-onedrive.exe`. npm packages publish with `--provenance`.
+
+```sh
+# For an archive, replace sharepoint.exe with the downloaded archive filename.
+gh attestation verify sharepoint.exe --repo BiteFoundry/sharepoint
+gh attestation verify SHA256SUMS.txt --repo BiteFoundry/sharepoint
+
+# Run in the download directory and confirm the asset filename prints OK.
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+The Windows executable ships without an Authenticode signature. Verify it before running.
+
 ---
 
 ## `@bitefoundry` Enterprise Terminal Suite
