@@ -568,3 +568,25 @@ async fn http_unknown_routes_return_404() {
         assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
     }
 }
+
+#[tokio::test]
+async fn http_listings_answer_from_the_cache_unless_refresh_is_set() {
+    // This server's Graph client has no token: only an answer from the cache can succeed.
+    let srv = spawn_test_server(seed_test_storage(), RouterPolicy::default()).await;
+    let get = |path: &str| reqwest::get(format!("{}{path}", srv.base_url));
+
+    let sites: Value = get("/v1/sites").await.unwrap().json().await.unwrap();
+    assert_eq!(sites["sites"].as_array().unwrap().len(), 2, "{sites}");
+    let drives: Value = get("/v1/drives").await.unwrap().json().await.unwrap();
+    assert_eq!(drives["drives"].as_array().unwrap().len(), 2, "{drives}");
+    // A cached answer scanned no site and cannot tell whether more sites exist.
+    assert_eq!(drives["sites_scanned"], Value::Null);
+    assert_eq!(drives["sites_failed"], 0);
+    assert_eq!(drives["has_more"], Value::Null);
+
+    let refreshed = get("/v1/drives?refresh=true").await.unwrap();
+    assert!(
+        refreshed.status().is_server_error(),
+        "refresh=true asks Graph"
+    );
+}

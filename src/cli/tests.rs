@@ -223,7 +223,7 @@ fn parses_hyphen_filenames_search_and_negative_json_for_both_launchers() {
             Some(Command::Lists {
                 json: true,
                 action: ListAction::SetField { ref value_json, .. },
-            }) if value_json == &json!(-4)
+            }) if value_json == &Some(json!(-4))
         ));
     }
 }
@@ -875,4 +875,60 @@ fn qa5_unauthenticated_cli_errors_standardize_to_not_authenticated_code() {
     );
     let val_401 = format::json_error_value(&err_401);
     assert_eq!(val_401["error"]["code"], "not_authenticated");
+}
+
+#[test]
+fn auth_source_names_a_token_file_without_its_path() {
+    let config = AppConfig {
+        token_file: "/home/jane/secrets/graph-token.txt".to_string(),
+        ..AppConfig::default()
+    };
+    assert_eq!(auth_source_label(None, &config), "token_file");
+}
+
+#[test]
+fn list_field_value_file_takes_the_same_json_as_value_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("value.json");
+    for (text, expected) in [
+        ("\"Ready\"\n", json!("Ready")),
+        ("false", json!(false)),
+        ("-4", json!(-4)),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let value = super::lists::field_value(None, Some(path.as_path())).unwrap();
+        assert_eq!(value, expected, "{text}");
+    }
+    // A bare word is not JSON here either.
+    std::fs::write(&path, "Ready").unwrap();
+    let err = super::lists::field_value(None, Some(path.as_path())).unwrap_err();
+    assert!(format!("{err:#}").contains("--value-file"), "{err:#}");
+
+    let set_field = |value: &[&str]| {
+        let mut argv = vec![
+            "sharepoint",
+            "lists",
+            "set-field",
+            "--site-id",
+            "site",
+            "--list-id",
+            "list",
+            "--item-id",
+            "item",
+            "--field",
+            "score",
+        ];
+        argv.extend_from_slice(value);
+        Cli::try_parse_from(argv)
+    };
+    assert!(set_field(&[]).is_err(), "a value is required");
+    assert!(set_field(&["--value-json", "1", "--value-file", "v.json"]).is_err());
+    assert!(set_field(&["--value-file", "-"]).is_ok());
+}
+
+#[test]
+fn login_no_save_needs_a_token_file() {
+    assert!(Cli::try_parse_from(["sharepoint", "login", "--no-save"]).is_err());
+    let with_file = ["sharepoint", "login", "--token-file", "t.txt", "--no-save"];
+    assert!(Cli::try_parse_from(with_file).is_ok());
 }

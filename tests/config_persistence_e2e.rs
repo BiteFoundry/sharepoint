@@ -100,3 +100,60 @@ fn login_token_file_leaves_an_unparsable_config_alone() {
     );
     assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), broken);
 }
+
+#[test]
+fn login_token_file_no_save_leaves_the_config_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg_dir = tmp.path().join("config");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    let cfg_path = cfg_dir.join("config.toml");
+    let original = "notify = false\n";
+    std::fs::write(&cfg_path, original).unwrap();
+    let token_path = tmp.path().join("token.txt");
+    std::fs::write(&token_path, "opaque-external-token").unwrap();
+
+    let out = sharepoint_with_clean_env()
+        .env("SHAREPOINT_DISABLE_KEYRING", "1")
+        .env("SHAREPOINT_SHARE_M365_AUTH", "0")
+        .env("SHAREPOINT_AUTO_DAEMON", "0")
+        .env("SHAREPOINT_CONFIG_DIR", &cfg_dir)
+        .env("SHAREPOINT_DATA_DIR", tmp.path().join("data"))
+        .args(["login", "--no-save", "--json", "--token-file"])
+        .arg(&token_path)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["saved"], false);
+    assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), original);
+}
+
+#[test]
+fn a_broken_config_is_reported_and_left_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg_dir = tmp.path().join("config");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    let cfg_path = cfg_dir.join("config.toml");
+    let broken = "notify = = true\n";
+    std::fs::write(&cfg_path, broken).unwrap();
+
+    let out = sharepoint_with_clean_env()
+        .env("SHAREPOINT_DISABLE_KEYRING", "1")
+        .env("SHAREPOINT_SHARE_M365_AUTH", "0")
+        .env("SHAREPOINT_AUTO_DAEMON", "0")
+        .env("SHAREPOINT_CONFIG_DIR", &cfg_dir)
+        .env("SHAREPOINT_DATA_DIR", tmp.path().join("data"))
+        .args(["whoami", "--json"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("warning:") && stderr.contains("using default settings"),
+        "stderr: {stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), broken);
+}

@@ -137,19 +137,14 @@ pub async fn resolve_site(
     graph: &GraphClient,
     storage: &Storage,
     query: &str,
-    prefer_cache: bool,
 ) -> Result<SharePointSite> {
     let q = query.trim();
     if q.is_empty() {
         bail!("Site name or ID is empty.");
     }
-    let cached = storage.list_sites()?;
-    if !cached.is_empty() {
-        match resolve_site_from_slice(&cached, q) {
-            Ok(s) => return Ok(s),
-            Err(err) if prefer_cache => return Err(err),
-            Err(_) => {}
-        }
+    // A miss in the cache, which may hold only some sites, is looked up in Graph.
+    if let Ok(site) = resolve_site_from_slice(&storage.list_sites()?, q) {
+        return Ok(site);
     }
 
     // Followed sites + a Graph search for the query itself in parallel. Searching for the
@@ -334,7 +329,7 @@ pub async fn resolve_target_drive(
             let cached = storage.list_sites()?;
             resolve_site_from_slice(&cached, s_str)?
         } else {
-            resolve_site(graph, storage, s_str, false).await?
+            resolve_site(graph, storage, s_str).await?
         };
         let cached_drives = storage.list_drives(Some(&site.id))?;
         if !cached_drives.is_empty() {
@@ -759,7 +754,7 @@ mod tests {
 
         let resolved = tokio::time::timeout(
             std::time::Duration::from_secs(3),
-            resolve_site(&graph, &storage, "marketing", false),
+            resolve_site(&graph, &storage, "marketing"),
         )
         .await
         .expect("followedSites and sites search must run concurrently")

@@ -1,11 +1,18 @@
 //! SharePoint Lists CLI subcommand handler.
 
-use anyhow::Result;
-use serde_json::json;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use bitefoundry_runtime::read_required_text_input;
+use serde_json::{json, Value};
 
 use crate::{config::AppConfig, safe_text::sanitize_terminal_inline};
 
-use super::{args::ListAction, data::init_runtime, format::wrap_graph_permission_error};
+use super::{
+    args::{parse_list_field_value, ListAction},
+    data::init_runtime,
+    format::wrap_graph_permission_error,
+};
 
 pub(super) async fn run_list_action(
     config: &AppConfig,
@@ -104,15 +111,17 @@ pub(super) async fn run_list_action(
                 item_id,
                 field,
                 value_json,
+                value_file,
                 if_match,
             } => {
+                let value = field_value(value_json, value_file.as_deref())?;
                 let update = graph
                     .update_list_item_field(
                         &target.site_id,
                         &target.list_id,
                         &item_id,
                         &field,
-                        value_json,
+                        value,
                         if_match.as_deref(),
                     )
                     .await?;
@@ -134,4 +143,14 @@ pub(super) async fn run_list_action(
         Ok(()) => Ok(()),
         Err(err) => Err(wrap_graph_permission_error(&graph, err).await),
     }
+}
+
+/// `--value-json`, or the same JSON read from `--value-file` (`-` reads stdin).
+pub(super) fn field_value(value_json: Option<Value>, value_file: Option<&Path>) -> Result<Value> {
+    if let Some(value) = value_json {
+        return Ok(value);
+    }
+    let text = read_required_text_input(None, value_file, "--value-json or --value-file")?;
+    parse_list_field_value(&text)
+        .context("--value-file must hold one JSON value, such as \"Ready\", false or 0")
 }

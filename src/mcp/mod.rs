@@ -1,5 +1,5 @@
-//! Model Context Protocol (MCP) server over stdio (newline-delimited JSON-RPC 2.0)
-//! exposing OneDrive & SharePoint agent tools via [`bitefoundry_mcp`].
+//! Model Context Protocol (MCP) server exposing OneDrive & SharePoint agent tools via
+//! [`bitefoundry_mcp`]: over stdio (`sharepoint mcp`) and as `POST /mcp` of `sharepoint serve`.
 
 mod args;
 mod catalog;
@@ -9,6 +9,8 @@ mod sites;
 
 #[cfg(test)]
 mod tests;
+
+use std::sync::Arc;
 
 use anyhow::Result;
 use bitefoundry_mcp::{
@@ -48,6 +50,8 @@ struct SharepointMcpHandler {
     /// The opened backend, or why opening it failed; every tool call returns that error.
     runtime: Result<(GraphClient, Storage), String>,
     tools: Vec<McpToolDef>,
+    /// Serves HTTP clients, which may run on another machine: see [`call_remote_tool`].
+    remote: bool,
 }
 
 impl SharepointMcpHandler {
@@ -56,6 +60,7 @@ impl SharepointMcpHandler {
             config,
             runtime: Ok((graph, storage)),
             tools: tool_defs(),
+            remote: false,
         }
     }
 }
@@ -75,6 +80,7 @@ fn lazy_handler(config: AppConfig) -> LazyMcpHandler<SharepointMcpHandler> {
                 config,
                 runtime,
                 tools: Vec::new(),
+                remote: false,
             })
         }
     })
@@ -92,12 +98,15 @@ impl McpHandler for SharepointMcpHandler {
     ) -> BoxFuture<'a, Result<ToolCallOutput, McpError>> {
         Box::pin(async move {
             let outcome = match &self.runtime {
+                Ok((graph, storage)) if self.remote => {
+                    call_remote_tool(&self.config, graph, storage, name, &arguments).await
+                }
                 Ok((graph, storage)) => {
                     call_tool(&self.config, graph, storage, name, &arguments).await
                 }
                 Err(msg) => Err(msg.clone()),
             };
-            Ok(to_tool_output(outcome))
+            Ok(to_tool_output(outcome).with_warnings(self.config.load_warning.clone()))
         })
     }
 }
@@ -113,6 +122,25 @@ pub async fn run(config: AppConfig, read_only: bool, max_output_chars: usize) ->
     run_stdio(server, handler).await?;
     eprintln!("{SERVER_NAME} MCP server: stdin closed, shutting down");
     Ok(())
+}
+
+/// `POST /mcp` of `sharepoint serve` (stateless Streamable HTTP), on the server's Graph client
+/// and cache. Write tools stay hidden and refused unless `allow_write`.
+pub fn http_router(
+    config: AppConfig,
+    graph: GraphClient,
+    storage: Storage,
+    allow_write: bool,
+    max_output_chars: usize,
+) -> axum::Router {
+    let server = server_config()
+        .with_read_only(!allow_write)
+        .with_max_output_chars(max_output_chars);
+    let handler = SharepointMcpHandler {
+        remote: true,
+        ..SharepointMcpHandler::new(config, graph, storage)
+    };
+    bitefoundry_serve::mcp_router(server, Arc::new(handler))
 }
 
 /// Single-line JSON-RPC handler exposed for deterministic unit & integration testing.
@@ -160,6 +188,51 @@ async fn call_tool(
         "list_versions" => files::list_versions(graph, storage, persona, &args).await,
         other => Err(format!("unknown tool: {other}")),
     }
+}
+
+/// Arguments naming a path on the server, and what an HTTP client can do instead.
+const HOST_PATH_ARGS: [(&str, &str, &str); 3] = [
+    (
+        "download_file",
+        "dir",
+        "leave it out to use the server's download directory",
+    ),
+    (
+        "download_file",
+        "out_dir",
+        "leave it out to use the server's download directory",
+    ),
+    (
+        "upload_file",
+        "local_path",
+        "send the file as content_text or content_base64",
+    ),
+];
+
+/// HTTP clients may run on another machine: they cannot name server paths (whatever
+/// `serve --allow-local-paths` allows on `/v1`), and a download reports the file's name in the
+/// server's download directory instead of its full server path.
+async fn call_remote_tool(
+    config: &AppConfig,
+    graph: &GraphClient,
+    storage: &Storage,
+    name: &str,
+    raw_args: &Value,
+) -> Result<Value, String> {
+    let given = |arg: &str| raw_args.get(arg).is_some_and(|v| !v.is_null());
+    if let Some(&(_, arg, instead)) = HOST_PATH_ARGS
+        .iter()
+        .find(|&&(tool, arg, _)| tool == name && given(arg))
+    {
+        return Err(format!(
+            "{arg} names a path on the server and is not accepted over HTTP MCP; {instead}"
+        ));
+    }
+    let mut out = call_tool(config, graph, storage, name, raw_args).await?;
+    if name == "download_file" {
+        out["path"] = out["file_name"].clone();
+    }
+    Ok(out)
 }
 
 fn to_tool_output(outcome: Result<Value, String>) -> ToolCallOutput {

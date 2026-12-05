@@ -8,6 +8,8 @@ sharepoint mcp
 
 `sharepoint mcp` starts even when signed out (`whoami` reports `authenticated: false`). If you sign in after starting the server, restart `sharepoint mcp` so the local cache uses the signed-in account.
 
+`sharepoint serve` serves the same tools at `POST /mcp`, read-only unless `--mcp-allow-write` and without paths on the server; see [API.md](API.md#mcp-over-http).
+
 ## Tools (20)
 
 1. `whoami`

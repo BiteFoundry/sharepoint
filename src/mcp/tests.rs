@@ -525,3 +525,27 @@ async fn mcp_answers_initialize_and_tools_list_without_opening_keyring_sqlite_or
         "initialize and tools/list must not run init_runtime (keyring, SQLite, HTTP)"
     );
 }
+
+#[tokio::test]
+async fn tool_results_carry_the_config_load_warning() {
+    let warning = "config.toml does not parse; using default settings";
+    let cfg = AppConfig {
+        load_warning: Some(warning.to_string()),
+        ..AppConfig::default()
+    };
+    let auth = crate::auth::AuthManager::empty_for_test(cfg.clone());
+    let graph = GraphClient::new(cfg.clone(), auth).unwrap();
+    let storage = Storage::open_in_memory().unwrap();
+    let reply = handle_rpc_line(
+        &cfg,
+        &graph,
+        &storage,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        reply["result"]["structuredContent"]["warnings"],
+        json!([warning])
+    );
+}

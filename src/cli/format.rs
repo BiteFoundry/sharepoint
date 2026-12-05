@@ -322,8 +322,9 @@ pub fn auth_source_label(tokens: Option<&StoredTokens>, config: &AppConfig) -> S
     {
         return "env:SHAREPOINT_ACCESS_TOKEN".to_string();
     }
-    if let Some(tf) = config.resolved_token_file() {
-        return format!("token_file:{}", tf.display());
+    // Only the kind: this label also reaches MCP and HTTP clients, who need no host paths.
+    if config.resolved_token_file().is_some() {
+        return "token_file".to_string();
     }
     match tokens {
         Some(t) => format!("stored:{}", t.auth_mode),

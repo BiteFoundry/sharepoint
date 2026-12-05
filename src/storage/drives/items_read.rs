@@ -138,7 +138,7 @@ pub fn list_folder_children(
     if norm_path.is_empty() {
         let sql = format!(
             "SELECT {DRIVE_ITEM_COLS} FROM drive_items
-             WHERE drive_id = ?1 AND (parent_path = '' OR parent_path = '/')
+             WHERE drive_id = ?1 AND parent_path COLLATE NOCASE IN ('', '/')
              ORDER BY is_folder DESC, name COLLATE NOCASE ASC
              LIMIT ?2"
         );
@@ -178,7 +178,7 @@ pub(super) fn get_drive_item_by_path_conn(
         let sql = format!(
             "SELECT {DRIVE_ITEM_COLS} FROM drive_items
              WHERE drive_id = ?1
-               AND (parent_path = '' OR parent_path = '/')
+               AND parent_path COLLATE NOCASE IN ('', '/')
                AND name = ?2 COLLATE NOCASE
              LIMIT 1"
         );

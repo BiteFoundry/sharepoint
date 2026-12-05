@@ -7,8 +7,8 @@ use bitefoundry_sqlite::{
 };
 use rusqlite::{Connection, Transaction};
 
-const SCHEMA_USER_VERSION_UNICODE61: i64 = 72;
-const SCHEMA_USER_VERSION_TRIGRAM: i64 = 73;
+const SCHEMA_USER_VERSION_UNICODE61: i64 = 74;
+const SCHEMA_USER_VERSION_TRIGRAM: i64 = 75;
 
 const CORE_SCHEMA_SQL: &str = "
     CREATE TABLE IF NOT EXISTS sites (
@@ -69,8 +69,10 @@ const CORE_SCHEMA_SQL: &str = "
     CREATE INDEX IF NOT EXISTS idx_drive_items_parent
         ON drive_items(drive_id, parent_id, is_folder DESC, name COLLATE NOCASE ASC);
 
+    -- Path lookups compare parent_path COLLATE NOCASE (root: IN ('', '/')) to use this index;
+    -- is_folder DESC, name serves the folder listing order.
     CREATE INDEX IF NOT EXISTS idx_drive_items_path
-        ON drive_items(drive_id, parent_path, name COLLATE NOCASE ASC);
+        ON drive_items(drive_id, parent_path COLLATE NOCASE, is_folder DESC, name COLLATE NOCASE ASC);
 
     CREATE INDEX IF NOT EXISTS idx_drive_items_modified
         ON drive_items(last_modified_at DESC, name COLLATE NOCASE ASC);
@@ -126,6 +128,9 @@ const FTS_COLUMNS: &[&str] = &[
 ];
 
 fn migrate_core_schema(tx: &Transaction<'_>) -> Result<()> {
+    // v74/v75 redefined idx_drive_items_path; `CREATE INDEX IF NOT EXISTS` keeps an old one.
+    tx.execute_batch("DROP INDEX IF EXISTS idx_drive_items_path;")
+        .context("Failed to drop the old drive item path index")?;
     tx.execute_batch(CORE_SCHEMA_SQL)
         .context("Failed to create SharePoint/OneDrive SQLite schema")
 }
@@ -219,5 +224,62 @@ mod tests {
 
         let mut conn2 = Connection::open(&db_path).unwrap();
         assert_eq!(init_connection(&mut conn2, false).unwrap(), first_trigram);
+    }
+
+    #[test]
+    fn v72_and_v73_caches_get_the_new_path_index_and_keep_baselines() {
+        let old_schema = CORE_SCHEMA_SQL.replace(
+            "parent_path COLLATE NOCASE, is_folder DESC, name COLLATE NOCASE ASC",
+            "parent_path, name COLLATE NOCASE ASC",
+        );
+        assert_ne!(old_schema, CORE_SCHEMA_SQL);
+        for (tokenizer, old_version, new_version) in [
+            ("unicode61", 72, SCHEMA_USER_VERSION_UNICODE61),
+            ("trigram", 73, SCHEMA_USER_VERSION_TRIGRAM),
+        ] {
+            let dir = tempdir().unwrap();
+            let db_path = dir.path().join("cache.db");
+            {
+                let conn = Connection::open(&db_path).unwrap();
+                conn.execute_batch(&old_schema).unwrap();
+                conn.execute_batch(&format!(
+                    "CREATE VIRTUAL TABLE drive_items_fts USING fts5({}, tokenize='{tokenizer}');
+                     INSERT INTO local_download_baselines
+                         (local_path, drive_id, item_id, remote_name, e_tag, downloaded_at)
+                     VALUES ('/dl/report.pdf', 'd1', 'i1', 'report.pdf', 'etag-1', 'now');",
+                    FTS_COLUMNS.join(", ")
+                ))
+                .unwrap();
+                set_user_version(&conn, old_version).unwrap();
+            }
+            // The upgrade, then the fast path of a second open.
+            for _ in 0..2 {
+                let mut conn = Connection::open(&db_path).unwrap();
+                assert_eq!(
+                    init_connection(&mut conn, false).unwrap(),
+                    tokenizer == "trigram"
+                );
+                assert_eq!(user_version(&conn).unwrap(), new_version);
+                let index_sql: String = conn
+                    .query_row(
+                        "SELECT sql FROM sqlite_master WHERE name = 'idx_drive_items_path'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert!(
+                    index_sql.contains("parent_path COLLATE NOCASE, is_folder DESC"),
+                    "{tokenizer}: {index_sql}"
+                );
+                let e_tag: String = conn
+                    .query_row(
+                        "SELECT e_tag FROM local_download_baselines WHERE item_id = 'i1'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(e_tag, "etag-1");
+            }
+        }
     }
 }

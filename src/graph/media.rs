@@ -1,10 +1,9 @@
-//! Shared file/media safety helpers (filename sanitization, deduplication, Bearer origin guard,
+//! Shared file/media safety helpers (collision-safe download files, Bearer origin guard,
 //! MIME guessing, image format sniffing).
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{ensure, Context, Result};
-use rand::RngCore;
+use anyhow::{bail, ensure, Context, Result};
 
 pub fn should_send_bearer(graph_base_url: &str, target_url: &str) -> bool {
     let trimmed = target_url.trim();
@@ -46,66 +45,40 @@ pub fn should_send_bearer(graph_base_url: &str, target_url: &str) -> bool {
     false
 }
 
-pub fn sanitize_filename(raw: &str) -> String {
-    let leaf = Path::new(raw)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(raw);
-    let mut cleaned: String = leaf
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-            c if c.is_control() => '_',
-            c => c,
-        })
-        .collect();
-    cleaned = cleaned.trim().trim_matches('.').to_string();
-    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
-        "download".to_string()
-    } else {
-        cleaned
-    }
-}
-
-pub fn deduplicate_dest_path(dest_dir: &Path, safe_name: &str) -> PathBuf {
-    let candidate = dest_dir.join(safe_name);
-    if !candidate.exists() {
-        return candidate;
-    }
-
+/// Opens `dest_dir/safe_name` for writing, or `stem (1).ext`, `stem (2).ext`, … when that name
+/// is taken. `create_new` checks and creates in one step, so an existing file is never truncated,
+/// even when another download picks the same name at the same time.
+pub async fn create_unique_file(
+    dest_dir: &Path,
+    safe_name: &str,
+) -> Result<(tokio::fs::File, PathBuf)> {
     let p = Path::new(safe_name);
-    let stem = p
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("file");
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(safe_name);
     let ext = p.extension().and_then(|s| s.to_str());
-
-    for idx in 1..10_000 {
-        let next_name = match ext {
-            Some(e) if !e.is_empty() => format!("{stem} ({idx}).{e}"),
-            _ => format!("{stem} ({idx})"),
+    for idx in 0..10_000 {
+        let name = match (idx, ext) {
+            (0, _) => safe_name.to_string(),
+            (_, Some(ext)) => format!("{stem} ({idx}).{ext}"),
+            (_, None) => format!("{stem} ({idx})"),
         };
-        let next_path = dest_dir.join(&next_name);
-        if !next_path.exists() {
-            return next_path;
+        let path = dest_dir.join(name);
+        match tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await
+        {
+            Ok(file) => return Ok((file, path)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => {
+                return Err(err)
+                    .with_context(|| format!("Failed to create file: {}", path.display()))
+            }
         }
     }
-    dest_dir.join(format!("{stem}_{}", random_uuid_v4()))
-}
-
-fn random_uuid_v4() -> String {
-    let mut bytes = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format!(
-        "{}-{}-{}-{}-{}",
-        hex::encode(&bytes[0..4]),
-        hex::encode(&bytes[4..6]),
-        hex::encode(&bytes[6..8]),
-        hex::encode(&bytes[8..10]),
-        hex::encode(&bytes[10..16]),
+    bail!(
+        "No free file name for {safe_name} in {}",
+        dest_dir.display()
     )
 }
 
@@ -234,19 +207,27 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_sanitize_and_deduplicate_filename() {
-        assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
-        assert_eq!(sanitize_filename("re:po*rt?.pdf"), "re_po_rt_.pdf");
-        assert_eq!(sanitize_filename(".."), "download");
+    #[tokio::test]
+    async fn test_sanitize_and_create_unique_file() {
+        let sanitize = |raw| bitefoundry_runtime::sanitize_filename(raw, "download");
+        assert_eq!(sanitize("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize("re:po*rt?.pdf"), "re_po_rt_.pdf");
+        assert_eq!(sanitize(".."), "download");
 
         let dir = tempdir().unwrap();
-        let first = deduplicate_dest_path(dir.path(), "report.pdf");
+        let (_, first) = create_unique_file(dir.path(), "report.pdf").await.unwrap();
         assert_eq!(first.file_name().unwrap(), "report.pdf");
         std::fs::write(&first, b"1").unwrap();
 
-        let second = deduplicate_dest_path(dir.path(), "report.pdf");
-        assert_eq!(second.file_name().unwrap(), "report (1).pdf");
+        for expected in ["report (1).pdf", "report (2).pdf"] {
+            let (_, next) = create_unique_file(dir.path(), "report.pdf").await.unwrap();
+            assert_eq!(next.file_name().unwrap(), expected);
+        }
+        let (_, bare) = create_unique_file(dir.path(), "notes").await.unwrap();
+        assert_eq!(bare.file_name().unwrap(), "notes");
+        let (_, bare2) = create_unique_file(dir.path(), "notes").await.unwrap();
+        assert_eq!(bare2.file_name().unwrap(), "notes (1)");
+        assert_eq!(std::fs::read(&first).unwrap(), b"1", "never truncated");
     }
 
     #[test]

@@ -4,7 +4,7 @@ use anyhow::Result;
 
 use crate::{config::AppConfig, models::format_human_size, safe_text::sanitize_terminal_inline};
 
-use super::data::{discover_drives, fetch_sites, init_runtime, DRIVE_DISCOVERY_SITE_CAP};
+use super::data::{discover_drives, discover_sites, init_runtime, DRIVE_DISCOVERY_SITE_CAP};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn cmd_sites(
@@ -17,7 +17,7 @@ pub(super) async fn cmd_sites(
     as_json: bool,
 ) -> Result<()> {
     let (_, graph, storage) = init_runtime(config, offline).await?;
-    let sites = fetch_sites(
+    let found = discover_sites(
         &graph,
         &storage,
         search.as_deref(),
@@ -27,6 +27,7 @@ pub(super) async fn cmd_sites(
         cached,
     )
     .await?;
+    let sites = found.sites;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&sites)?);
     } else if sites.is_empty() {
@@ -41,6 +42,9 @@ pub(super) async fn cmd_sites(
                 sanitize_terminal_inline(&s.id)
             );
         }
+    }
+    for warning in &found.warnings {
+        eprintln!("warning: {}", sanitize_terminal_inline(warning));
     }
     Ok(())
 }

@@ -9,7 +9,7 @@ use tokio::io::AsyncWriteExt;
 use crate::{
     graph::{
         client::{parse_retry_after_secs, MAX_THROTTLE_RETRIES},
-        media::{deduplicate_dest_path, guess_mime_type, sanitize_filename},
+        media::{create_unique_file, guess_mime_type},
         GraphClient,
     },
     models::DownloadedFile,
@@ -251,22 +251,21 @@ impl GraphClient {
             .map(|s| s.split(';').next().unwrap_or(s).trim().to_string())
             .filter(|s| !s.is_empty());
 
-        let safe_name = sanitize_filename(
+        let safe_name = bitefoundry_runtime::sanitize_filename(
             suggested_name
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or(item_id),
+            "download",
         );
-        let dest_path = deduplicate_dest_path(dest_dir, &safe_name);
+        // Streams into the handle that claimed the name; nothing reopens the path.
+        let (file, dest_path) = create_unique_file(dest_dir, &safe_name).await?;
         let final_name = dest_path
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or(&safe_name)
             .to_string();
 
-        let file = tokio::fs::File::create(&dest_path)
-            .await
-            .with_context(|| format!("Failed to create file: {}", dest_path.display()))?;
         let mut writer = tokio::io::BufWriter::with_capacity(64 * 1024, file);
         let mut stream = resp.bytes_stream();
         let mut total_written: u64 = 0;

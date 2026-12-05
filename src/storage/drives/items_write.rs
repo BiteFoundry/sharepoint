@@ -177,6 +177,35 @@ fn upsert_items_and_fts_tx(tx: &rusqlite::Transaction<'_>, items: &[DriveItem]) 
     Ok(written)
 }
 
+// Folder contents are read as UNION ALL arms rather than one OR, so every arm searches an index
+// (`parent_id`, `parent_path` equality, the LIKE prefix as a range) even before ANALYZE has run;
+// a deduplicating UNION would merge both arms in id order off the primary key instead.
+// Rows found twice are skipped by the callers.
+
+/// Rows directly in folder `?2` and below it (`?3` = escaped `?2` + `/%`).
+const MOVED_FOLDER_ROWS_SQL: &str =
+    "SELECT rowid, id, parent_path, name, last_modified_by, created_by, mime_type
+     FROM drive_items WHERE drive_id = ?1 AND parent_path = ?2 COLLATE NOCASE
+     UNION ALL
+     SELECT rowid, id, parent_path, name, last_modified_by, created_by, mime_type
+     FROM drive_items WHERE drive_id = ?1 AND parent_path COLLATE NOCASE LIKE ?3 ESCAPE '\\'";
+
+/// Children of folder id `?2` plus rows in or below its path `?3` (`?4` = escaped `?3` + `/%`).
+const FOLDER_SUBTREE_ROWS_SQL: &str = "SELECT rowid, id, is_folder, parent_path, name
+     FROM drive_items WHERE drive_id = ?1 AND parent_id = ?2
+     UNION ALL
+     SELECT rowid, id, is_folder, parent_path, name
+     FROM drive_items WHERE drive_id = ?1 AND parent_path = ?3 COLLATE NOCASE
+     UNION ALL
+     SELECT rowid, id, is_folder, parent_path, name
+     FROM drive_items WHERE drive_id = ?1 AND parent_path COLLATE NOCASE LIKE ?4 ESCAPE '\\'";
+
+/// Ids of the rows directly in the folder at path `?2` whose id is `?3`.
+const FOLDER_CHILD_IDS_SQL: &str =
+    "SELECT id FROM drive_items WHERE drive_id = ?1 AND parent_path = ?2 COLLATE NOCASE
+     UNION ALL
+     SELECT id FROM drive_items WHERE drive_id = ?1 AND parent_id = ?3";
+
 fn rewrite_moved_folder_descendants_tx(
     tx: &rusqlite::Transaction<'_>,
     batch_keys: &HashSet<(String, String)>,
@@ -188,12 +217,7 @@ fn rewrite_moved_folder_descendants_tx(
         let mut seen_rowids: HashSet<i64> = HashSet::new();
         let mut descendants: Vec<DescendantRow> = Vec::new();
         {
-            let mut stmt = tx.prepare_cached(
-                "SELECT rowid, id, parent_path, name, last_modified_by, created_by, mime_type
-                 FROM drive_items
-                 WHERE drive_id = ?1
-                   AND (parent_path = ?2 COLLATE NOCASE OR parent_path LIKE ?3 ESCAPE '\\' COLLATE NOCASE)",
-            )?;
+            let mut stmt = tx.prepare_cached(MOVED_FOLDER_ROWS_SQL)?;
             for (old_prefix, _) in &moves {
                 let like_pat = format!("{}/%", escape_like(old_prefix));
                 let mapped = stmt.query_map(params![drive_id, old_prefix, like_pat], |r| {
@@ -374,16 +398,7 @@ pub(super) fn delete_item_and_descendants_tx(
     while let Some((folder_id, folder_path)) = folder_queue.pop_front() {
         let like_pat = format!("{}/%", escape_like(&folder_path));
         let children: Vec<(i64, String, i32, String, String)> = {
-            let mut stmt = tx.prepare_cached(
-                "SELECT rowid, id, is_folder, parent_path, name
-                 FROM drive_items
-                 WHERE drive_id = ?1
-                   AND (
-                       parent_id = ?2
-                       OR parent_path = ?3 COLLATE NOCASE
-                       OR parent_path LIKE ?4 ESCAPE '\\' COLLATE NOCASE
-                   )",
-            )?;
+            let mut stmt = tx.prepare_cached(FOLDER_SUBTREE_ROWS_SQL)?;
             let mapped = stmt
                 .query_map(params![drive_id, folder_id, folder_path, like_pat], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
@@ -433,7 +448,7 @@ pub fn replace_folder_children(
             mapped.collect::<rusqlite::Result<Vec<_>>>()?
         } else {
             let mut stmt = tx.prepare_cached(
-                "SELECT id FROM drive_items WHERE drive_id = ?1 AND (parent_path = '' OR parent_path = '/')",
+                "SELECT id FROM drive_items WHERE drive_id = ?1 AND parent_path COLLATE NOCASE IN ('', '/')",
             )?;
             let mapped = stmt.query_map([drive_id], |r| r.get(0))?;
             mapped.collect::<rusqlite::Result<Vec<_>>>()?
@@ -468,21 +483,17 @@ pub fn replace_folder_children_by_path(
         let folder_id = get_drive_item_by_path_conn(&tx, drive_id, &norm_path)?
             .filter(|it| it.is_folder)
             .map(|it| it.id);
-        let existing_ids: Vec<String> = if let Some(ref fid) = folder_id {
-            let mut stmt = tx.prepare_cached(
-                "SELECT id FROM drive_items
-                 WHERE drive_id = ?1
-                   AND (parent_path = ?2 COLLATE NOCASE OR parent_id = ?3)",
-            )?;
+        let existing_ids: HashSet<String> = if let Some(ref fid) = folder_id {
+            let mut stmt = tx.prepare_cached(FOLDER_CHILD_IDS_SQL)?;
             let mapped = stmt.query_map(params![drive_id, norm_path, fid], |r| r.get(0))?;
-            mapped.collect::<rusqlite::Result<Vec<_>>>()?
+            mapped.collect::<rusqlite::Result<HashSet<_>>>()?
         } else {
             let mut stmt = tx.prepare_cached(
                 "SELECT id FROM drive_items
                  WHERE drive_id = ?1 AND parent_path = ?2 COLLATE NOCASE",
             )?;
             let mapped = stmt.query_map(params![drive_id, norm_path], |r| r.get(0))?;
-            mapped.collect::<rusqlite::Result<Vec<_>>>()?
+            mapped.collect::<rusqlite::Result<HashSet<_>>>()?
         };
 
         let incoming: HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
@@ -502,4 +513,78 @@ pub fn delete_drive_item(conn: &mut Connection, drive_id: &str, item_id: &str) -
     delete_item_and_descendants_tx(&tx, drive_id, item_id)?;
     tx.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::{Connection, Params};
+
+    use super::{FOLDER_CHILD_IDS_SQL, FOLDER_SUBTREE_ROWS_SQL, MOVED_FOLDER_ROWS_SQL};
+
+    fn plan(conn: &Connection, sql: &str, params: impl Params) -> String {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let details = stmt
+            .query_map(params, |row| row.get::<_, String>(3))
+            .unwrap();
+        details.map(Result::unwrap).collect::<Vec<_>>().join(" | ")
+    }
+
+    /// Real bindings on the bundled SQLite, without ANALYZE statistics (a fresh cache).
+    #[test]
+    fn path_queries_search_the_path_index() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::storage::db::init_schema(&mut conn, true).unwrap();
+        let exact = "idx_drive_items_path (drive_id=? AND parent_path=?)";
+        let prefix = "idx_drive_items_path (drive_id=? AND parent_path>? AND parent_path<?)";
+
+        let moved = plan(
+            &conn,
+            MOVED_FOLDER_ROWS_SQL,
+            ("d1", "/Docs/Sub", "/Docs/Sub/%"),
+        );
+        assert!(moved.contains(exact) && moved.contains(prefix), "{moved}");
+        let subtree = plan(
+            &conn,
+            FOLDER_SUBTREE_ROWS_SQL,
+            ("d1", "folder-1", "/Docs/Sub", "/Docs/Sub/%"),
+        );
+        assert!(
+            subtree.contains("idx_drive_items_parent (drive_id=? AND parent_id=?)")
+                && subtree.contains(exact)
+                && subtree.contains(prefix),
+            "{subtree}"
+        );
+        let child_ids = plan(&conn, FOLDER_CHILD_IDS_SQL, ("d1", "/Docs/Sub", "folder-1"));
+        assert!(
+            child_ids.contains(exact)
+                && child_ids.contains("idx_drive_items_parent (drive_id=? AND parent_id=?)"),
+            "{child_ids}"
+        );
+
+        // The filters and order of items_read.rs: folder listing, path lookup, root listing.
+        let listing = plan(
+            &conn,
+            "SELECT * FROM drive_items WHERE drive_id = ?1 AND parent_path = ?2 COLLATE NOCASE
+             ORDER BY is_folder DESC, name COLLATE NOCASE ASC LIMIT ?3",
+            ("d1", "/Docs/Sub", 100),
+        );
+        assert!(
+            listing.contains(exact) && !listing.contains("TEMP B-TREE"),
+            "{listing}"
+        );
+        let lookup = plan(
+            &conn,
+            "SELECT * FROM drive_items WHERE drive_id = ?1 AND parent_path = ?2 COLLATE NOCASE
+             AND name = ?3 COLLATE NOCASE LIMIT 1",
+            ("d1", "/Docs/Sub", "report.pdf"),
+        );
+        assert!(lookup.contains(exact), "{lookup}");
+        let root = plan(
+            &conn,
+            "SELECT * FROM drive_items WHERE drive_id = ?1 AND parent_path COLLATE NOCASE IN ('', '/')
+             ORDER BY is_folder DESC, name COLLATE NOCASE ASC LIMIT ?2",
+            ("d1", 100),
+        );
+        assert!(root.contains(exact), "{root}");
+    }
 }

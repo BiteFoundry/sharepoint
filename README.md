@@ -253,7 +253,8 @@ while :; do
 done
 ```
 
-`set-field` accepts a typed JSON value such as `"Ready"`, `false`, or `0`. Pass the row's
+`set-field` accepts a typed JSON value such as `"Ready"`, `false`, or `0` (`--value-file <path>`
+reads it from a file, `-` from stdin). Pass the row's
 current `e_tag` as `--if-match` to apply the update conditionally. Graph returns `412` for
 stale ETags. [List rows](https://learn.microsoft.com/en-us/graph/api/listitem-list?view=graph-rest-1.0) · [Update list fields](https://learn.microsoft.com/en-us/graph/api/listitem-update?view=graph-rest-1.0)
 
@@ -268,7 +269,7 @@ curl -H "Authorization: Bearer dev-secret" \
   "http://127.0.0.1:8790/v1/search?q=gateway&remote=true&limit=10"
 ```
 
-The API always needs a Bearer key. Without `--api-key`, `serve` generates one and prints it once to stderr; `--allow-keyless` turns the key off on a loopback address. A non-loopback `--bind` requires `--api-key`. The server answers only requests whose `Host` names it (add a proxy name with `--allowed-host`) and allows CORS from loopback origins plus any `--cors-origin`. Uploads from `local_path` and downloads into `dir` need a key or `--allow-local-paths`.
+The API always needs a Bearer key. Without `--api-key`, `serve` generates one and prints it once to stderr; `--allow-keyless` turns the key off on a loopback address. A non-loopback `--bind` requires `--api-key`. The server answers only requests whose `Host` names it (add a proxy name with `--allowed-host`) and allows CORS from loopback origins plus any `--cors-origin`. Uploads from `local_path` and downloads into `dir` need a key or `--allow-local-paths`. `POST /mcp` serves the MCP tools over HTTP behind the same key: read-only unless `--mcp-allow-write`, and never with server paths (`dir`, `out_dir`, `local_path`), even with `--allow-local-paths`.
 
 Full route reference & OpenAPI 3.1 spec: [docs/API.md](https://github.com/BiteFoundry/sharepoint/blob/master/docs/API.md) · [docs/openapi.yaml](https://github.com/BiteFoundry/sharepoint/blob/master/docs/openapi.yaml).
 

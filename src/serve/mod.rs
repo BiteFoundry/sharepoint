@@ -4,6 +4,8 @@
 //! - Constant-time `Authorization: Bearer <token>` validation (`--allow-keyless` loopback-only).
 //! - Refuses foreign `Host` (DNS rebinding), foreign `Origin`, and `Sec-Fetch-Site: cross-site` (`403`).
 //! - Exact-origin opt-in CORS (`--cors-origin`, no wildcard) and graceful `Ctrl+C`/`SIGTERM` shutdown.
+//! - `POST /mcp`: the MCP tools over stateless Streamable HTTP behind the same checks; read-only
+//!   unless `--mcp-allow-write`, and never given server paths.
 
 mod routes;
 mod types;
@@ -21,6 +23,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use bitefoundry_mcp::DEFAULT_MAX_OUTPUT_CHARS;
 use bitefoundry_serve::{
     harden_router, shutdown_signal, validate_bind_and_auth, AuthConfig, HardenedServeConfig,
     RequestGuardConfig, ServeOptions as BaseServeOptions, DEFAULT_BIND,
@@ -58,6 +61,10 @@ pub struct ServeOptions {
     pub allowed_hosts: Vec<String>,
     /// Exact browser origins allowed by CORS (`--cors-origin`, no wildcard).
     pub cors_origins: Vec<String>,
+    /// Expose write tools on `POST /mcp` (`--mcp-allow-write`).
+    pub mcp_allow_write: bool,
+    /// Character budget for `POST /mcp` tool responses (`--mcp-max-output-chars`).
+    pub mcp_max_output_chars: usize,
 }
 
 impl Default for ServeOptions {
@@ -70,6 +77,8 @@ impl Default for ServeOptions {
             allow_local_paths: false,
             allowed_hosts: Vec::new(),
             cors_origins: Vec::new(),
+            mcp_allow_write: false,
+            mcp_max_output_chars: DEFAULT_MAX_OUTPUT_CHARS,
         }
     }
 }
@@ -102,6 +111,10 @@ pub struct RouterPolicy {
     pub allowed_hosts: Vec<String>,
     /// Exact browser origins (`scheme://host[:port]`) allowed by CORS and the origin guard.
     pub cors_origins: Vec<String>,
+    /// Write tools are listed and callable on `POST /mcp`; otherwise hidden and refused.
+    pub mcp_allow_write: bool,
+    /// Character budget for `POST /mcp` tool responses.
+    pub mcp_max_output_chars: usize,
 }
 
 impl Default for RouterPolicy {
@@ -112,6 +125,8 @@ impl Default for RouterPolicy {
             loopback_bind: true,
             allowed_hosts: Vec::new(),
             cors_origins: Vec::new(),
+            mcp_allow_write: false,
+            mcp_max_output_chars: DEFAULT_MAX_OUTPUT_CHARS,
         }
     }
 }
@@ -124,9 +139,7 @@ impl RouterPolicy {
         Self {
             allow_local_paths: api_key.is_some(),
             api_key,
-            loopback_bind: true,
-            allowed_hosts: Vec::new(),
-            cors_origins: Vec::new(),
+            ..Self::default()
         }
     }
 }
@@ -158,17 +171,25 @@ pub(super) fn anyhow_api_error(err: anyhow::Error) -> ApiError {
     }
 }
 
+/// The routes of every server, before `harden_router`: `build_router_with` and `run` both use it.
 fn build_inner_router(
     config: AppConfig,
     graph: GraphClient,
     storage: Storage,
-    allow_local_paths: bool,
+    policy: &RouterPolicy,
 ) -> Router {
+    let mcp = crate::mcp::http_router(
+        config.clone(),
+        graph.clone(),
+        storage.clone(),
+        policy.mcp_allow_write,
+        policy.mcp_max_output_chars,
+    );
     let state = Arc::new(AppState {
         config,
         graph,
         storage,
-        allow_local_paths,
+        allow_local_paths: policy.allow_local_paths,
     });
 
     let v1 = Router::new()
@@ -199,6 +220,7 @@ fn build_inner_router(
         .route("/openapi.yaml", get(handle_openapi))
         .nest("/v1", v1)
         .with_state(state)
+        .merge(mcp)
 }
 
 fn hardened_config_for(
@@ -231,7 +253,7 @@ pub fn build_router_with(
     storage: Storage,
     policy: RouterPolicy,
 ) -> Router {
-    let auth = match normalize_api_key(policy.api_key) {
+    let auth = match normalize_api_key(policy.api_key.clone()) {
         Some(secret) => ServeAuth::Token(secret),
         None => ServeAuth::Keyless,
     };
@@ -241,7 +263,7 @@ pub fn build_router_with(
         &policy.cors_origins,
         auth,
     );
-    let inner = build_inner_router(config, graph, storage, policy.allow_local_paths);
+    let inner = build_inner_router(config, graph, storage, &policy);
     harden_router(inner, &hardened_cfg)
 }
 
@@ -266,6 +288,8 @@ pub(crate) fn plan_serve(opts: &ServeOptions) -> Result<ServePlan> {
             loopback_bind: bind_addr.ip().is_loopback(),
             allowed_hosts: opts.allowed_hosts.clone(),
             cors_origins: opts.cors_origins.clone(),
+            mcp_allow_write: opts.mcp_allow_write,
+            mcp_max_output_chars: opts.mcp_max_output_chars,
         },
         auth,
     })
@@ -285,7 +309,7 @@ pub async fn run(
         &plan.policy.cors_origins,
         plan.auth.clone(),
     );
-    let inner = build_inner_router(config, graph, storage, allow_local_paths);
+    let inner = build_inner_router(config, graph, storage, &plan.policy);
     let router = harden_router(inner, &hardened_cfg);
 
     let listener = TcpListener::bind(plan.bind_addr)
@@ -295,7 +319,7 @@ pub async fn run(
 
     // Everything below goes to stderr; stdout stays free for callers that capture it.
     eprintln!(
-        "sharepoint HTTP API listening on http://{local_addr} (GET /health, GET /openapi.yaml)"
+        "sharepoint HTTP API listening on http://{local_addr} (GET /health, GET /openapi.yaml, POST /mcp)"
     );
     let auth_line = match &plan.auth {
         ServeAuth::GeneratedToken(_) => "Bearer key required on /v1 (generated for this run)",
@@ -308,6 +332,14 @@ pub async fn run(
             "enabled"
         } else {
             "disabled"
+        }
+    );
+    eprintln!(
+        "  MCP (POST /mcp, same key): {}",
+        if plan.policy.mcp_allow_write {
+            "write tools enabled (--mcp-allow-write); server paths refused"
+        } else {
+            "read-only (--mcp-allow-write enables write tools)"
         }
     );
     if let ServeAuth::GeneratedToken(key) = &plan.auth {

@@ -19,15 +19,16 @@ sharepoint serve --port 8790 --api-key my-secret
 
 ## Cache and cost
 
-`/v1/sites`, `/v1/drives`, `/v1/items` and `/v1/items/{id}/children` ask Microsoft Graph by default. `offline=true` answers from the local cache without a Graph request. `refresh=true` forces the Graph request even when `offline=true` is also set. `/v1/recent` and `/v1/shared` accept `offline=true` too. `/v1/drives` without `site` makes one Graph request per site (up to 200 sites).
+`/v1/sites`, `/v1/drives`, `/v1/items` and `/v1/items/{id}/children` answer from the local cache when it holds matching entries and ask Microsoft Graph when it holds none, such as for a site the cache has not seen yet. `refresh=true` asks Graph instead of the cache, even when `offline=true` is also set. `offline=true` answers from the cache alone, without a Graph request. `/v1/recent` and `/v1/shared` accept `offline=true` too. `/v1/drives` without `site` makes one Graph request per site (up to 200 sites).
 
 ## Endpoints
 
 - `GET /health` — health status, version, signed-in user ID
 - `GET /openapi.yaml` — OpenAPI 3.1 schema
+- `POST /mcp` — the MCP tools over HTTP ([MCP over HTTP](#mcp-over-http))
 - `GET /v1/whoami` — user profile & OAuth scope diagnostics
-- `GET /v1/sites?search=&limit=&offline=&refresh=` — followed & discovered SharePoint sites
-- `GET /v1/drives?site=&offline=&refresh=` — OneDrive + SharePoint document libraries
+- `GET /v1/sites?search=&limit=&offline=&refresh=` — followed & discovered SharePoint sites (`{ sites, warnings? }`; `warnings` says when followed sites could not be listed)
+- `GET /v1/drives?site=&offline=&refresh=` — OneDrive + SharePoint document libraries (`{ drives, sites_scanned, sites_failed, has_more }`; `sites_scanned` and `has_more` are `null` on an answer from the cache)
 - `GET /v1/items?drive=&site=&parent_id=&path=&limit=&offline=&refresh=` — list folder contents
 - `GET /v1/items/{id}?drive=&site=` — item metadata
 - `GET /v1/items/{id}/children?drive=&site=&limit=&offline=&refresh=` — list child items
@@ -41,3 +42,11 @@ sharepoint serve --port 8790 --api-key my-secret
 - `GET /v1/recent?limit=&offline=`, `GET /v1/shared?limit=&offline=` — OneDrive recent & shared items
 - `GET /v1/search?q=&drive=&site=&remote=&limit=` — FTS5 + Graph search
 - `POST /v1/download`, `POST /v1/items/{id}/download` — download file (`{ ok, path, file_name, mime_type, size_bytes, is_image }`; `dir` follows the local-path rule above)
+
+## MCP over HTTP
+
+`POST /mcp` serves the tools of `sharepoint mcp` as stateless Streamable HTTP (JSON responses, no SSE session), behind the same key, Host and Origin checks as `/v1`.
+
+- Write tools are hidden and refused unless the server was started with `--mcp-allow-write`.
+- `--mcp-max-output-chars` sets the response budget (default 32,000 characters).
+- HTTP clients cannot name paths on the server, whatever `--allow-local-paths` allows on `/v1`. `download_file` refuses `dir` and `out_dir`, saves to the configured download directory and reports `path` as the file name there. `upload_file` refuses `local_path`: send `content_text` or `content_base64`.

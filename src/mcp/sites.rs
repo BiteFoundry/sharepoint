@@ -50,9 +50,9 @@ pub(super) async fn list_sites(
     let search = opt_str(args, "search")?;
     let limit = usize_or(args, "limit", 50)?;
     let offline = bool_or(args, "offline", false)?;
-    let sites = map_graph_err(
+    let found = map_graph_err(
         graph,
-        cli::fetch_sites(
+        cli::discover_sites(
             graph,
             storage,
             search.as_deref(),
@@ -64,7 +64,7 @@ pub(super) async fn list_sites(
         .await,
     )
     .await?;
-    Ok(json!({ "sites": sites }))
+    Ok(json!(found))
 }
 
 pub(super) async fn list_drives(

@@ -32,6 +32,19 @@ paths:
       responses:
         "200":
           description: OpenAPI YAML document
+  /mcp:
+    post:
+      summary: MCP tools over stateless Streamable HTTP (JSON-RPC 2.0)
+      description: >-
+        Read-only unless the server was started with --mcp-allow-write. download_file refuses
+        dir and out_dir, and upload_file refuses local_path; see docs/API.md.
+      responses:
+        "200":
+          description: JSON-RPC response
+        "202":
+          description: Notification or client response accepted
+        "401":
+          description: Missing or wrong Bearer key
   /v1/whoami:
     get:
       summary: Current Microsoft 365 user and OAuth scope diagnostics
@@ -65,12 +78,12 @@ paths:
         - name: refresh
           in: query
           required: false
-          description: Ask Graph even when offline=true is set.
+          description: Ask Graph instead of the local cache, even when offline=true is set.
           schema:
             type: boolean
       responses:
         "200":
-          description: Sites list
+          description: "Sites list as { sites, warnings? }; warnings says when followed sites could not be listed"
   /v1/drives:
     get:
       summary: List Personal OneDrive and SharePoint document libraries
@@ -91,12 +104,12 @@ paths:
         - name: refresh
           in: query
           required: false
-          description: Ask Graph even when offline=true is set.
+          description: Ask Graph instead of the local cache, even when offline=true is set.
           schema:
             type: boolean
       responses:
         "200":
-          description: Drives list
+          description: "Drives list as { drives, sites_scanned, sites_failed, has_more }; sites_scanned and has_more are null on an answer from the cache"
   /v1/items:
     get:
       summary: List folder items in a OneDrive or SharePoint drive
@@ -140,7 +153,7 @@ paths:
         - name: refresh
           in: query
           required: false
-          description: Ask Graph even when offline=true is set.
+          description: Ask Graph instead of the local cache, even when offline=true is set.
           schema:
             type: boolean
       responses:
@@ -207,7 +220,7 @@ paths:
         - name: refresh
           in: query
           required: false
-          description: Ask Graph even when offline=true is set.
+          description: Ask Graph instead of the local cache, even when offline=true is set.
           schema:
             type: boolean
       responses:

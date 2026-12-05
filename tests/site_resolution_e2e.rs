@@ -15,8 +15,10 @@ use tokio::{net::TcpListener, sync::Mutex};
 
 use sharepoint_cli::{
     auth::{AuthManager, StoredTokens},
+    cli,
     config::AppConfig,
     graph::GraphClient,
+    models::SharePointSite,
     resolver,
     storage::Storage,
 };
@@ -29,6 +31,8 @@ struct SiteMock {
     by_query: Arc<HashMap<String, Vec<Value>>>,
     /// Status the query search answers with instead of results (the wildcard is unaffected).
     query_search_status: Option<u16>,
+    /// Status `GET /me/followedSites` answers with instead of an empty list.
+    followed_status: Option<u16>,
     /// Status of `GET /sites/{id}`.
     direct_status: u16,
     requests: Arc<Mutex<Vec<String>>>,
@@ -59,7 +63,10 @@ async fn start(mock: SiteMock) -> (GraphClient, Storage, tokio::task::JoinHandle
             "/v1.0/me/followedSites",
             get(|State(m): State<SiteMock>| async move {
                 m.requests.lock().await.push("followedSites".to_string());
-                Json(json!({ "value": [] }))
+                match m.followed_status {
+                    Some(status) => graph_error(status, "accessDenied", "followed sites refused"),
+                    None => Json(json!({ "value": [] })).into_response(),
+                }
             }),
         )
         .route(
@@ -93,6 +100,19 @@ async fn start(mock: SiteMock) -> (GraphClient, Storage, tokio::task::JoinHandle
                         "invalidRequest",
                         "RAW-GRAPH-BODY: provided identifier is malformed",
                     )
+                },
+            ),
+        )
+        .route(
+            "/v1.0/sites/{id}/drives",
+            get(
+                |State(m): State<SiteMock>, Path(id): Path<String>| async move {
+                    m.requests.lock().await.push(format!("drives={id}"));
+                    Json(json!({ "value": [{
+                        "id": format!("drv-{id}"),
+                        "name": "Documents",
+                        "driveType": "documentLibrary"
+                    }] }))
                 },
             ),
         )
@@ -151,7 +171,7 @@ async fn resolve_site_searches_for_query_beyond_first_100() {
     let requests = mock.requests.clone();
     let (graph, storage, server) = start(mock).await;
 
-    let found = resolver::resolve_site(&graph, &storage, "Zeta Finance", false)
+    let found = resolver::resolve_site(&graph, &storage, "Zeta Finance")
         .await
         .expect("a site outside the first wildcard page must resolve by searching for it");
     assert_eq!(found.id, "site-zeta");
@@ -191,7 +211,7 @@ async fn resolve_site_substring_still_resolves_via_wildcard_fallback() {
     let requests = mock.requests.clone();
     let (graph, storage, server) = start(mock).await;
 
-    let found = resolver::resolve_site(&graph, &storage, "ineer", false)
+    let found = resolver::resolve_site(&graph, &storage, "ineer")
         .await
         .unwrap();
     assert_eq!(found.id, "site-eng");
@@ -214,7 +234,7 @@ async fn resolve_site_not_found_is_actionable() {
             ..Default::default()
         };
         let (graph, storage, server) = start(mock).await;
-        let err = resolver::resolve_site(&graph, &storage, "No Such Site", false)
+        let err = resolver::resolve_site(&graph, &storage, "No Such Site")
             .await
             .unwrap_err();
         let msg = format!("{err:#}");
@@ -240,7 +260,7 @@ async fn resolve_site_propagates_search_auth_error() {
         ..Default::default()
     };
     let (graph, storage, server) = start(mock).await;
-    let err = resolver::resolve_site(&graph, &storage, "Zeta Finance", false)
+    let err = resolver::resolve_site(&graph, &storage, "Zeta Finance")
         .await
         .unwrap_err();
     let msg = format!("{err:#}");
@@ -255,7 +275,7 @@ async fn resolve_site_propagates_search_auth_error() {
             ..Default::default()
         };
         let (graph, storage, server) = start(mock).await;
-        let err = resolver::resolve_site(&graph, &storage, "Zeta Finance", false)
+        let err = resolver::resolve_site(&graph, &storage, "Zeta Finance")
             .await
             .unwrap_err();
         let msg = format!("{err:#}");
@@ -281,7 +301,7 @@ async fn resolve_site_keeps_cache_and_ambiguity_behaviour() {
     };
     let requests = mock.requests.clone();
     let (graph, storage, server) = start(mock).await;
-    let err = resolver::resolve_site(&graph, &storage, "fin", false)
+    let err = resolver::resolve_site(&graph, &storage, "fin")
         .await
         .unwrap_err();
     assert!(
@@ -291,16 +311,68 @@ async fn resolve_site_keeps_cache_and_ambiguity_behaviour() {
 
     // Both candidates are cached now: an exact name resolves without any request.
     let before = requests.lock().await.len();
-    let cached = resolver::resolve_site(&graph, &storage, "FinOps", false)
+    let cached = resolver::resolve_site(&graph, &storage, "FinOps")
         .await
         .unwrap();
     assert_eq!(cached.id, "site-fin-b");
     assert_eq!(requests.lock().await.len(), before);
 
-    // prefer_cache (offline) never reaches Graph, even on a miss.
-    assert!(resolver::resolve_site(&graph, &storage, "nowhere", true)
-        .await
-        .is_err());
+    // Offline lookups never reach Graph, even on a miss.
+    let offline = cli::discover_drives(&graph, &storage, Some("nowhere"), false, true, false).await;
+    assert!(offline.is_err());
     assert_eq!(requests.lock().await.len(), before);
+    server.abort();
+}
+
+#[tokio::test]
+async fn site_listing_reports_a_followed_sites_failure_as_a_warning() {
+    let mock = SiteMock {
+        wildcard: Arc::new(vec![site("site-a", "alpha", "Alpha")]),
+        followed_status: Some(403),
+        direct_status: 404,
+        ..Default::default()
+    };
+    let (graph, storage, server) = start(mock).await;
+    let found = cli::discover_sites(&graph, &storage, None, 50, false, false, false)
+        .await
+        .unwrap();
+    let ids: Vec<&str> = found.sites.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["site-a"]);
+    assert_eq!(found.warnings.len(), 1, "{:?}", found.warnings);
+    assert!(
+        found.warnings[0].contains("followed sites"),
+        "{:?}",
+        found.warnings
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn drive_listing_looks_up_a_site_missing_from_a_partial_cache() {
+    // Only another site is cached; `GET /v1/drives?site=marketing` prefers the cache.
+    let mock = SiteMock {
+        by_query: Arc::new(HashMap::from([(
+            "marketing".to_string(),
+            vec![site("site-mkt", "marketing", "Marketing")],
+        )])),
+        direct_status: 404,
+        ..Default::default()
+    };
+    let (graph, storage, server) = start(mock).await;
+    storage
+        .upsert_sites(&[SharePointSite {
+            id: "site-eng".into(),
+            name: "engineering".into(),
+            display_name: "Engineering".into(),
+            ..Default::default()
+        }])
+        .unwrap();
+
+    let found = cli::discover_drives(&graph, &storage, Some("marketing"), false, false, true)
+        .await
+        .unwrap();
+    let ids: Vec<&str> = found.drives.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["drv-site-mkt"]);
+    assert_eq!(found.sites_scanned, Some(1));
     server.abort();
 }

@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
+use serde::Serialize;
 
 use crate::{
     auth::AuthManager,
@@ -51,6 +52,30 @@ pub async fn fetch_sites(
     offline: bool,
     cached: bool,
 ) -> Result<Vec<SharePointSite>> {
+    Ok(
+        discover_sites(graph, storage, search, limit, refresh, offline, cached)
+            .await?
+            .sites,
+    )
+}
+
+/// Listed sites, plus a warning when only the followed-sites half of the listing failed.
+#[derive(Debug, Serialize)]
+pub struct SiteDiscovery {
+    pub sites: Vec<SharePointSite>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+pub async fn discover_sites(
+    graph: &GraphClient,
+    storage: &Storage,
+    search: Option<&str>,
+    limit: usize,
+    refresh: bool,
+    offline: bool,
+    cached: bool,
+) -> Result<SiteDiscovery> {
     let clean_search = search.map(str::trim).filter(|s| !s.is_empty() && *s != "*");
     if !refresh && (offline || cached) {
         let local = storage.list_sites()?;
@@ -71,15 +96,22 @@ pub async fn fetch_sites(
             local
         };
         if !filtered.is_empty() || offline {
-            return Ok(filtered.into_iter().take(limit).collect());
+            return Ok(SiteDiscovery {
+                sites: filtered.into_iter().take(limit).collect(),
+                warnings: Vec::new(),
+            });
         }
     }
+    let mut warnings = Vec::new();
     let (authoritative_follow, mut combined, discovered) = if clean_search.is_none() {
         let (followed_res, discovered_res) =
             tokio::join!(graph.list_followed_sites(), graph.list_sites(search, limit));
         let (auth_follow, followed) = match followed_res {
             Ok(followed) => (true, followed),
-            Err(_) => (false, Vec::new()),
+            Err(err) => {
+                warnings.push(format!("followed sites could not be listed: {err:#}"));
+                (false, Vec::new())
+            }
         };
         (auth_follow, followed, discovered_res?)
     } else {
@@ -95,7 +127,10 @@ pub async fn fetch_sites(
     } else {
         let _ = storage.upsert_sites(&combined);
     }
-    Ok(combined.into_iter().take(limit).collect())
+    Ok(SiteDiscovery {
+        sites: combined.into_iter().take(limit).collect(),
+        warnings,
+    })
 }
 
 pub(super) const DRIVE_DISCOVERY_SITE_CAP: usize = 200;
@@ -135,7 +170,8 @@ pub async fn discover_drives(
             let sites = storage.list_sites()?;
             resolver::resolve_site_from_slice(&sites, sq)?
         } else {
-            resolver::resolve_site(graph, storage, sq, cached && !refresh).await?
+            // Online, a site missing from a partial cache is still looked up in Graph.
+            resolver::resolve_site(graph, storage, sq).await?
         };
         if !refresh && (offline || cached) {
             let local = storage.list_drives(Some(&site.id))?;

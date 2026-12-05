@@ -243,6 +243,9 @@ pub struct AppConfig {
     pub pinned_sites: Vec<String>,
     /// User-pinned folder keys (`drive_id:item_id`) shown in the sidebar.
     pub pinned_folders: Vec<String>,
+    /// Why `config.toml` was ignored on load: it exists but cannot be read or parsed.
+    #[serde(skip)]
+    pub load_warning: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -327,14 +330,28 @@ impl Default for AppConfig {
             theme_name: None,
             pinned_sites: Vec::new(),
             pinned_folders: Vec::new(),
+            load_warning: None,
         }
     }
 }
 
 impl AppConfig {
     pub fn load() -> Self {
-        let Ok(mut cfg) = Self::load_from(&config_file_path()) else {
-            return Self::default();
+        let path = config_file_path();
+        let mut cfg = match Self::load_from(&path) {
+            Ok(cfg) => cfg,
+            // No file is a first run; a broken one is reported and left as it is. MCP and HTTP
+            // clients see the warning too, so it names neither the path nor the file's text.
+            Err(err) => {
+                let cause = err.root_cause().to_string();
+                let cause = cause.lines().next().unwrap_or_default();
+                return Self {
+                    load_warning: path.exists().then(|| {
+                        format!("config.toml was not loaded ({cause}); using default settings")
+                    }),
+                    ..Self::default()
+                };
+            }
         };
         if let Some(cid) = first_non_empty_env(&[
             "SHAREPOINT_CLIENT_ID",

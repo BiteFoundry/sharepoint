@@ -72,6 +72,7 @@ struct Harness {
     api: String,
     recorded: Recorded,
     download_dir: tempfile::TempDir,
+    storage: Storage,
     _servers: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -120,7 +121,7 @@ async fn start(policy: RouterPolicy) -> Harness {
         .with_my_user_id("user-1");
     let storage = Storage::open_in_memory().unwrap();
 
-    let router = serve::build_router_with(cfg, graph, storage, policy);
+    let router = serve::build_router_with(cfg, graph, storage.clone(), policy);
     let api_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api = format!("http://{}", api_listener.local_addr().unwrap());
     let api_server = tokio::spawn(async move {
@@ -130,6 +131,7 @@ async fn start(policy: RouterPolicy) -> Harness {
         api,
         recorded,
         download_dir,
+        storage,
         _servers: vec![graph_server, api_server],
     }
 }
@@ -443,4 +445,137 @@ async fn keyed_or_flagged_server_allows_local_paths() {
         .unwrap();
     assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(dir_entries(scratch.path()), 0);
+}
+
+/// One JSON-RPC request to `POST /mcp`.
+async fn mcp(h: &Harness, key: Option<&str>, method: &str, params: Value) -> (StatusCode, Value) {
+    let mut request = reqwest::Client::new()
+        .post(format!("{}/mcp", h.api))
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }));
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+async fn mcp_tool_names(h: &Harness) -> Vec<String> {
+    let (_, list) = mcp(h, Some("secret"), "tools/list", json!({})).await;
+    list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn mcp_call(h: &Harness, name: &str, arguments: Value) -> Value {
+    let params = json!({ "name": name, "arguments": arguments });
+    mcp(h, Some("secret"), "tools/call", params).await.1["result"].clone()
+}
+
+#[tokio::test]
+async fn http_mcp_needs_the_key_and_is_read_only_by_default() {
+    let h = start(RouterPolicy::from_api_key(Some("secret".to_string()))).await;
+    let init = json!({
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": { "name": "test", "version": "1" }
+    });
+    let (status, _) = mcp(&h, None, "initialize", init.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, reply) = mcp(&h, Some("secret"), "initialize", init).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply["result"]["serverInfo"]["name"], "sharepoint");
+
+    let names = mcp_tool_names(&h).await;
+    assert!(names.iter().any(|n| n == "list_files"), "{names:?}");
+    for write_tool in ["upload_file", "download_file", "delete_item"] {
+        assert!(
+            !names.iter().any(|n| n == write_tool),
+            "{write_tool}: {names:?}"
+        );
+    }
+    let inline = json!({ "drive": "me", "file_name": "new.txt", "content_text": "hi" });
+    let refused = mcp_call(&h, "upload_file", inline).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        h.recorded.lock().await.is_empty(),
+        "a refused write must not reach Graph"
+    );
+}
+
+#[tokio::test]
+async fn http_mcp_write_opt_in_still_refuses_server_paths() {
+    // The key opens server paths on /v1 (as --allow-local-paths does), never on /mcp.
+    let h = start(RouterPolicy {
+        mcp_allow_write: true,
+        ..RouterPolicy::from_api_key(Some("secret".to_string()))
+    })
+    .await;
+    assert!(mcp_tool_names(&h).await.iter().any(|n| n == "upload_file"));
+
+    let scratch = tempdir().unwrap();
+    let local_file = scratch.path().join("secret.txt");
+    std::fs::write(&local_file, b"LOCAL SECRET").unwrap();
+    let dir = scratch.path().to_string_lossy();
+    for (tool, arguments) in [
+        (
+            "download_file",
+            json!({ "drive": "me", "item_id": "item-doc", "dir": dir }),
+        ),
+        (
+            "download_file",
+            json!({ "drive": "me", "item_id": "item-doc", "out_dir": dir }),
+        ),
+        (
+            "upload_file",
+            json!({ "drive": "me", "local_path": local_file.to_string_lossy() }),
+        ),
+    ] {
+        let refused = mcp_call(&h, tool, arguments).await;
+        assert_eq!(refused["isError"], true, "{tool}: {refused}");
+        assert!(
+            refused.to_string().contains("not accepted over HTTP MCP"),
+            "{refused}"
+        );
+    }
+    assert!(
+        h.recorded.lock().await.is_empty(),
+        "refused calls must not reach Graph"
+    );
+    assert_eq!(
+        dir_entries(scratch.path()),
+        1,
+        "nothing may be written there"
+    );
+
+    let inline = json!({ "drive": "me", "file_name": "new.txt", "content_text": "hello" });
+    let uploaded = mcp_call(&h, "upload_file", inline).await;
+    assert_eq!(uploaded["isError"], false, "{uploaded}");
+    assert_eq!(h.uploads().await, 1);
+
+    // Downloads go to the server's download directory and report only the file name there;
+    // the baseline keeps the full path for the next conditional upload.
+    for name in ["doc.txt", "doc (1).txt"] {
+        let by_id = json!({ "drive": "me", "item_id": "item-doc" });
+        let downloaded = mcp_call(&h, "download_file", by_id).await;
+        let out = &downloaded["structuredContent"];
+        assert_eq!(out["path"], name, "{downloaded}");
+        assert_eq!(out["file_name"], name);
+        let written = h.download_dir.path().join(name);
+        assert_eq!(std::fs::read(&written).unwrap(), b"hello");
+        let baseline = h.storage.get_download_baseline(&written).unwrap();
+        let baseline = baseline.expect("download baseline");
+        assert_eq!(baseline.item_id, "item-doc");
+        assert!(
+            baseline
+                .e_tag
+                .as_deref()
+                .is_some_and(|tag| tag.contains("etag-1")),
+            "{:?}",
+            baseline.e_tag
+        );
+    }
 }

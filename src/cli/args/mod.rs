@@ -78,6 +78,9 @@ pub enum Command {
         access_token: Option<String>,
         #[arg(long, value_name = "PATH")]
         token_file: Option<PathBuf>,
+        /// With --token-file: check the file but leave config.toml unchanged
+        #[arg(long, requires = "token_file")]
+        no_save: bool,
         #[arg(long)]
         port: Option<u16>,
         #[arg(long)]
@@ -433,6 +436,12 @@ pub enum Command {
         /// e.g. https://app.example.com
         #[arg(long = "cors-origin", value_name = "ORIGIN")]
         cors_origins: Vec<String>,
+        /// Expose write tools on POST /mcp (HTTP MCP is read-only by default)
+        #[arg(long)]
+        mcp_allow_write: bool,
+        /// Character budget for POST /mcp tool responses
+        #[arg(long, default_value_t = bitefoundry_mcp::DEFAULT_MAX_OUTPUT_CHARS)]
+        mcp_max_output_chars: usize,
     },
     /// Start the Model Context Protocol (MCP) server over stdio
     #[command(visible_alias = "mcp-server")]
@@ -505,15 +514,18 @@ pub enum ListAction {
         #[arg(long)]
         field: String,
         /// JSON value such as '"Ready"', false, or 0
-        #[arg(long, value_name = "JSON", allow_hyphen_values = true, value_parser = parse_list_field_value)]
-        value_json: Value,
+        #[arg(long, value_name = "JSON", allow_hyphen_values = true, value_parser = parse_list_field_value, required_unless_present = "value_file")]
+        value_json: Option<Value>,
+        /// Read the same JSON value from a file; `-` reads stdin
+        #[arg(long, value_name = "PATH", conflicts_with = "value_json")]
+        value_file: Option<PathBuf>,
         /// Apply only if this row ETag is current
         #[arg(long, value_name = "ETAG")]
         if_match: Option<String>,
     },
 }
 
-fn parse_list_field_value(input: &str) -> std::result::Result<Value, serde_json::Error> {
+pub(super) fn parse_list_field_value(input: &str) -> std::result::Result<Value, serde_json::Error> {
     serde_json::from_str(input)
 }
 

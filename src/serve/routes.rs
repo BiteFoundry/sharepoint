@@ -36,35 +36,40 @@ pub(super) async fn handle_sites(
     State(state): State<Arc<AppState>>,
     Query(q): Query<SitesQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let sites = cli::fetch_sites(
+    let found = cli::discover_sites(
         &state.graph,
         &state.storage,
         q.search.as_deref(),
         q.limit.unwrap_or(50),
         q.refresh,
         q.offline,
-        false,
+        !q.refresh,
     )
     .await
     .map_err(anyhow_api_error)?;
-    Ok(Json(json!({ "sites": sites })))
+    Ok(Json(json!(found)))
 }
 
 pub(super) async fn handle_drives(
     State(state): State<Arc<AppState>>,
     Query(q): Query<DrivesQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let drives = cli::fetch_drives(
+    let found = cli::discover_drives(
         &state.graph,
         &state.storage,
         q.site.as_deref(),
         q.refresh,
         q.offline,
-        false,
+        !q.refresh,
     )
     .await
     .map_err(anyhow_api_error)?;
-    Ok(Json(json!({ "drives": drives })))
+    Ok(Json(json!({
+        "drives": found.drives,
+        "sites_scanned": found.sites_scanned,
+        "sites_failed": found.sites_failed,
+        "has_more": found.has_more,
+    })))
 }
 
 pub(super) async fn handle_list_items(
@@ -90,7 +95,7 @@ pub(super) async fn handle_list_items(
         q.limit.unwrap_or(100),
         q.refresh,
         q.offline,
-        false,
+        !q.refresh,
     )
     .await
     .map_err(anyhow_api_error)?;
@@ -141,7 +146,7 @@ pub(super) async fn handle_item_children(
         q.limit.unwrap_or(100),
         q.refresh,
         q.offline,
-        false,
+        !q.refresh,
     )
     .await
     .map_err(anyhow_api_error)?;

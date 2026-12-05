@@ -17,6 +17,8 @@ use anyhow::Result;
 
 use crate::{
     config::{AppConfig, Persona},
+    safe_text::sanitize_terminal_inline,
+    serve::ServeOptions,
     tui,
 };
 
@@ -25,10 +27,10 @@ pub use args::{
     DEFAULT_TEXT_PREVIEW_MAX_BYTES,
 };
 pub use data::{
-    discover_drives, fetch_drives, fetch_folder_items, fetch_folder_listing, fetch_sites,
-    init_runtime, record_download_baseline, refresh_download_baseline_after_upload,
+    discover_drives, discover_sites, fetch_drives, fetch_folder_items, fetch_folder_listing,
+    fetch_sites, init_runtime, record_download_baseline, refresh_download_baseline_after_upload,
     rename_or_move_item_cached, resolve_upload_options_for_local_file, search_items_combined,
-    DriveDiscovery,
+    DriveDiscovery, SiteDiscovery,
 };
 pub use format::{
     auth_source_label, is_forbidden_error, normalize_download_dir, wrap_graph_permission_error,
@@ -61,6 +63,14 @@ pub async fn run_from_env() -> Result<()> {
 
 pub async fn run_cli(cli: Cli, persona: Persona) -> Result<()> {
     let config = AppConfig::load();
+    if let Some(warning) = &config.load_warning {
+        let file = crate::config::config_file_path();
+        eprintln!(
+            "warning: {}. File: {}",
+            sanitize_terminal_inline(warning),
+            file.display()
+        );
+    }
     let theme_override = cli.theme;
     let no_nerd_fonts = cli.no_nerd_fonts;
     match cli.command {
@@ -122,6 +132,7 @@ async fn dispatch_system_and_site_cmd(
             client_secret,
             access_token,
             token_file,
+            no_save,
             port,
             json: as_json,
         } => {
@@ -133,6 +144,7 @@ async fn dispatch_system_and_site_cmd(
                 client_secret,
                 access_token,
                 token_file,
+                no_save,
                 port,
                 as_json,
             )
@@ -181,9 +193,10 @@ async fn dispatch_system_and_site_cmd(
             allow_local_paths,
             allowed_hosts,
             cors_origins,
+            mcp_allow_write,
+            mcp_max_output_chars,
         } => {
-            system::cmd_serve(
-                config.clone(),
+            let opts = ServeOptions {
                 bind,
                 port,
                 api_key,
@@ -191,8 +204,10 @@ async fn dispatch_system_and_site_cmd(
                 allow_local_paths,
                 allowed_hosts,
                 cors_origins,
-            )
-            .await
+                mcp_allow_write,
+                mcp_max_output_chars,
+            };
+            system::cmd_serve(config.clone(), opts).await
         }
         Command::Mcp {
             read_only,

@@ -30,6 +30,7 @@ pub(super) async fn cmd_login(
     client_secret: Option<String>,
     access_token: Option<String>,
     token_file: Option<PathBuf>,
+    no_save: bool,
     port: Option<u16>,
     as_json: bool,
 ) -> Result<()> {
@@ -37,11 +38,13 @@ pub(super) async fn cmd_login(
     if let Some(tf) = token_file {
         cfg.token_file = tf.to_string_lossy().into_owned();
         let tok = read_external_token_file(&tf, &cfg)?;
-        // Only this key: `cfg` also holds whatever the environment set for this run.
-        config::persist_config_keys(&[(
-            "token_file",
-            toml::Value::String(cfg.token_file.clone()),
-        )])?;
+        if !no_save {
+            // Only this key: `cfg` also holds whatever the environment set for this run.
+            config::persist_config_keys(&[(
+                "token_file",
+                toml::Value::String(cfg.token_file.clone()),
+            )])?;
+        }
         if as_json {
             println!(
                 "{}",
@@ -49,12 +52,22 @@ pub(super) async fn cmd_login(
                     "ok": true,
                     "auth_mode": tok.auth_mode,
                     "token_file": cfg.token_file,
+                    "saved": !no_save,
                     "user_id": tok.user_id,
                     "user_email": tok.user_email,
                 }))?
             );
+        } else if no_save {
+            println!(
+                "Token file read: {} (not saved; point SHAREPOINT_TOKEN_FILE at it to use it)",
+                tf.display()
+            );
         } else {
-            println!("Configured external token file: {}", tf.display());
+            println!(
+                "Token file {} saved to {}",
+                tf.display(),
+                config::config_file_path().display()
+            );
         }
         return Ok(());
     }
@@ -285,33 +298,9 @@ pub(super) async fn cmd_daemon(config: AppConfig, action: DaemonAction) -> Resul
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn cmd_serve(
-    config: AppConfig,
-    bind: String,
-    port: u16,
-    api_key: Option<String>,
-    allow_keyless: bool,
-    allow_local_paths: bool,
-    allowed_hosts: Vec<String>,
-    cors_origins: Vec<String>,
-) -> Result<()> {
+pub(super) async fn cmd_serve(config: AppConfig, opts: ServeOptions) -> Result<()> {
     let (_, graph, storage) = init_runtime(&config, false).await?;
-    serve::run(
-        config,
-        graph,
-        storage,
-        ServeOptions {
-            bind,
-            port,
-            api_key,
-            allow_keyless,
-            allow_local_paths,
-            allowed_hosts,
-            cors_origins,
-        },
-    )
-    .await
+    serve::run(config, graph, storage, opts).await
 }
 
 pub(super) async fn cmd_mcp(

@@ -443,3 +443,23 @@ fn test_write_atomic_symlink_hardening() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_broken_config_warning_names_neither_its_path_nor_its_text() {
+    let _env_lock = TEST_ENV_LOCK.lock().await;
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("config.toml"),
+        "token_refresh_cmd = = \"secret-cmd\"\n",
+    )
+    .unwrap();
+    let dir_str = dir.path().to_string_lossy().into_owned();
+    let _env = EnvVarGuard::set(&[("SHAREPOINT_CONFIG_DIR", Some(dir_str.as_str()))]);
+
+    let warning = AppConfig::load().load_warning.unwrap();
+    assert!(warning.contains("line 1, column"), "{warning}");
+    assert!(
+        !warning.contains(&dir_str) && !warning.contains("secret-cmd"),
+        "{warning}"
+    );
+}
