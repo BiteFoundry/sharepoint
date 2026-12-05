@@ -12,21 +12,21 @@ expression: rendered
   ▾ ★ Product Hub                  /api-gateway-rfc.md · Maya Patel                Sharing    Organization (edit)
      ▸ Roadmap Specs        [PDF ] security-audit-q4.pdf     1.8 MiB  2026-11-17   Share Link
  ▾ ONEDRIVE                        /security-audit-q4.pdf · Samira Ortiz          https://acme.example/:w:/s/eng/api-gat
-   ● My Files         ╭ Settings · Enter Toggle/Open · Esc Close ─────────────────────────[✕ Esc]╮
-   ◷ Recent           │ Notifications            On                                              │n in Browser] (press
-   ⇄ Shared with Me   │ Left sidebar             On                                              │RL, u for Links)
-                      │ Inline image previews    Off                                             │
-                      │ Rendered MD/HTML preview On                                              │B · 2026-11-19T16:35 ·
-                      │ Image protocol           Kitty                                           │
-                      │ List density             Cozy                                            │B · 2026-11-16T10:00 ·
-                      │ Color theme              Midnight Dark                                   │
-                      │ Download folder          /downloads/sharepoint                           │
-                      │ Keyboard shortcuts       View help                                       │──────────────────────
-                      │ Graph URL                https://graph.microsoft.com/v1.0                │
-                      │ Config file              /config/sharepoint-cli/config.toml              │w (Rendered · m Raw ·
-                      │                                                                          │ OFF):
-                      │ Changes are saved automatically to config.toml                           │ RFC
-                      ╰──────────────────────────────────────────────────────────────────────────╯
+   ● My Files         ▎ Settings · Enter Toggle/Open · Esc Close                           ✕ Esc
+   ◷ Recent             Notifications            On                                               n in Browser] (press
+   ⇄ Shared with Me     Left sidebar             On                                               RL, u for Links)
+                        Inline image previews    Off
+                        Rendered MD/HTML preview On                                               B · 2026-11-19T16:35 ·
+                        Image protocol           Kitty
+                        List density             Cozy                                             B · 2026-11-16T10:00 ·
+                        Color theme              Midnight Dark
+                        Download folder          /downloads/sharepoint
+                        Keyboard shortcuts       View help                                        ──────────────────────
+                        Graph URL                https://graph.microsoft.com/v1.0
+                        Config file              C:\Users\user\AppData\Roaming\sharepoint-cl…     w (Rendered · m Raw ·
+                                                                                                   OFF):
+                        Changes are saved automatically to config.toml                             RFC
+
                                                                                   Owner: Platform Architecture Spec:
                                                                                   OpenAPI Contract ↗ Telemetry:
                                                                                   Grafana SLOs ↗ Runbook: https://runb
@@ -37,4 +37,4 @@ expression: rendered
                                                                                   • Streaming chunked uploads (> 4
                                                                                     MiB)
  Alex Chen                                                                        • Per-tenant adaptive rate limiting
- SharePoint · Synced · FTS5 ready          [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [, Prefs] [? Help]
+ SharePoint · Synced · FTS5 ready           / Search   Ctrl+P Palette   Ctrl+F Upload   Ctrl+R Sync   , Prefs   ? Help

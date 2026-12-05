@@ -10,7 +10,7 @@ use ratatui::{
     layout::Rect,
     style::Style,
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
     Frame,
 };
 
@@ -18,7 +18,7 @@ use crate::ui::{
     action::Action,
     app::{AppState, UiState},
     hitmap::{HitMap, HitTarget},
-    overlays::{centered_rect, OverlayOutcome},
+    overlays::{centered_rect, draw_modal_card, OverlayOutcome},
 };
 
 #[derive(Debug, Clone)]
@@ -202,17 +202,12 @@ impl CommandPalette {
         bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
         hitmap.add(rect, HitTarget::OverlayBody);
 
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
-            .title(Line::from(Span::styled(
-                " Command Palette · > cmd  / search · Esc Close ",
-                theme.title(true),
-            )))
-            .border_style(theme.border_style(true));
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
+        let inner = draw_modal_card(
+            frame,
+            rect,
+            "Command Palette · > cmd  / search · Esc Close",
+            ui,
+        );
         crate::ui::overlays::draw_overlay_close_pill(frame, rect, ui, hitmap);
         if inner.height == 0 || inner.width == 0 {
             return;

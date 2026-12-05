@@ -16,13 +16,13 @@ expression: rendered
    ◷ Recent                        /slo-dashboard.png · Jordan Lee                 Web URL    [Open in Browser] (press
    ⇄ Shared with Me         [DAT ] terraform-modules.toml    4.0 KiB  2026-11-14  o, h to reveal URL, u for Links)
                                    /terraform-modules.toml · Alex Chen             Versions (2):
-                           ╭─ Confirm ──────────────────────────────────────────────────────╮.4 KiB · 2026-11-19T16:35 ·
-                           │                                                                │
-                           │ Delete 'api-gateway-rfc.md' from Engineering Docs? This moves  │.7 KiB · 2026-11-16T10:00 ·
-                           │ the file to the SharePoint recycle bin.                        │
-                           │────────────────────────────────────────────────────────────────│
-                           │ [Enter/y] Confirm   [Esc/n] Cancel                             │───────────────────────────
-                           ╰────────────────────────────────────────────────────────────────╯
+                           ▎ Confirm                                                    Esc  .4 KiB · 2026-11-19T16:35 ·
+
+                             Delete 'api-gateway-rfc.md' from Engineering Docs? This moves   .7 KiB · 2026-11-16T10:00 ·
+                             the file to the SharePoint recycle bin.
+                            ────────────────────────────────────────────────────────────────
+                              Enter/y Confirm    Esc/n Cancel                                ───────────────────────────
+
                                                                                    Markdown Preview (Rendered · m Raw ·
                                                                                   u Links · h href OFF):
                                                                                   ▌ API Gateway v2 RFC
@@ -37,4 +37,4 @@ expression: rendered
                                                                                   • Streaming chunked uploads (> 4
                                                                                     MiB)
  Alex Chen                                                                        • Per-tenant adaptive rate limiting
- SharePoint · Synced · FTS5 ready          [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [, Prefs] [? Help]
+ SharePoint · Synced · FTS5 ready           / Search   Ctrl+P Palette   Ctrl+F Upload   Ctrl+R Sync   , Prefs   ? Help

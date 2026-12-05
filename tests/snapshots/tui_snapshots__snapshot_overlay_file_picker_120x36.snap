@@ -8,7 +8,7 @@ expression: rendered
  ▾ SHAREPOINT                      /RFCs · Maya Patel                              Size       8.4 KiB (8640 bytes)
   ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
      ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
-     ▸ Release Ar╭ Upload File · Enter Open/Select · Backspace Up · z Zoxide · Esc Close ──────[✕ Esc]╮9T16:35:00Z
+     ▸ Release Ar╭ Upload File · Enter Open/Select · Backspace Up · z Zoxide · Esc Close ────── ✕ Esc ╮9T16:35:00Z
   ▾ ★ Product Hub│ Dir: /workspace/acme-platform                                                      │ion (edit)
      ▸ Roadmap Sp│ Filter: ▏                                                                          │
  ▾ ONEDRIVE      │ 📁  diagrams                                                                 [DIR]  │:w:/s/eng/api-gat
@@ -37,4 +37,4 @@ expression: rendered
                                                                                   • Streaming chunked uploads (> 4
                                                                                     MiB)
  Alex Chen                                                                        • Per-tenant adaptive rate limiting
- SharePoint · Synced · FTS5 ready          [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [, Prefs] [? Help]
+ SharePoint · Synced · FTS5 ready           / Search   Ctrl+P Palette   Ctrl+F Upload   Ctrl+R Sync   , Prefs   ? Help

@@ -10,26 +10,26 @@ expression: rendered
      ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
      ▸ Release Artifacts    [MD  ] api-gateway-rfc.md        8.4 KiB  2026-11-19   Modified   2026-11-19T16:35:00Z
   ▾ ★ Product Hub                  /api-gateway-rfc.md · Maya Patel                Sharing    Organization (edit)
-     ▸ Roadmap Specs   ╭ Command Palette · > cmd  / search · Esc Close ──────────────────[✕ Esc]╮
- ▾ ONEDRIVE            │> ▏                                                                     │ample/:w:/s/eng/api-gat
-   ● My Files          │                                                                        │
-   ◷ Recent            │ Library: Acme Engineering / Engineering Docs               SharePoint  │en in Browser] (press
-   ⇄ Shared with Me    │ Library: Acme Engineering / Release Artifacts              SharePoint  │URL, u for Links)
-                       │ Library: Product Hub / Roadmap Specs                       SharePoint  │
-                       │ Check for Updates                                                      │iB · 2026-11-19T16:35 ·
-                       │ Command Palette / Omni-Switcher                       Ctrl+P / Ctrl+K  │
-                       │ Copy File path                                               y p       │iB · 2026-11-16T10:00 ·
-                       │ Copy Item ID                                                 y i       │
-                       │ Copy Share / Web URL                                         y l       │
-                       │ Copy path or link                                            y y       │───────────────────────
-                       │ Create & Copy Share Link                                     s         │
-                       │ Cycle Color Theme                                                      │ew (Rendered · m Raw ·
-                       │ Cycle Image Protocol                                                   │f OFF):
-                       │ Cycle Sort Mode (Name / Modified / Size / Type)              S         │2 RFC
-                       │ Delete Selected Item (Shift+Y confirm)                       x / Del   │
-                       │ Download Selected File                                       d         │ Architecture Spec:
-                       │ Extract Links from File                                      u         │t ↗ Telemetry:
-                       ╰────────────────────────────────────────────────────────────────────────╯Runbook: https://runb
+     ▸ Roadmap Specs   ▎ Command Palette · > cmd  / search · Esc Close                    ✕ Esc
+ ▾ ONEDRIVE             > ▏                                                                      ample/:w:/s/eng/api-gat
+   ● My Files
+   ◷ Recent              Library: Acme Engineering / Engineering Docs               SharePoint   en in Browser] (press
+   ⇄ Shared with Me      Library: Acme Engineering / Release Artifacts              SharePoint   URL, u for Links)
+                         Library: Product Hub / Roadmap Specs                       SharePoint
+                         Check for Updates                                                       iB · 2026-11-19T16:35 ·
+                         Command Palette / Omni-Switcher                       Ctrl+P / Ctrl+K
+                         Copy File path                                               y p        iB · 2026-11-16T10:00 ·
+                         Copy Item ID                                                 y i
+                         Copy Share / Web URL                                         y l
+                         Copy path or link                                            y y        ───────────────────────
+                         Create & Copy Share Link                                     s
+                         Cycle Color Theme                                                       ew (Rendered · m Raw ·
+                         Cycle Image Protocol                                                    f OFF):
+                         Cycle Sort Mode (Name / Modified / Size / Type)              S          2 RFC
+                         Delete Selected Item (Shift+Y confirm)                       x / Del
+                         Download Selected File                                       d           Architecture Spec:
+                         Extract Links from File                                      u          t ↗ Telemetry:
+                                                                                                 Runbook: https://runb
                                                                                   ooks.acme.example/gateway-failover
 
                                                                                   ▎ Summary
@@ -37,4 +37,4 @@ expression: rendered
                                                                                   • Streaming chunked uploads (> 4
                                                                                     MiB)
  Alex Chen                                                                        • Per-tenant adaptive rate limiting
- SharePoint · Synced · FTS5 ready          [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [, Prefs] [? Help]
+ SharePoint · Synced · FTS5 ready           / Search   Ctrl+P Palette   Ctrl+F Upload   Ctrl+R Sync   , Prefs   ? Help

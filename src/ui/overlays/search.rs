@@ -4,7 +4,7 @@ use ratatui::{
     layout::Rect,
     style::Style,
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
     Frame,
 };
 
@@ -14,7 +14,7 @@ use crate::{
         action::Action,
         app::{AppState, UiState},
         hitmap::{HitMap, HitTarget},
-        overlays::{centered_rect, OverlayOutcome},
+        overlays::{centered_rect, draw_modal_card, OverlayOutcome},
     },
 };
 
@@ -116,17 +116,12 @@ impl SearchOverlay {
         bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
         hitmap.add(rect, HitTarget::OverlayBody);
 
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
-            .title(Line::from(Span::styled(
-                " Search Files · Tab Remote Graph Search · Enter Jump · Esc Close ",
-                theme.title(true),
-            )))
-            .border_style(theme.border_style(true));
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
+        let inner = draw_modal_card(
+            frame,
+            rect,
+            "Search Files · Tab Remote Graph Search · Enter Jump · Esc Close",
+            ui,
+        );
         crate::ui::overlays::draw_overlay_close_pill(frame, rect, ui, hitmap);
         if inner.width == 0 || inner.height == 0 {
             return;

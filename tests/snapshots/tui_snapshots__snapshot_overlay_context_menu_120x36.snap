@@ -37,4 +37,4 @@ expression: rendered
                                                                                   • Streaming chunked uploads (> 4
                                                                                     MiB)
  Alex Chen                                                                        • Per-tenant adaptive rate limiting
- SharePoint · Synced · FTS5 ready          [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [, Prefs] [? Help]
+ SharePoint · Synced · FTS5 ready           / Search   Ctrl+P Palette   Ctrl+F Upload   Ctrl+R Sync   , Prefs   ? Help

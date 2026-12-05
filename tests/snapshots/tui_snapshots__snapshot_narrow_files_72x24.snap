@@ -2,7 +2,7 @@
 source: tests/tui_snapshots.rs
 expression: rendered
 ---
- [1] Tree   [2] Files   [3] Info
+ 1 Tree   2 Files   3 Info
  SharePoint > Acme Engineering / Engineering D… [Sort: Name] [Cozy] [↻]
  [n] New [Ctrl+F] Up [d] DL [s] Share [r] Ren [x] Del
  [DIR ] RFCs/                                      19 items  2026-11-19
@@ -25,4 +25,4 @@ expression: rendered
 
 
 
- SharePoint · Synced … [Ctrl+F Upload] [Ctrl+R Sync] [, Prefs] [? Help]
+ SharePoint · Synced …  Ctrl+F Upload   Ctrl+R Sync   , Prefs   ? Help

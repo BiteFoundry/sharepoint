@@ -9,7 +9,7 @@ expression: rendered
   ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
      ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
      ▸ Release Artifacts    [MD  ] api-gateway-rfc.md        8.4 KiB  2026-11-19   Modified   2026-11-19T16:35:00Z
-  ▾ ★ Product Hu╭ Links (5) · Enter Open · y Copy · Esc Close ──────────────────────────────────[✕ Esc]╮on (edit)
+  ▾ ★ Product Hu╭ Links (5) · Enter Open · y Copy · Esc Close ────────────────────────────────── ✕ Esc ╮on (edit)
      ▸ Roadmap S│  1. Share Link — https://acme.example/:w:/s/eng/api-gateway-rfc-v2                   │
  ▾ ONEDRIVE     │  2. Open in SharePoint / OneDrive Web — https://acme.example/sites/engineering/Docs/…│w:/s/eng/api-gat
    ● My Files   │  3. OpenAPI Contract — https://api.acme.example/v2/openapi                           │
@@ -37,4 +37,4 @@ expression: rendered
                                                                                   • Streaming chunked uploads (> 4
                                                                                     MiB)
  Alex Chen                                                                        • Per-tenant adaptive rate limiting
- SharePoint · Synced · FTS5 ready          [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [, Prefs] [? Help]
+ SharePoint · Synced · FTS5 ready           / Search   Ctrl+P Palette   Ctrl+F Upload   Ctrl+R Sync   , Prefs   ? Help

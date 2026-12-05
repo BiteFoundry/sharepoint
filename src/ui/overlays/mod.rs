@@ -15,10 +15,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::Style,
     text::{Line, Span},
-    widgets::{
-        Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
-        Wrap,
-    },
+    widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
     Frame,
 };
 use unicode_width::UnicodeWidthStr;
@@ -509,17 +506,12 @@ impl HelpOverlay {
         bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
         hitmap.add(rect, HitTarget::OverlayBody);
 
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
-            .title(Line::from(Span::styled(
-                " Microsoft SharePoint & OneDrive TUI Help · ↑↓/Wheel Scroll · Esc Close ",
-                theme.title(true),
-            )))
-            .border_style(theme.border_style(true));
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
+        let inner = draw_modal_card(
+            frame,
+            rect,
+            "Microsoft SharePoint & OneDrive TUI Help · ↑↓/Wheel Scroll · Esc Close",
+            ui,
+        );
         draw_overlay_close_pill(frame, rect, ui, hitmap);
 
         if inner.width == 0 || inner.height == 0 {
@@ -654,10 +646,22 @@ impl HelpOverlay {
     }
 }
 
-/// Renders a clickable `[✕ Esc]` close pill on the top-right border of a modal when space allows.
+/// Renders a borderless tonal elevated modal card (falling back to rounded/ASCII border
+/// on non-tonal tiers or `--no-nerd-fonts`).
+pub(crate) fn draw_modal_card(frame: &mut Frame, rect: Rect, title: &str, ui: &UiState) -> Rect {
+    let mut fs = bitefoundry_tui_chrome::FrameStyles::from_semantic(&ui.theme.styles);
+    fs.ascii = ui.icons.is_ascii();
+    bitefoundry_tui_chrome::draw_elevated_card(frame.buffer_mut(), rect, title, None, &fs)
+}
+
+/// Renders a clickable close pill on the top-right row of a modal when space allows.
 pub fn draw_overlay_close_pill(frame: &mut Frame, rect: Rect, ui: &UiState, hitmap: &mut HitMap) {
+    let theme = &ui.theme;
+    let tonal = theme.supports_tonal_surfaces() && !ui.icons.is_ascii();
     let close_label = if ui.icons.is_ascii() {
         "[x Esc]"
+    } else if tonal {
+        " ✕ Esc "
     } else {
         "[✕ Esc]"
     };
@@ -667,14 +671,14 @@ pub fn draw_overlay_close_pill(frame: &mut Frame, rect: Rect, ui: &UiState, hitm
     }
     let close_x = rect.right().saturating_sub(close_w + 1);
     let close_rect = Rect::new(close_x, rect.y, close_w, 1);
-    let theme = &ui.theme;
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            close_label,
-            Style::default().fg(theme.fg).bg(theme.bg_elevated),
-        )),
-        close_rect,
-    );
+    let style = if tonal {
+        theme.surface_pill_label_style(false)
+    } else {
+        Style::default()
+            .fg(theme.fg)
+            .bg(theme.elevated_surface_bg())
+    };
+    frame.render_widget(Paragraph::new(Span::styled(close_label, style)), close_rect);
     hitmap.add_line(
         close_x,
         rect.y,

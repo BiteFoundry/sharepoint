@@ -9,32 +9,32 @@ expression: rendered
   ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
      ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
      ▸ Release Artifacts    [MD  ] api-gateway-rfc.md        8.4 KiB  2026-11-19   Modified   2026-11-19T16:35:00Z
-  ▾ ★ Product Hu╭ Search Files · Tab Remote Graph Search · Enter Jump · Esc Close ──────────────[✕ Esc]╮on (edit)
-     ▸ Roadmap S│ / rfc▏                                                                               │
- ▾ ONEDRIVE     │                                                                                      │w:/s/eng/api-gat
-   ● My Files   │ [MD  ] api-gateway-rfc.md  (8.4 KiB · /Engineering Docs/api-gateway-rfc.md)          │
-   ◷ Recent     │ [MD  ] q4-roadmap.md  (4.7 KiB · /OneDrive/q4-roadmap.md)                            │rowser] (press
-   ⇄ Shared with│ [PDF ] security-audit-q4.pdf  (1.8 MiB · /Engineering Docs/Security/security-audit-q…│for Links)
-                │                                                                                      │
-                │                                                                                      │26-11-19T16:35 ·
-                │                                                                                      │
-                │                                                                                      │26-11-16T10:00 ·
-                │                                                                                      │
-                │                                                                                      │
-                │                                                                                      │────────────────
-                │                                                                                      │
-                │                                                                                      │dered · m Raw ·
-                │                                                                                      │
-                │                                                                                      │
-                │                                                                                      │
-                │                                                                                      │ecture Spec:
-                │                                                                                      │emetry:
-                │                                                                                      │: https://runb
-                ╰──────────────────────────────────────────────────────────────────────────────────────╯way-failover
+  ▾ ★ Product Hu▎ Search Files · Tab Remote Graph Search · Enter Jump · Esc Close                ✕ Esc  on (edit)
+     ▸ Roadmap S  / rfc▏
+ ▾ ONEDRIVE                                                                                             w:/s/eng/api-gat
+   ● My Files     [MD  ] api-gateway-rfc.md  (8.4 KiB · /Engineering Docs/api-gateway-rfc.md)
+   ◷ Recent       [MD  ] q4-roadmap.md  (4.7 KiB · /OneDrive/q4-roadmap.md)                             rowser] (press
+   ⇄ Shared with  [PDF ] security-audit-q4.pdf  (1.8 MiB · /Engineering Docs/Security/security-audit-q… for Links)
+
+                                                                                                        26-11-19T16:35 ·
+
+                                                                                                        26-11-16T10:00 ·
+
+
+                                                                                                        ────────────────
+
+                                                                                                        dered · m Raw ·
+
+
+
+                                                                                                        ecture Spec:
+                                                                                                        emetry:
+                                                                                                        : https://runb
+                                                                                                        way-failover
 
                                                                                   ▎ Summary
 
                                                                                   • Streaming chunked uploads (> 4
                                                                                     MiB)
  Alex Chen                                                                        • Per-tenant adaptive rate limiting
- SharePoint · Synced · FTS5 ready          [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [, Prefs] [? Help]
+ SharePoint · Synced · FTS5 ready           / Search   Ctrl+P Palette   Ctrl+F Upload   Ctrl+R Sync   , Prefs   ? Help

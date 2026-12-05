@@ -364,6 +364,21 @@ pub fn draw(frame: &mut Frame, app: &mut AppState, ui: &mut UiState) -> Option<(
         if idx + 1 == overlay_count {
             hitmap.clear();
             hitmap.add(area, HitTarget::OverlayBackdrop);
+            let needs_scrim = !matches!(
+                overlay,
+                super::overlays::Overlay::ContextMenu(_)
+                    | super::overlays::Overlay::ThemePicker(_)
+                    | super::overlays::Overlay::Confirm(_)
+                    | super::overlays::Overlay::HtmlPreview(_)
+                    | super::overlays::Overlay::ImagePreview(_)
+            );
+            if needs_scrim {
+                bitefoundry_tui_chrome::apply_backdrop_scrim(
+                    frame.buffer_mut(),
+                    area,
+                    ui.theme.tokens(),
+                );
+            }
         }
         if let Some(pos) = overlay.draw(frame, area, app, ui, &mut hitmap) {
             cursor_pos = Some(pos);
@@ -409,21 +424,37 @@ fn register_and_draw_divider(
 }
 
 fn draw_compact_bar(frame: &mut Frame, area: Rect, ui: &UiState, hitmap: &mut HitMap) {
-    let pills = [
-        (NarrowPane::Sidebar, " [1] Tree ", ButtonId::NarrowSidebar),
-        (NarrowPane::Files, " [2] Files ", ButtonId::NarrowFiles),
-        (
-            NarrowPane::Inspector,
-            " [3] Info ",
-            ButtonId::NarrowInspector,
-        ),
-    ];
+    let bar_bg = ui.theme.bar_surface_bg();
+    let tonal = ui.theme.supports_tonal_surfaces() && !ui.icons.is_ascii();
+    let bar_style = if ui.theme.no_color {
+        Style::default()
+    } else {
+        Style::default().bg(bar_bg).fg(ui.theme.fg_secondary)
+    };
+    frame.render_widget(Paragraph::new("").style(bar_style), area);
+    let pills = if tonal {
+        [
+            (NarrowPane::Sidebar, " 1 Tree ", ButtonId::NarrowSidebar),
+            (NarrowPane::Files, " 2 Files ", ButtonId::NarrowFiles),
+            (NarrowPane::Inspector, " 3 Info ", ButtonId::NarrowInspector),
+        ]
+    } else {
+        [
+            (NarrowPane::Sidebar, " [1] Tree ", ButtonId::NarrowSidebar),
+            (NarrowPane::Files, " [2] Files ", ButtonId::NarrowFiles),
+            (
+                NarrowPane::Inspector,
+                " [3] Info ",
+                ButtonId::NarrowInspector,
+            ),
+        ]
+    };
     let mut x = area.x;
     for (pane, label, btn) in pills {
         let style = if ui.narrow_pane == pane {
             ui.theme.selection()
         } else {
-            ui.theme.muted_style()
+            bar_style
         };
         let w = label.len() as u16;
         if x + w <= area.right() {
@@ -445,10 +476,12 @@ fn draw_status_bar(
     hitmap: &mut HitMap,
 ) {
     let theme = &ui.theme;
+    let bar_bg = theme.bar_surface_bg();
+    let tonal = theme.supports_tonal_surfaces() && !ui.icons.is_ascii();
     let bg = if theme.no_color {
         Style::default()
     } else {
-        Style::default().bg(theme.bg_header).fg(theme.fg_secondary)
+        Style::default().bg(bar_bg).fg(theme.fg_secondary)
     };
     let spinner = if app.sync_busy || !ui.tasks.is_empty() {
         let ch = ui.icons.spinner_frame(ui.spinner_tick);
@@ -457,16 +490,30 @@ fn draw_status_bar(
         String::new()
     };
 
-    let mut pills: Vec<(&str, ButtonId)> = vec![
-        ("[/ Search]", ButtonId::Search),
-        ("[Ctrl+P Palette]", ButtonId::CommandPalette),
-        ("[Ctrl+F Upload]", ButtonId::UploadFile),
-        ("[Ctrl+R Sync]", ButtonId::Refresh),
-        ("[, Prefs]", ButtonId::Settings),
-        ("[? Help]", ButtonId::Help),
-    ];
+    let mut pills: Vec<(&str, ButtonId)> = if tonal {
+        vec![
+            (" / Search ", ButtonId::Search),
+            (" Ctrl+P Palette ", ButtonId::CommandPalette),
+            (" Ctrl+F Upload ", ButtonId::UploadFile),
+            (" Ctrl+R Sync ", ButtonId::Refresh),
+            (" , Prefs ", ButtonId::Settings),
+            (" ? Help ", ButtonId::Help),
+        ]
+    } else {
+        vec![
+            ("[/ Search]", ButtonId::Search),
+            ("[Ctrl+P Palette]", ButtonId::CommandPalette),
+            ("[Ctrl+F Upload]", ButtonId::UploadFile),
+            ("[Ctrl+R Sync]", ButtonId::Refresh),
+            ("[, Prefs]", ButtonId::Settings),
+            ("[? Help]", ButtonId::Help),
+        ]
+    };
     if ui.zoomed_pane.is_some() {
-        pills.push(("[z] Unzoom", ButtonId::ZoomToggle));
+        pills.push((
+            if tonal { " z Unzoom " } else { "[z] Unzoom" },
+            ButtonId::ZoomToggle,
+        ));
     }
 
     let sep = if ui.icons.is_ascii() { " | " } else { " · " };
@@ -511,8 +558,13 @@ fn draw_status_bar(
         Span::styled(" ".repeat(pad), bg),
     ];
     let mut pill_x = area.x + area.width.saturating_sub(right_w);
+    let pill_style = if tonal {
+        theme.surface_pill_label_style(false)
+    } else {
+        bg
+    };
     for (label, btn, w) in &chosen {
-        spans.push(Span::styled((*label).to_string(), bg));
+        spans.push(Span::styled((*label).to_string(), pill_style));
         hitmap.add_line(pill_x, area.y, *w, HitTarget::Button(*btn));
         pill_x = pill_x.saturating_add(*w);
         spans.push(Span::styled(" ", bg));
@@ -545,10 +597,11 @@ fn draw_toasts(frame: &mut Frame, area: Rect, ui: &UiState) {
         1,
     );
     bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
+    let elev_bg = theme.elevated_surface_bg();
     let style = if theme.no_color {
         Style::default().add_modifier(Modifier::REVERSED)
     } else {
-        Style::default().bg(theme.bg_elevated).fg(color)
+        Style::default().bg(elev_bg).fg(color)
     };
     frame.render_widget(
         Paragraph::new(Span::styled(truncate_width(&text, w as usize), style)),

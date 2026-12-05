@@ -8,33 +8,33 @@ expression: rendered
  ▾ SHAREPOINT                      /RFCs · Maya Patel                              Size       8.4 KiB (8640 bytes)
   ▾ ★ Acme Engineering      [DIR ] Runbooks/                11 items  2026-11-18   MIME       text/markdown
      ▸ Engineering Docs            /Runbooks · Jordan Lee                          Author     Maya Patel
-     ▸ Rel╭ Microsoft SharePoint & OneDrive TUI Help · ↑↓/Wheel Scroll · Esc Close ───────────────────[✕ Esc]╮:00Z
-  ▾ ★ Prod│ Navigation & Go (g)                              Preview & Links                                ▲│it)
-     ▸ Roa│  Tab / Shift+Tab     Switch Sidebar / Files /     J                   Scroll preview down 3     █│
- ▾ ONEDRIV│Inspector                                        lines                                           █│ng/api-gat
-   ● My Fi│  g s                 Go to Sites / Sidebar        K                   Scroll preview up 3 lines █│
-   ◷ Recen│  g f                 Go to Files list             Ctrl+D              Scroll preview half-page  █│] (press
-   ⇄ Share│  g p                 Go to Preview / Inspector  down                                            █│nks)
-          │  g g                 Jump to top                  Ctrl+U              Scroll preview half-page  █│
-          │  G                   Jump to bottom             up                                              █│19T16:35 ·
-          │  Backspace / ←       Parent folder (or back from  v / Alt+v           HD Image / Interactive    █│
-          │inspector)                                       HTML Preview                                    █│16T10:00 ·
-          │  S                   Cycle Sort Mode (Name /      H                   Serve Selected HTML       █│
-          │Modified / Size / Type)                          Locally in Browser                              █│
-          │  L                   Load More Items in This      m                   Toggle Markdown/HTML      █│──────────
-          │Folder                                           Rendered Preview                                █│
-          │                                                   u                   Extract Links from File   ║│· m Raw ·
-          │ File Operations & Yank (y)                        h                   Toggle Inline Link URLs   ║│
-          │  y l                 Copy Share / Web URL       (href)                                          ║│
-          │  y p                 Copy File path               p                   Pin / Unpin current folder║│
-          │  y i                 Copy Item ID               or site                                         ║│ Spec:
-          │  y y                 Copy path or link            /                   Search Files (FTS5 +      ║│:
-          │  d                   Download Selected File     Graph)                                          ║│s://runb
-          │  Ctrl+F              Upload File (File Picker +   . / Right-click     Open Context Menu         ▼│ilover
-          ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+     ▸ Rel▎ Microsoft SharePoint & OneDrive TUI Help · ↑↓/Wheel Scroll · Esc Close                     ✕ Esc  :00Z
+  ▾ ★ Prod  Navigation & Go (g)                              Preview & Links                                ▲ it)
+     ▸ Roa   Tab / Shift+Tab     Switch Sidebar / Files /     J                   Scroll preview down 3     █
+ ▾ ONEDRIV Inspector                                        lines                                           █ ng/api-gat
+   ● My Fi   g s                 Go to Sites / Sidebar        K                   Scroll preview up 3 lines █
+   ◷ Recen   g f                 Go to Files list             Ctrl+D              Scroll preview half-page  █ ] (press
+   ⇄ Share   g p                 Go to Preview / Inspector  down                                            █ nks)
+             g g                 Jump to top                  Ctrl+U              Scroll preview half-page  █
+             G                   Jump to bottom             up                                              █ 19T16:35 ·
+             Backspace / ←       Parent folder (or back from  v / Alt+v           HD Image / Interactive    █
+           inspector)                                       HTML Preview                                    █ 16T10:00 ·
+             S                   Cycle Sort Mode (Name /      H                   Serve Selected HTML       █
+           Modified / Size / Type)                          Locally in Browser                              █
+             L                   Load More Items in This      m                   Toggle Markdown/HTML      █ ──────────
+           Folder                                           Rendered Preview                                █
+                                                              u                   Extract Links from File   ║ · m Raw ·
+            File Operations & Yank (y)                        h                   Toggle Inline Link URLs   ║
+             y l                 Copy Share / Web URL       (href)                                          ║
+             y p                 Copy File path               p                   Pin / Unpin current folder║
+             y i                 Copy Item ID               or site                                         ║  Spec:
+             y y                 Copy path or link            /                   Search Files (FTS5 +      ║ :
+             d                   Download Selected File     Graph)                                          ║ s://runb
+             Ctrl+F              Upload File (File Picker +   . / Right-click     Open Context Menu         ▼ ilover
+
                                                                                   ▎ Summary
 
                                                                                   • Streaming chunked uploads (> 4
                                                                                     MiB)
  Alex Chen                                                                        • Per-tenant adaptive rate limiting
- SharePoint · Synced · FTS5 ready          [/ Search] [Ctrl+P Palette] [Ctrl+F Upload] [Ctrl+R Sync] [, Prefs] [? Help]
+ SharePoint · Synced · FTS5 ready           / Search   Ctrl+P Palette   Ctrl+F Upload   Ctrl+R Sync   , Prefs   ? Help
