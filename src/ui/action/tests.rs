@@ -3611,3 +3611,28 @@ async fn wave_dd_rejects_self_non_folder_cross_drive_and_cancels_on_esc_and_pres
     assert!(ui.drag_selection.has_selection());
     assert!(ui.pending_osc52.is_none());
 }
+
+#[tokio::test]
+async fn mouse_move_redraws_only_when_the_hit_target_changes() {
+    use crate::ui::hitmap::DividerId;
+    use ratatui::layout::{Position, Rect};
+
+    let (_app, mut ui, _rx) = build_action_test_env();
+    ui.hitmap
+        .add(Rect::new(0, 0, 10, 2), super::HitTarget::ListItem(0));
+    ui.hitmap.add(
+        Rect::new(10, 0, 1, 5),
+        super::HitTarget::PaneDivider(DividerId::List),
+    );
+
+    assert!(super::handle_mouse_move(1, 0, &mut ui), "entering a row");
+    assert!(!super::handle_mouse_move(5, 1, &mut ui), "within the row");
+    assert!(super::handle_mouse_move(10, 1, &mut ui), "onto the divider");
+    assert!(
+        !super::handle_mouse_move(10, 4, &mut ui),
+        "along the divider"
+    );
+    assert!(super::handle_mouse_move(20, 4, &mut ui), "off every target");
+    assert!(!super::handle_mouse_move(30, 6, &mut ui), "empty to empty");
+    assert_eq!(ui.hover.pos, Some(Position::new(30, 6)));
+}

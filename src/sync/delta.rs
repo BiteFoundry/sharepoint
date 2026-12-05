@@ -434,6 +434,13 @@ pub(super) async fn resync_drive_after_410_or_overflow(
                     items,
                     truncated,
                 });
+                // Hand back the SQLite page cache the whole-drive rewrite grew.
+                let st = storage.clone();
+                let _ = run_blocking(move || {
+                    st.shrink_memory();
+                    Ok(())
+                })
+                .await;
                 return Ok(());
             }
         }

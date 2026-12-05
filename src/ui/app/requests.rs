@@ -137,6 +137,7 @@ impl AppState {
                         .sorted_visible_items()
                         .into_iter()
                         .filter(|i| i.is_image())
+                        .cloned()
                         .collect();
                     if new_images.is_empty() {
                         ov.items.clear();

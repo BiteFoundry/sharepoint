@@ -84,7 +84,7 @@ fn try_dispatch_previews_and_links(
                     return Ok(dispatch_workspace(Action::OpenHtmlPreview, app, ui));
                 }
             }
-            let items = app.sorted_visible_items();
+            let items: Vec<_> = app.sorted_visible_items().into_iter().cloned().collect();
             let active_id = app.active_item().map(|i| i.id);
             if let Some(overlay) =
                 ImagePreviewOverlay::from_folder_items(&items, active_id.as_deref())

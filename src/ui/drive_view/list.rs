@@ -303,7 +303,7 @@ fn draw_list_rows(
     frame: &mut Frame,
     area: Rect,
     list_start_y: u16,
-    items: &[DriveItem],
+    items: &[&DriveItem],
     ui: &UiState,
     hitmap: &mut HitMap,
 ) {

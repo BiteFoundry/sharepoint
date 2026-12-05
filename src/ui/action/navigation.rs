@@ -440,7 +440,7 @@ pub(super) fn select_list_index(idx: usize, app: &mut AppState, ui: &mut UiState
         return;
     }
     let clamped = idx.min(items.len() - 1);
-    let selected = &items[clamped];
+    let selected = items[clamped].clone();
     let changed = app.active_selected_id.as_deref() != Some(selected.id.as_str());
     ui.list_selected = Some(clamped);
     app.active_selected_id = Some(selected.id.clone());
@@ -448,7 +448,7 @@ pub(super) fn select_list_index(idx: usize, app: &mut AppState, ui: &mut UiState
         ui.inspector_scroll.top();
         ui.drag_selection.clear();
     }
-    app.sync_inspector_preview_for(Some(selected), ui);
+    app.sync_inspector_preview_for(Some(&selected), ui);
     app.ensure_inspector_loaded(ui);
 }
 

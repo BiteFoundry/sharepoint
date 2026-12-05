@@ -346,6 +346,13 @@ async fn handle_bootstrap_or_refresh(ctx: &mut FastLaneCtx, is_startup: bool) {
         busy: false,
         summary,
     });
+    // Hand back the SQLite page cache the full pass grew.
+    let st = ctx.storage.clone();
+    let _ = run_blocking(move || {
+        st.shrink_memory();
+        Ok(())
+    })
+    .await;
 }
 
 async fn handle_focus_gained(ctx: &mut FastLaneCtx) {

@@ -208,21 +208,25 @@ impl AppState {
         LoadMoreOutcome::Requested(self.folder_item_limit)
     }
 
-    pub fn sorted_visible_items(&self) -> Vec<DriveItem> {
-        let mut items = self.current_items.clone();
-        items.sort_by(|a, b| {
-            b.is_folder
-                .cmp(&a.is_folder)
-                .then_with(|| match self.sort_mode {
-                    SortMode::NameAsc => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-                    SortMode::ModifiedDesc => b.last_modified_at.cmp(&a.last_modified_at),
-                    SortMode::SizeDesc => b.size.cmp(&a.size),
-                    SortMode::TypeAsc => a
-                        .type_badge()
-                        .cmp(b.type_badge())
-                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
-                })
-        });
+    /// The active folder's rows in display order (folders first, then `sort_mode`), borrowed
+    /// from `current_items` so a frame sorts references instead of cloning every row.
+    pub fn sorted_visible_items(&self) -> Vec<&DriveItem> {
+        let mut items: Vec<&DriveItem> = self.current_items.iter().collect();
+        match self.sort_mode {
+            SortMode::NameAsc => {
+                items.sort_by_cached_key(|&i| (!i.is_folder, i.name.to_lowercase()));
+            }
+            SortMode::TypeAsc => {
+                items
+                    .sort_by_cached_key(|&i| (!i.is_folder, i.type_badge(), i.name.to_lowercase()));
+            }
+            SortMode::ModifiedDesc => items.sort_by(|a, b| {
+                (b.is_folder, &b.last_modified_at).cmp(&(a.is_folder, &a.last_modified_at))
+            }),
+            SortMode::SizeDesc => {
+                items.sort_by_key(|i| std::cmp::Reverse((i.is_folder, i.size)));
+            }
+        }
         items
     }
 
@@ -235,7 +239,7 @@ impl AppState {
         if let Some(selected) = self.selected_item_ref() {
             return Some(selected.clone());
         }
-        self.sorted_visible_items().into_iter().next()
+        self.sorted_visible_items().into_iter().next().cloned()
     }
 
     pub(crate) fn reconcile_selection_after_items_update(&mut self, ui: &mut UiState) {
@@ -248,27 +252,30 @@ impl AppState {
         } else if let Some(ref selected_id) = self.active_selected_id {
             if let Some(pos) = items.iter().position(|item| item.id == *selected_id) {
                 ui.list_selected = Some(pos);
-                items.get(pos)
+                Some(items[pos].clone())
             } else {
                 let fallback = prev_idx.unwrap_or(0).min(items.len() - 1);
+                let item = items[fallback].clone();
                 ui.list_selected = Some(fallback);
-                self.active_selected_id = Some(items[fallback].id.clone());
+                self.active_selected_id = Some(item.id.clone());
                 ui.inspector_scroll.top();
-                items.get(fallback)
+                Some(item)
             }
         } else {
             let fallback = prev_idx.unwrap_or(0).min(items.len() - 1);
+            let item = items[fallback].clone();
             ui.list_selected = Some(fallback);
-            self.active_selected_id = Some(items[fallback].id.clone());
+            self.active_selected_id = Some(item.id.clone());
             ui.inspector_scroll.top();
-            items.get(fallback)
+            Some(item)
         };
-        self.sync_inspector_preview_for(selected, ui);
+        self.sync_inspector_preview_for(selected.as_ref(), ui);
     }
 
     pub fn navigate_to_active_folder(&mut self, ui: &mut UiState) {
         ui.drag_selection.clear();
         self.current_items.clear();
+        self.item_versions.clear();
         self.active_selected_id = None;
         ui.list_selected = None;
         ui.list_scroll = 0;

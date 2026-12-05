@@ -76,9 +76,12 @@ pub(super) fn handle_toggle_capture(ui: &mut UiState) -> bool {
 }
 
 /// Updates pointer hover coordinates and Theme Picker hover row.
-/// Returns `true` when hover state changed and a redraw is needed.
+/// Returns `true` when the pointer crossed onto another hit target (every hover visual is a
+/// registered target) or another Theme Picker row, so moves within one target skip the redraw.
 pub fn handle_move(column: u16, row: u16, ui: &mut UiState) -> bool {
-    let mut changed = ui.hover.set_coords(column, row);
+    let prev_hit = ui.hover.pos.and_then(|p| ui.hitmap.hit(p.y, p.x));
+    ui.hover.set_coords(column, row);
+    let mut changed = prev_hit != ui.hitmap.hit(row, column);
     if matches!(ui.overlays.last(), Some(Overlay::ThemePicker(_))) {
         let next_hover = ui.theme_picker_layout.row_at(column, row);
         if ui.theme_picker_hover != next_hover {

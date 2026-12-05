@@ -1781,7 +1781,10 @@ async fn post_delete_clamps_selection_clears_last_ghost_overlay_pins_and_version
 
     // Open ImagePreviewOverlay on `img1`, then delete `img1` -> overlay items cleared!
     let ov = crate::ui::overlays::image_preview::ImagePreviewOverlay::from_folder_items(
-        &app.sorted_visible_items(),
+        &app.sorted_visible_items()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>(),
         Some("img1"),
     )
     .unwrap();
@@ -1990,4 +1993,71 @@ async fn folder_created_and_item_uploaded_render_immediately_without_loading_bla
     );
 
     server.abort();
+}
+
+#[tokio::test]
+async fn sorted_visible_items_borrows_rows_in_display_order_without_reordering_storage() {
+    let (mut app, _ui) = make_test_app();
+    let file = |id: &str, name: &str, size: u64, modified: &str| DriveItem {
+        id: id.into(),
+        name: name.into(),
+        size,
+        last_modified_at: Some(modified.into()),
+        ..Default::default()
+    };
+    app.current_items = vec![
+        file("beta", "beta.md", 5, "2026-01-02T00:00:00Z"),
+        file("alpha-upper", "Alpha.txt", 50, "2026-01-01T00:00:00Z"),
+        DriveItem {
+            is_folder: true,
+            ..file("dir", "zeta", 0, "2025-01-01T00:00:00Z")
+        },
+        file("alpha-lower", "alpha.txt", 50, "2026-01-03T00:00:00Z"),
+    ];
+    let storage_order = ["beta", "alpha-upper", "dir", "alpha-lower"];
+    for (mode, expected) in [
+        (
+            SortMode::NameAsc,
+            ["dir", "alpha-upper", "alpha-lower", "beta"],
+        ),
+        (
+            SortMode::ModifiedDesc,
+            ["dir", "alpha-lower", "beta", "alpha-upper"],
+        ),
+        (
+            SortMode::SizeDesc,
+            ["dir", "alpha-upper", "alpha-lower", "beta"],
+        ),
+        (
+            SortMode::TypeAsc,
+            ["dir", "beta", "alpha-upper", "alpha-lower"],
+        ),
+    ] {
+        app.sort_mode = mode;
+        let sorted = app.sorted_visible_items();
+        let ids: Vec<&str> = sorted.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, expected, "{mode:?}");
+        assert!(
+            sorted
+                .iter()
+                .all(|row| app.current_items.iter().any(|c| std::ptr::eq(*row, c))),
+            "rows are borrowed from current_items, not cloned"
+        );
+    }
+    let ids: Vec<&str> = app.current_items.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, storage_order, "storage order is untouched");
+}
+
+#[tokio::test]
+async fn opening_another_folder_drops_cached_version_histories() {
+    let (mut app, mut ui, _ui_rx) = test_app_and_ui_with_base_url(None);
+    app.active_source = ActiveViewSource::Drive {
+        drive_id: "d1".into(),
+        label: "Docs".into(),
+    };
+    app.item_versions
+        .insert("d1:item-a:rev-1".into(), Vec::new());
+    app.folder_stack.push(("sub".into(), "Sub".into()));
+    app.navigate_to_active_folder(&mut ui);
+    assert!(app.item_versions.is_empty());
 }
