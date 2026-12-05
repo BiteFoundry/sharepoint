@@ -125,6 +125,8 @@ impl DaemonBackend<SyncCommand, FocusTarget, CoreEvent> for SharePointDaemonBack
     fn on_client_detached(&self, _client_id: u64, remaining_clients: usize) {
         if remaining_clients == 0 {
             self.sync_ctrl.set_focus(FocusTarget::default());
+            let storage = self.storage.clone();
+            tokio::task::spawn_blocking(move || storage.shrink_memory());
         }
     }
 

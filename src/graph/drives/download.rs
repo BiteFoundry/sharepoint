@@ -85,9 +85,10 @@ impl GraphClient {
         let mut preauth_failure: Option<String> = None;
         if let Some(preauth_url) = download_url.map(str::trim).filter(|s| !s.is_empty()) {
             // Pre-authenticated `@microsoft.graph.downloadUrl`: never attach Bearer auth!
+            let client = self.http_download()?;
             match self
                 .send_download_hop("Failed to fetch pre-authenticated download URL", || {
-                    self.http_download().get(preauth_url)
+                    client.get(preauth_url)
                 })
                 .await
             {
@@ -124,15 +125,12 @@ impl GraphClient {
         let content_url =
             self.resolve_url(&format!("/drives/{enc_drive}/items/{enc_item}/content"));
 
+        let no_redirect = self.http_no_redirect()?;
         let mut token = self.auth().valid_access_token().await?;
         let mut resp = self
             .send_download_hop(
                 &format!("Graph content download failed (GET {content_url})"),
-                || {
-                    self.http_no_redirect()
-                        .get(&content_url)
-                        .bearer_auth(&token)
-                },
+                || no_redirect.get(&content_url).bearer_auth(&token),
             )
             .await?;
 
@@ -143,11 +141,7 @@ impl GraphClient {
             resp = self
                 .send_download_hop(
                     &format!("Graph content download retry failed (GET {content_url})"),
-                    || {
-                        self.http_no_redirect()
-                            .get(&content_url)
-                            .bearer_auth(&token)
-                    },
+                    || no_redirect.get(&content_url).bearer_auth(&token),
                 )
                 .await?;
         }
@@ -170,9 +164,10 @@ impl GraphClient {
                 base.join(&loc)?.to_string()
             };
 
+            let client = self.http_download()?;
             let redirected = self
                 .send_download_hop("Failed to follow content download redirect", || {
-                    self.http_download().get(&redirect_url)
+                    client.get(&redirect_url)
                 })
                 .await?;
             if !redirected.status().is_success() {

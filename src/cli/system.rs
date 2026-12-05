@@ -319,8 +319,7 @@ pub(super) async fn cmd_mcp(
     read_only: bool,
     max_output_chars: usize,
 ) -> Result<()> {
-    let (_, graph, storage) = init_runtime(&config, true).await?;
-    crate::mcp::run(config, graph, storage, read_only, max_output_chars).await
+    crate::mcp::run(config, read_only, max_output_chars).await
 }
 
 pub(super) async fn cmd_update(

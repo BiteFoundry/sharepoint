@@ -49,21 +49,25 @@ const USER_AGENT: &str = concat!("sharepoint-cli/", env!("CARGO_PKG_VERSION"));
 /// The two clients that carry file bodies: `http_download` (follows redirects, used for
 /// pre-authenticated and redirect URLs) and `http_no_redirect` (the Graph `/content` hop).
 /// Neither has a whole-request timeout, which would cut off any transfer longer than it.
-fn build_download_clients(read_timeout: Duration) -> Result<(reqwest::Client, reqwest::Client)> {
-    let http_download = crate::net::apply_tls_roots(reqwest::Client::builder())?
+/// Each is built on its first use and then shared by every clone of the `GraphClient`.
+fn download_client(
+    cell: &OnceLock<reqwest::Client>,
+    read_timeout: Duration,
+    follow_redirects: bool,
+) -> Result<&reqwest::Client> {
+    if let Some(client) = cell.get() {
+        return Ok(client);
+    }
+    let mut builder = crate::net::apply_tls_roots(reqwest::Client::builder())?
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(read_timeout)
-        .tcp_nodelay(true)
-        .build()?;
-    let http_no_redirect = crate::net::apply_tls_roots(reqwest::Client::builder())?
-        .user_agent(USER_AGENT)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(10))
-        .read_timeout(read_timeout)
-        .tcp_nodelay(true)
-        .build()?;
-    Ok((http_download, http_no_redirect))
+        .tcp_nodelay(true);
+    if !follow_redirects {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
+    let client = builder.build()?;
+    Ok(cell.get_or_init(|| client))
 }
 
 type ListColumnsCache = Arc<Mutex<HashMap<(String, String), Vec<ListColumn>>>>;
@@ -73,9 +77,10 @@ pub struct GraphClient {
     auth: AuthManager,
     config: AppConfig,
     http: reqwest::Client,
-    http_no_redirect: reqwest::Client,
-    http_download: reqwest::Client,
+    http_no_redirect: Arc<OnceLock<reqwest::Client>>,
+    http_download: Arc<OnceLock<reqwest::Client>>,
     download_header_timeout: Duration,
+    download_read_timeout: Duration,
     my_user_id: Option<String>,
     cached_my_user_id: Arc<OnceLock<String>>,
     resolve_user_mutex: Arc<tokio::sync::Mutex<()>>,
@@ -95,14 +100,14 @@ impl GraphClient {
             .pool_idle_timeout(Duration::from_secs(90))
             .tcp_keepalive(Duration::from_secs(30))
             .build()?;
-        let (http_download, http_no_redirect) = build_download_clients(DOWNLOAD_READ_TIMEOUT)?;
         Ok(Self {
             auth,
             config,
             http,
-            http_no_redirect,
-            http_download,
+            http_no_redirect: Arc::default(),
+            http_download: Arc::default(),
             download_header_timeout: DOWNLOAD_HEADER_TIMEOUT,
+            download_read_timeout: DOWNLOAD_READ_TIMEOUT,
             my_user_id: None,
             cached_my_user_id: Arc::new(OnceLock::new()),
             resolve_user_mutex: Arc::new(tokio::sync::Mutex::new(())),
@@ -195,13 +200,13 @@ impl GraphClient {
         &self.http
     }
 
-    pub(crate) fn http_no_redirect(&self) -> &reqwest::Client {
-        &self.http_no_redirect
+    pub(crate) fn http_no_redirect(&self) -> Result<&reqwest::Client> {
+        download_client(&self.http_no_redirect, self.download_read_timeout, false)
     }
 
     /// Client for file bodies fetched from pre-authenticated or redirect URLs.
-    pub(crate) fn http_download(&self) -> &reqwest::Client {
-        &self.http_download
+    pub(crate) fn http_download(&self) -> Result<&reqwest::Client> {
+        download_client(&self.http_download, self.download_read_timeout, true)
     }
 
     pub(crate) fn download_header_timeout(&self) -> Duration {
@@ -212,10 +217,10 @@ impl GraphClient {
     /// longest silence in a body). For tests, which cannot wait for the 60 s defaults.
     #[doc(hidden)]
     pub fn with_download_timeouts(mut self, header: Duration, read: Duration) -> Result<Self> {
-        let (http_download, http_no_redirect) = build_download_clients(read)?;
-        self.http_download = http_download;
-        self.http_no_redirect = http_no_redirect;
+        self.http_download = Arc::default();
+        self.http_no_redirect = Arc::default();
         self.download_header_timeout = header;
+        self.download_read_timeout = read;
         Ok(self)
     }
 }

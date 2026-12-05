@@ -415,7 +415,9 @@ pub async fn run_tui(
             let now = Instant::now();
             next_spinner_at = has_active_spinner(&app, &ui)
                 .then(|| next_spinner_at.unwrap_or(now + SPINNER_TICK_INTERVAL));
-            let render_dl = st.dirty.then(|| pacer.next_render_deadline(now)).flatten();
+            let render_dl = st
+                .dirty
+                .then(|| pacer.next_render_deadline(now).unwrap_or(now));
             let wake_deadline = next_ui_deadline(&app, &ui, render_dl, next_spinner_at, now);
 
             tokio::select! {
