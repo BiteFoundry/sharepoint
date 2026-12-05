@@ -81,11 +81,12 @@ fn render_snapshot(app: &mut AppState, ui: &mut UiState, width: u16, height: u16
     buffer_to_snapshot_string(terminal.backend().buffer())
 }
 
-/// Scrubs the host-dependent `Config file` row inside the Settings modal while
-/// preserving exact display column alignment for the modal's right border.
+/// Scrubs the host-dependent `Config file` row inside the borderless Settings modal while
+/// preserving exact display column alignment for any background pane to the right.
 fn scrub_settings_config_file_row(snapshot: &str) -> String {
-    const LABEL_PREFIX: &str = "│ Config file              ";
+    const LABEL_PREFIX: &str = " Config file              ";
     const REPLACEMENT_PATH: &str = "/config/sharepoint-cli/config.toml";
+    const VALUE_SLOT_WIDTH: usize = 49;
 
     snapshot
         .lines()
@@ -95,23 +96,28 @@ fn scrub_settings_config_file_row(snapshot: &str) -> String {
             };
             let value_start = start + LABEL_PREFIX.len();
             let rest = &line[value_start..];
-            let Some(border_offset) = rest.find('│') else {
-                return line.to_string();
-            };
-            let orig_value_slice = &rest[..border_offset];
-            let orig_width = UnicodeWidthStr::width(orig_value_slice);
+            let mut consumed = 0usize;
+            let mut suffix_byte = rest.len();
+            for (byte_idx, ch) in rest.char_indices() {
+                if consumed >= VALUE_SLOT_WIDTH {
+                    suffix_byte = byte_idx;
+                    break;
+                }
+                consumed += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+            }
+            let suffix = &rest[suffix_byte..];
             let repl_width = UnicodeWidthStr::width(REPLACEMENT_PATH);
-            let scrubbed_value = if repl_width <= orig_width {
-                format!("{REPLACEMENT_PATH}{}", " ".repeat(orig_width - repl_width))
+            let scrubbed_value = if repl_width <= VALUE_SLOT_WIDTH {
+                format!(
+                    "{REPLACEMENT_PATH}{}",
+                    " ".repeat(VALUE_SLOT_WIDTH - repl_width)
+                )
             } else {
-                ui::truncate_width(REPLACEMENT_PATH, orig_width)
+                ui::truncate_width(REPLACEMENT_PATH, VALUE_SLOT_WIDTH)
             };
-            format!(
-                "{}{}{}",
-                &line[..value_start],
-                scrubbed_value,
-                &rest[border_offset..]
-            )
+            format!("{}{}{}", &line[..value_start], scrubbed_value, suffix)
+                .trim_end_matches(' ')
+                .to_string()
         })
         .collect::<Vec<_>>()
         .join("\n")

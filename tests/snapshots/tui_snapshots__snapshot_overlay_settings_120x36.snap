@@ -23,7 +23,7 @@ expression: rendered
                         Download folder          /downloads/sharepoint
                         Keyboard shortcuts       View help                                        ──────────────────────
                         Graph URL                https://graph.microsoft.com/v1.0
-                        Config file              C:\Users\user\AppData\Roaming\sharepoint-cl…     w (Rendered · m Raw ·
+                        Config file              /config/sharepoint-cli/config.toml               w (Rendered · m Raw ·
                                                                                                    OFF):
                         Changes are saved automatically to config.toml                             RFC
 
