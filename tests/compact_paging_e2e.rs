@@ -1121,10 +1121,14 @@ async fn ls_reports_returned_has_more_and_source() {
     assert_eq!(sc["source"], "remote");
     assert!(sc.get("path").is_none());
 
+    // 100 rows can exceed the MCP output budget: the kit then counts the rows it kept in
+    // `returned` and the rest in `truncated.omitted_items`, and keeps the server's has_more.
     let mcp_dx = client.mcp_call("list_files", json!({"drive": "dx"})).await;
-    assert_eq!(mcp_dx["structuredContent"]["returned"], 100);
-    assert_eq!(mcp_dx["structuredContent"]["has_more"], false);
-    assert_eq!(mcp_dx["structuredContent"]["source"], "remote");
+    let sc = &mcp_dx["structuredContent"];
+    let omitted = sc["truncated"]["omitted_items"].as_u64().unwrap_or(0);
+    assert_eq!(sc["returned"].as_u64().unwrap() + omitted, 100);
+    assert_eq!(sc["has_more"], false);
+    assert_eq!(sc["source"], "remote");
 
     // Text mode emits stderr notice when more items exist.
     let text_ls = client.cli(&["ls", "--drive", "d1"]).await;

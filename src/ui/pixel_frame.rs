@@ -7,11 +7,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use bitefoundry_media::pixel_layer::{
-    parse_pixel_key, reconcile_and_emit_pixels, PixelLayerTracker,
+    mark_always_update_rects, parse_pixel_key, reconcile_and_emit_pixels, PixelLayerTracker,
 };
-use bitefoundry_tui_chrome::{
-    is_safe_terminal_area, mark_always_update_rects, SafeCursorBackend, SyncGuard,
-};
+use bitefoundry_tui_chrome::{is_safe_terminal_area, SafeCursorBackend, SyncGuard};
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::layout::{Position, Rect};
 use ratatui::Terminal;
@@ -353,5 +351,27 @@ mod tests {
             ),
             Err(None)
         );
+    }
+
+    #[test]
+    fn erase_repaint_covers_the_sixel_erase_extent() {
+        use ratatui::buffer::{Buffer, CellDiffOption};
+        let mut buf = Buffer::empty(Rect::new(0, 0, 10, 6));
+        buf[(6, 2)].set_diff_option(CellDiffOption::Skip);
+        mark_always_update_rects(&mut buf, &[Rect::new(3, 1, 3, 2)]);
+        // The terminal erase blanks +2 columns right and +2 rows below the graphic; the repaint
+        // also takes one column left for a wide glyph and keeps the existing `Skip` cell.
+        for y in 0..6 {
+            for x in 0..10 {
+                let expected = if (x, y) == (6, 2) {
+                    CellDiffOption::Skip
+                } else if (2..8).contains(&x) && (1..5).contains(&y) {
+                    CellDiffOption::AlwaysUpdate
+                } else {
+                    CellDiffOption::None
+                };
+                assert_eq!(buf[(x, y)].diff_option, expected, "cell ({x}, {y})");
+            }
+        }
     }
 }

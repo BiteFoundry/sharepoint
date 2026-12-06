@@ -500,6 +500,9 @@ async fn http_mcp_needs_the_key_and_is_read_only_by_default() {
     let inline = json!({ "drive": "me", "file_name": "new.txt", "content_text": "hi" });
     let refused = mcp_call(&h, "upload_file", inline).await;
     assert_eq!(refused["isError"], true, "{refused}");
+    let reason = refused["content"][0]["text"].as_str().unwrap();
+    assert!(reason.contains("read-only"), "{reason}");
+    assert!(reason.contains("--mcp-allow-write"), "{reason}");
     assert!(
         h.recorded.lock().await.is_empty(),
         "a refused write must not reach Graph"

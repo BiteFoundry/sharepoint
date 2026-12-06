@@ -1,11 +1,14 @@
 //! Drive file mutation actions: download, upload, folder creation, rename, delete, share link.
 
-use crate::graph::drives::ConflictBehavior;
+use std::path::{Path, PathBuf};
+
+use crate::graph::drives::{is_precondition_failed_error, ConflictBehavior, UploadOptions};
 use crate::models::{format_human_size, DriveItem};
 use crate::ops::{
     record_download_baseline, refresh_download_baseline_after_upload, rename_or_move_item_cached,
     resolve_upload_options_for_local_file, DEFAULT_TEXT_PREVIEW_MAX_BYTES,
 };
+use crate::storage::Storage;
 
 use super::super::app::{AppState, LocalUploadPreview, UiMsg, UiState};
 use super::super::overlays::quick_input::QuickInputOverlay;
@@ -36,7 +39,7 @@ pub(super) fn try_dispatch(
         Action::OpenFilePicker => ui.push_overlay(Overlay::file_picker()),
         Action::UploadLocalFile(local_path) => handle_upload_local_file(local_path, app, ui),
         Action::ExecuteUploadLocalFile(local_path) => {
-            handle_execute_upload_local_file(local_path, Some(ConflictBehavior::Replace), app, ui);
+            handle_execute_upload_local_file(local_path, true, app, ui);
         }
         Action::UploadClipboardImage => {
             ui.toast("Reading clipboard image...", ToastKind::Info);
@@ -137,12 +140,32 @@ fn handle_upload_local_file(local_path: std::path::PathBuf, app: &mut AppState, 
         ));
         return;
     }
-    handle_execute_upload_local_file(local_path, None, app, ui);
+    handle_execute_upload_local_file(local_path, false, app, ui);
+}
+
+/// Shift+Y confirmed overwrites replace. Otherwise a download baseline's ETag guards the save
+/// and, without one, `Fail` makes Graph answer 409 for a same-named file the list did not show
+/// (truncated or still loading) instead of silently replacing it.
+fn tui_upload_options(
+    storage: &Storage,
+    drive_id: &str,
+    parent_id: Option<&str>,
+    local_path: &Path,
+    overwrite_confirmed: bool,
+) -> UploadOptions {
+    let confirmed = overwrite_confirmed.then_some(ConflictBehavior::Replace);
+    let mut opts = resolve_upload_options_for_local_file(
+        storage, drive_id, parent_id, None, None, local_path, None, confirmed,
+    );
+    if opts.conflict_behavior.is_none() && !opts.is_conditional() {
+        opts.conflict_behavior = Some(ConflictBehavior::Fail);
+    }
+    opts
 }
 
 fn handle_execute_upload_local_file(
-    local_path: std::path::PathBuf,
-    explicit_conflict: Option<ConflictBehavior>,
+    local_path: PathBuf,
+    overwrite_confirmed: bool,
     app: &AppState,
     ui: &mut UiState,
 ) {
@@ -164,15 +187,12 @@ fn handle_execute_upload_local_file(
         .to_string();
     ui.toast(format!("Uploading {fname}..."), ToastKind::Info);
     tokio::spawn(async move {
-        let opts = resolve_upload_options_for_local_file(
+        let opts = tui_upload_options(
             &storage,
             &drive_id,
             parent_id.as_deref(),
-            None,
-            None,
             &local_path,
-            None,
-            explicit_conflict,
+            overwrite_confirmed,
         );
         match graph
             .upload_local_file_with_options(
@@ -213,6 +233,17 @@ fn handle_execute_upload_local_file(
                     item,
                     parent_id,
                     local_preview,
+                });
+            }
+            Err(err)
+                if opts.conflict_behavior == Some(ConflictBehavior::Fail)
+                    && is_precondition_failed_error(&err) =>
+            {
+                let _ = tx.send(UiMsg::UploadNameConflict {
+                    drive_id,
+                    parent_id,
+                    local_path,
+                    name: fname,
                 });
             }
             Err(err) => {

@@ -13,7 +13,7 @@ use super::super::overlays::links::LinkExtractorOverlay;
 use super::super::overlays::search::SearchOverlay;
 use super::super::overlays::{Overlay, OverlayKind};
 use super::super::toast::ToastKind;
-use super::{dispatch_workspace, mutations, Action};
+use super::{dispatch_workspace, mutations, navigation, Action};
 
 pub(super) fn try_dispatch(
     action: Action,
@@ -314,7 +314,7 @@ fn try_dispatch_search(
                 app.active_selected_id = Some(item.id.clone());
                 ui.list_selected = Some(0);
                 ui.inspector_scroll.top();
-                ui.focus = Focus::Inspector;
+                navigation::set_focus(ui, Focus::Inspector);
                 app.sync_inspector_preview_for(Some(&item), ui);
                 app.ensure_inspector_loaded(ui);
             }
@@ -365,7 +365,7 @@ fn try_dispatch_overlay_lifecycle(
                 } else if ui.zoomed_pane.is_some() {
                     ui.zoomed_pane = None;
                 } else if ui.focus == Focus::Inspector {
-                    ui.focus = Focus::List;
+                    navigation::set_focus(ui, Focus::List);
                 }
             }
         }

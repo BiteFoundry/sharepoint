@@ -123,7 +123,6 @@ impl AuthManager {
 
         // 4. Interactive Browser Flow (Authorization Code + PKCE)
         eprintln!("\n[Microsoft SharePoint / OneDrive Login - Browser Auth (PKCE)]");
-        eprintln!("Opening browser for Microsoft Entra ID authentication...");
         let m365_tok = self.m365.login_pkce_loopback(&m365_opts).await?;
         self.store_tokens(m365_to_stored_tokens(m365_tok, "pkce", None))
             .await

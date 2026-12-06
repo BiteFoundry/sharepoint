@@ -630,6 +630,98 @@ async fn narrow_keys_switch_rendered_panes_and_open_preferences() {
 }
 
 #[tokio::test]
+async fn narrow_focus_jumps_show_the_focused_pane() {
+    use super::{Focus, NarrowPane};
+    use crate::ui::event::resolve_key_with_leader;
+    use ratatui::{
+        backend::TestBackend,
+        crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+        Terminal,
+    };
+
+    fn assert_shows(
+        term: &mut Terminal<TestBackend>,
+        app: &mut super::AppState,
+        ui: &mut super::UiState,
+        pane: NarrowPane,
+        focus: Focus,
+    ) {
+        term.draw(|frame| {
+            crate::ui::draw(frame, app, ui);
+        })
+        .unwrap();
+        assert_eq!((ui.narrow_pane, ui.focus), (pane, focus));
+        assert_eq!(ui.nav_area.width > 0, pane == NarrowPane::Sidebar);
+        assert_eq!(ui.list_area.width > 0, pane == NarrowPane::Files);
+        assert_eq!(
+            ui.inspector_scroll.area.width > 0,
+            pane == NarrowPane::Inspector
+        );
+    }
+
+    let _env_lock = crate::config::TEST_ENV_LOCK.lock().await;
+    let config_dir = tempfile::tempdir().unwrap();
+    let path = config_dir.path().to_string_lossy();
+    let _env = crate::config::EnvVarGuard::set(&[("SHAREPOINT_CONFIG_DIR", Some(path.as_ref()))]);
+    let (mut app, mut ui, _rx) = build_action_test_env();
+    ui.show_nav_rail = true;
+    app.pins = vec![crate::models::PinnedTarget {
+        key: "folder:drv-me:proj".into(),
+        kind: "folder".into(),
+        drive_id: Some("drv-me".into()),
+        item_id: Some("proj".into()),
+        site_id: None,
+        label: "Projects".into(),
+    }];
+    app.search_results = vec![crate::models::DriveItem {
+        id: "hit-1".into(),
+        drive_id: "d1".into(),
+        name: "found.md".into(),
+        ..Default::default()
+    }];
+    let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+
+    // Enter on a nav row (My Files), then on a pinned folder: both open the Files pane.
+    for is_row in [
+        (|r: &super::NavRow| matches!(r, super::NavRow::OneDriveMyFiles))
+            as fn(&super::NavRow) -> bool,
+        |r| matches!(r, super::NavRow::PinnedItem { .. }),
+    ] {
+        super::dispatch(
+            super::Action::SelectNarrowPane(NarrowPane::Sidebar),
+            &mut app,
+            &mut ui,
+        );
+        ui.nav_selected = super::build_nav_rows(&app, &ui)
+            .iter()
+            .position(is_row)
+            .unwrap();
+        let enter = resolve_key_with_leader(key(KeyCode::Enter), &mut ui).unwrap();
+        super::dispatch(enter, &mut app, &mut ui);
+        assert_shows(&mut term, &mut app, &mut ui, NarrowPane::Files, Focus::List);
+    }
+
+    // A search hit opens in the Inspector, and Esc from there returns to Files.
+    super::dispatch(
+        super::Action::SelectNarrowPane(NarrowPane::Sidebar),
+        &mut app,
+        &mut ui,
+    );
+    super::dispatch(super::Action::JumpToSearchHit(0), &mut app, &mut ui);
+    assert_shows(
+        &mut term,
+        &mut app,
+        &mut ui,
+        NarrowPane::Inspector,
+        Focus::Inspector,
+    );
+    let esc = resolve_key_with_leader(key(KeyCode::Esc), &mut ui).unwrap();
+    super::dispatch(esc, &mut app, &mut ui);
+    assert_shows(&mut term, &mut app, &mut ui, NarrowPane::Files, Focus::List);
+}
+
+#[tokio::test]
 async fn toggle_pin_current_handles_subfolders_and_remote_effective_drive_id() {
     let (mut app, mut ui, _rx) = build_action_test_env();
     app.active_source = super::ActiveViewSource::Drive {
@@ -2816,6 +2908,145 @@ async fn wave_s2_destructive_delete_and_overwrite_confirms_require_shift_y() {
     )
     .unwrap();
     assert!(super::dispatch(enter, &mut app, &mut ui));
+}
+
+#[tokio::test]
+async fn unconfirmed_upload_of_an_unlisted_name_fails_then_offers_overwrite() {
+    use axum::{
+        extract::State,
+        http::{HeaderMap, Method, StatusCode, Uri},
+        Json,
+    };
+    use bitefoundry_tui_chrome::ConfirmFriction;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use serde_json::{json, Value};
+    use std::sync::{Arc, Mutex};
+
+    type Seen = Arc<Mutex<Vec<(Method, String, String)>>>;
+    async fn graph(
+        State(seen): State<Seen>,
+        method: Method,
+        uri: Uri,
+        _headers: HeaderMap,
+        body: String,
+    ) -> (StatusCode, Json<Value>) {
+        let path = uri.path().to_string();
+        seen.lock()
+            .unwrap()
+            .push((method.clone(), path.clone(), body));
+        let err = |code: &str| Json(json!({ "error": { "code": code, "message": code } }));
+        match (method.as_str(), path.as_str()) {
+            ("POST", "/drives/d1/root:/budget.xlsx:/createUploadSession") => {
+                (StatusCode::CONFLICT, err("nameAlreadyExists"))
+            }
+            ("PUT", "/drives/d1/root:/budget.xlsx:/content") => (
+                StatusCode::OK,
+                Json(json!({ "id": "f1", "name": "budget.xlsx" })),
+            ),
+            ("GET", "/drives/d1/items/f1") => (
+                StatusCode::OK,
+                Json(json!({ "id": "f1", "name": "budget.xlsx", "eTag": "remote-etag" })),
+            ),
+            _ => (StatusCode::NOT_FOUND, err("itemNotFound")),
+        }
+    }
+
+    let seen = Seen::default();
+    let router = axum::Router::new().fallback(graph).with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (mut app, mut ui, mut rx, _) = build_nav_test_env(Some(&base));
+    app.active_source = super::ActiveViewSource::Drive {
+        drive_id: "d1".into(),
+        label: "Docs".into(),
+    };
+    // Only the first page of a long folder is loaded, and budget.xlsx is not on it.
+    app.current_items = vec![crate::models::DriveItem {
+        id: "a1".into(),
+        drive_id: "d1".into(),
+        name: "agenda.docx".into(),
+        ..Default::default()
+    }];
+    app.current_items_truncated = true;
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("budget.xlsx");
+    std::fs::write(&local, b"new data").unwrap();
+    let wait = std::time::Duration::from_secs(5);
+
+    // 1. No confirm and no download baseline: Graph is asked to fail on an existing name.
+    super::dispatch(
+        super::Action::UploadLocalFile(local.clone()),
+        &mut app,
+        &mut ui,
+    );
+    assert!(ui.overlays.is_empty());
+    let conflict = tokio::time::timeout(wait, rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(conflict, super::UiMsg::UploadNameConflict { .. }));
+    {
+        let seen = seen.lock().unwrap();
+        let session = seen
+            .iter()
+            .find(|(m, p, _)| m == Method::POST && p.ends_with("/createUploadSession"))
+            .expect("upload session request");
+        let body: Value = serde_json::from_str(&session.2).unwrap();
+        assert_eq!(body["item"]["@microsoft.graph.conflictBehavior"], "fail");
+        assert!(seen.iter().all(|(m, ..)| m != Method::PUT), "{seen:?}");
+    }
+
+    // 2. The 409 brings up the overwrite confirm; Shift+Y replaces.
+    app.apply_ui_msg(conflict, &mut ui);
+    match ui.overlays.last() {
+        Some(super::Overlay::Confirm(dlg)) => {
+            assert_eq!(dlg.spec.friction, ConfirmFriction::DestructiveUppercaseY);
+            assert_eq!(dlg.spec.title, "Overwrite Remote File");
+        }
+        other => panic!("expected overwrite confirm overlay, got {other:?}"),
+    }
+    let shift_y = crate::ui::event::resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('Y'), KeyModifiers::SHIFT),
+        &mut ui,
+    )
+    .unwrap();
+    super::dispatch(shift_y, &mut app, &mut ui);
+    match tokio::time::timeout(wait, rx.recv()).await.unwrap() {
+        Some(super::UiMsg::ItemUploaded { .. }) => {}
+        Some(super::UiMsg::TaskError { error, .. }) => {
+            panic!("confirmed overwrite failed: {error}")
+        }
+        _ => panic!("expected an upload result"),
+    }
+    assert!(seen
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(m, p, _)| m == Method::PUT && p == "/drives/d1/root:/budget.xlsx:/content"));
+
+    // 3. A download baseline still comes first: its ETag guards the save, no Fail/Replace.
+    app.storage
+        .upsert_download_baseline(&crate::models::DownloadBaseline {
+            local_path: crate::storage::drives::normalize_local_baseline_path(&local),
+            drive_id: "d1".into(),
+            item_id: "f1".into(),
+            remote_name: "budget.xlsx".into(),
+            e_tag: Some("local-etag".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    seen.lock().unwrap().clear();
+    super::dispatch(super::Action::UploadLocalFile(local), &mut app, &mut ui);
+    match tokio::time::timeout(wait, rx.recv()).await.unwrap() {
+        Some(super::UiMsg::TaskError { error, .. }) => {
+            assert!(error.contains("local-etag"), "{error}")
+        }
+        _ => panic!("a stale ETag must stop the save"),
+    }
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().all(|(m, ..)| m == Method::GET), "{seen:?}");
+    server.abort();
 }
 
 #[tokio::test]

@@ -167,14 +167,20 @@ fn try_dispatch_focus_and_layout(
         other => return Err(other),
     }
     if matches!(action, Action::NextFocus | Action::PrevFocus) {
-        ui.narrow_pane = match ui.focus {
-            Focus::Nav => NarrowPane::Sidebar,
-            Focus::List | Focus::Overlay => NarrowPane::Files,
-            Focus::Inspector => NarrowPane::Inspector,
-        };
+        set_focus(ui, ui.focus);
         ui.zoomed_pane = None;
     }
     Ok(false)
+}
+
+/// Moves keyboard focus and shows its pane in the narrow (< 80 columns) single-pane layout.
+pub(super) fn set_focus(ui: &mut UiState, focus: Focus) {
+    ui.focus = focus;
+    ui.narrow_pane = match focus {
+        Focus::Nav => NarrowPane::Sidebar,
+        Focus::List | Focus::Overlay => NarrowPane::Files,
+        Focus::Inspector => NarrowPane::Inspector,
+    };
 }
 
 fn try_dispatch_movement(
@@ -350,7 +356,7 @@ fn switch_top_source(source: ActiveViewSource, app: &mut AppState, ui: &mut UiSt
     app.active_source = source;
     app.origin_source = None;
     app.folder_stack.clear();
-    ui.focus = Focus::List;
+    set_focus(ui, Focus::List);
     app.navigate_to_active_folder(ui);
 }
 
@@ -677,7 +683,7 @@ pub(super) fn activate_nav_row(row_idx: usize, app: &mut AppState, ui: &mut UiSt
                 if let Some(iid) = item_id {
                     app.folder_stack.push((iid, label));
                 }
-                ui.focus = Focus::List;
+                set_focus(ui, Focus::List);
                 app.navigate_to_active_folder(ui);
             }
         }

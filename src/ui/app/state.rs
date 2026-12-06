@@ -259,6 +259,13 @@ pub enum UiMsg {
         label: String,
         error: String,
     },
+    /// An unconfirmed upload met a same-named remote file the list did not show.
+    UploadNameConflict {
+        drive_id: String,
+        parent_id: Option<String>,
+        local_path: std::path::PathBuf,
+        name: String,
+    },
     Toast {
         message: String,
         kind: ToastKind,

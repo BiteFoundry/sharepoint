@@ -9,6 +9,7 @@ use crate::models::{
     DriveInfo, DriveItem, PinnedTarget, SharePointSite, VirtualListKind, VirtualListStatus,
 };
 
+use super::super::action::Action;
 use super::super::notification;
 use super::super::overlays::html_preview::HtmlPreviewOverlay;
 use super::super::overlays::Overlay;
@@ -176,6 +177,31 @@ impl AppState {
                     self.ensure_inspector_loaded(ui);
                 }
                 ui.toast(format!("{label} failed: {error}"), ToastKind::Error);
+            }
+            UiMsg::UploadNameConflict {
+                drive_id,
+                parent_id,
+                local_path,
+                name,
+            } => {
+                // The confirm uploads into the current folder, so offer it only while still there.
+                if self.active_drive_id() == Some(drive_id) && self.active_parent_id() == parent_id
+                {
+                    ui.push_overlay(Overlay::confirm_destructive(
+                        "Overwrite Remote File",
+                        format!("'{name}' already exists here. Overwrite it?"),
+                        vec![
+                            ("File".to_string(), name),
+                            ("Action".to_string(), "Overwrite remote file".to_string()),
+                        ],
+                        Some(Action::ExecuteUploadLocalFile(local_path)),
+                    ));
+                } else {
+                    ui.toast(
+                        format!("Upload skipped: '{name}' already exists in its folder"),
+                        ToastKind::Warning,
+                    );
+                }
             }
             UiMsg::Toast { message, kind } => {
                 ui.toast(message, kind);
