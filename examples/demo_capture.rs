@@ -49,8 +49,22 @@ use sharepoint_cli::{
 };
 use tokio::sync::{mpsc, watch};
 
-const WIDTH: u16 = 120;
-const HEIGHT: u16 = 34;
+const DEFAULT_WIDTH: u16 = 120;
+const DEFAULT_HEIGHT: u16 = 34;
+
+fn demo_cols() -> u16 {
+    std::env::var("DEMO_COLS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_WIDTH)
+}
+
+fn demo_rows() -> u16 {
+    std::env::var("DEMO_ROWS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_HEIGHT)
+}
 
 fn env_path(var: &str) -> Option<PathBuf> {
     std::env::var_os(var)
@@ -547,7 +561,10 @@ fn sharepoint_eng_docs_items() -> Vec<DriveItem> {
 }
 
 fn build_demo_state() -> Result<(AppState, UiState)> {
-    std::env::set_var("SHAREPOINT_CONFIG_DIR", r"~\.config\sharepoint-cli");
+    std::env::set_var(
+        "SHAREPOINT_CONFIG_DIR",
+        PathBuf::from(".config").join("sharepoint-cli"),
+    );
 
     let light_mode = is_light_mode();
     let base_theme_id = if light_mode {
@@ -829,7 +846,9 @@ fn build_demo_file_picker() -> FilePickerOverlay {
 
 fn main() -> Result<()> {
     let (mut app, mut ui) = build_demo_state()?;
-    let backend = TestBackend::new(WIDTH, HEIGHT);
+    let cols = demo_cols();
+    let rows = demo_rows();
+    let backend = TestBackend::new(cols, rows);
     let mut terminal = Terminal::new(backend)?;
 
     let mut frames = Vec::new();
@@ -1000,7 +1019,7 @@ fn main() -> Result<()> {
         &mut app,
         &mut ui,
         1800,
-        "Live Settings · 14 built-in themes, custom .toml themes, density & images",
+        "Live Settings · 16 built-in themes, custom .toml themes, density & images",
         "Ctrl+,",
     )?);
     ui.overlays.clear();
@@ -1053,7 +1072,7 @@ fn main() -> Result<()> {
             &mut app,
             &mut ui,
             1000,
-            &format!("Live-Preview Theme Picker (Ctrl+T) · {label} (14 built-in + custom .toml)"),
+            &format!("Live-Preview Theme Picker (Ctrl+T) · {label} (16 built-in + custom .toml)"),
             badge,
         )?);
         ui.overlays.clear();
@@ -1063,8 +1082,8 @@ fn main() -> Result<()> {
         "title": "sharepoint / bitefoundry-onedrive — Acme Engineering · Microsoft 365 Files TUI",
         "badge": format!("@bitefoundry/sharepoint v{}", env!("CARGO_PKG_VERSION")),
         "mode": if light_mode { "light" } else { "dark" },
-        "width": WIDTH,
-        "height": HEIGHT,
+        "width": cols,
+        "height": rows,
         "bg": theme_rgb(base_tokens.bg_canvas, if light_mode { [248, 250, 252] } else { [22, 25, 37] }),
         "fg": theme_rgb(base_tokens.fg_primary, if light_mode { [30, 36, 51] } else { [226, 230, 243] }),
         "frames": frames,
