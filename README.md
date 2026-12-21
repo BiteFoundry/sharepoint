@@ -15,9 +15,9 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://bitefoundry.dev/assets/demos/sharepoint-dark.avif" type="image/avif">
-  <source media="(prefers-color-scheme: light)" srcset="https://bitefoundry.dev/assets/demos/sharepoint-light.avif" type="image/avif">
-  <img alt="SharePoint &amp; OneDrive TUI Demo" src="https://bitefoundry.dev/assets/demos/sharepoint.gif">
+  <source media="(prefers-color-scheme: dark)" srcset="https://bitefoundry.dev/assets/demos/sharepoint-dark.avif?v=20261221-4" type="image/avif">
+  <source media="(prefers-color-scheme: light)" srcset="https://bitefoundry.dev/assets/demos/sharepoint-light.avif?v=20261221-4" type="image/avif">
+  <img alt="SharePoint &amp; OneDrive TUI Demo" src="https://bitefoundry.dev/assets/demos/sharepoint.gif?v=20261221-4">
 </picture>
 
 </div>
