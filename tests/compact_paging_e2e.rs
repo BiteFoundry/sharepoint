@@ -1698,3 +1698,21 @@ async fn mcp_tool_catalog_and_site_discovery_failure_contract() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn plain_doctor_distinguishes_missing_and_inaccessible_cache() {
+    let profile = tempfile::tempdir().unwrap();
+    let exe = Path::new(env!("CARGO_BIN_EXE_sharepoint"));
+    let client = Client::new(exe, profile.path(), "http://127.0.0.1:1");
+    let plain = client.cli(&["doctor"]).await;
+    assert!(plain.status.success());
+    let text = String::from_utf8(plain.stdout).unwrap();
+    assert!(text.contains("Cache DB: not created yet (initialized on first use)"));
+    assert!(!text.contains("DB open error:"));
+    let data = cli_json(client.cli(&["doctor", "--json"]).await);
+    let path = Path::new(data["db_path"].as_str().unwrap());
+    std::fs::create_dir_all(path).unwrap();
+    let text = String::from_utf8(client.cli(&["doctor"]).await.stdout).unwrap();
+    assert!(text.contains("DB open error:"));
+    assert!(!text.contains("not created yet"));
+}

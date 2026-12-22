@@ -2125,6 +2125,7 @@ async fn drag_selection_persists_after_mouse_up_and_copies_only_on_ctrl_c_or_y()
         &mut app,
         &mut ui
     ));
+    assert!(!ui.force_quit);
     let osc52 = ui.pending_osc52.take().expect("OSC 52 queued on Ctrl+C");
     assert!(osc52.contains("]52;c;"));
     assert!(ui
@@ -3876,4 +3877,141 @@ async fn mouse_move_redraws_only_when_the_hit_target_changes() {
     assert!(super::handle_mouse_move(20, 4, &mut ui), "off every target");
     assert!(!super::handle_mouse_move(30, 6, &mut ui), "empty to empty");
     assert_eq!(ui.hover.pos, Some(Position::new(30, 6)));
+}
+
+#[tokio::test]
+async fn quick_input_failures_restore_only_the_original_target() {
+    use super::{Action, ActiveViewSource, Overlay, UiMsg};
+    use crate::ui::app::QuickInputTarget;
+    let (mut app, mut ui, _) = build_action_test_env();
+    for view in [ActiveViewSource::Recent, ActiveViewSource::SharedWithMe] {
+        app.active_source = view;
+        super::dispatch(Action::OpenNewFolder, &mut app, &mut ui);
+        assert!(ui.overlays.is_empty());
+        assert!(ui
+            .toasts
+            .latest()
+            .unwrap()
+            .message
+            .contains("Switch to a drive"));
+    }
+    let failed = |target| UiMsg::QuickInputFailed {
+        target,
+        value: "Draft".into(),
+        error: "Denied".into(),
+    };
+    app.apply_ui_msg(
+        failed(QuickInputTarget::RenameItem {
+            drive_id: "old".into(),
+            item_id: "original".into(),
+        }),
+        &mut ui,
+    );
+    let Some(Overlay::QuickInput(input)) = ui.overlays.pop() else {
+        panic!()
+    };
+    assert_eq!(input.target_drive_id.as_deref(), Some("old"));
+    assert_eq!(input.target_item_id.as_deref(), Some("original"));
+    assert_eq!(input.value, "Draft");
+    assert_eq!(input.error.as_deref(), Some("Denied"));
+    app.active_source = ActiveViewSource::Drive {
+        drive_id: "d".into(),
+        label: "Library".into(),
+    };
+    let folder_failed = || {
+        failed(QuickInputTarget::CreateFolder {
+            drive_id: "d".into(),
+            parent_id: Some("old".into()),
+        })
+    };
+    app.apply_ui_msg(folder_failed(), &mut ui);
+    assert!(ui.overlays.is_empty());
+    let toast = ui.toasts.latest().unwrap();
+    assert_eq!(toast.level, super::ToastKind::Warning);
+    assert!(toast.message.contains("d/old: Denied"));
+    app.folder_stack.push(("old".into(), "Original".into()));
+    app.apply_ui_msg(folder_failed(), &mut ui);
+    let Some(Overlay::QuickInput(input)) = ui.overlays.pop() else {
+        panic!()
+    };
+    assert_eq!(input.value, "Draft");
+    assert_eq!(input.error.as_deref(), Some("Denied"));
+}
+
+#[tokio::test]
+async fn quit_counts_all_remote_writes_and_prunes_completed_handles() {
+    use super::{Action, ActiveViewSource, Overlay};
+    let (mut app, mut ui, _) = build_action_test_env();
+    app.active_source = ActiveViewSource::Drive {
+        drive_id: "d".into(),
+        label: "Library".into(),
+    };
+    select_only(&mut app, &mut ui, folder("d", "i", "Folder"));
+    // On the current-thread runtime no spawned tasks run before we yield.
+    for action in [
+        Action::UploadClipboardImage,
+        Action::CreateAndCopyShareLink,
+        Action::ExecuteUploadLocalFile("local.txt".into()),
+        Action::CreateFolder {
+            name: "Draft".into(),
+        },
+        Action::RenameItem {
+            drive_id: "d".into(),
+            item_id: "i".into(),
+            new_name: "New".into(),
+        },
+        Action::ExecuteDelete {
+            drive_id: "d".into(),
+            item_id: "i".into(),
+            name: "Folder".into(),
+        },
+        Action::MoveItem {
+            drive_id: "d".into(),
+            item_id: "i".into(),
+            item_name: "Folder".into(),
+            dest_parent_id: "p".into(),
+            dest_label: "Parent".into(),
+        },
+    ] {
+        super::dispatch(action, &mut app, &mut ui);
+    }
+    assert_eq!(app.in_flight_writes.len(), 7);
+    super::dispatch(Action::QuitConfirm, &mut app, &mut ui);
+    let Some(Overlay::Confirm(dialog)) = ui.overlays.pop() else {
+        panic!()
+    };
+    assert!(dialog
+        .spec
+        .summary
+        .starts_with("7 upload/file operation(s) still running. Wait and quit?"));
+    for handle in &app.in_flight_writes {
+        handle.abort();
+    }
+    for handle in &mut app.in_flight_writes {
+        assert!(handle.await.unwrap_err().is_cancelled());
+    }
+    super::dispatch(Action::QuitConfirm, &mut app, &mut ui);
+    assert!(app.in_flight_writes.is_empty());
+    let Some(Overlay::Confirm(dialog)) = ui.overlays.last() else {
+        panic!()
+    };
+    assert_eq!(dialog.spec.summary, "Quit SharePoint / OneDrive TUI?");
+    assert!(super::dispatch(Action::Activate, &mut app, &mut ui));
+    assert!(!ui.force_quit);
+}
+
+#[tokio::test]
+async fn ctrl_c_force_quits_with_or_without_a_leader() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    for leader in [false, true] {
+        let (mut app, mut ui, _) = build_action_test_env();
+        if leader {
+            super::dispatch(super::Action::BeginLeader('g'), &mut app, &mut ui);
+            assert!(ui.leader.is_some());
+        }
+        let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        let action = crate::ui::event::resolve_key_with_leader(key, &mut ui).unwrap();
+        assert!(super::dispatch(action, &mut app, &mut ui));
+        assert!(ui.force_quit);
+    }
 }

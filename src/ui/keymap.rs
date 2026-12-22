@@ -137,7 +137,7 @@ impl Keymap {
         }
 
         // --- Global shortcuts ---
-        map.bind(any, Char('c'), M::CONTROL, Action::Quit);
+        map.bind(any, Char('c'), M::CONTROL, Action::ForceQuit);
         map.bind(any, Char('q'), M::CONTROL, Action::QuitConfirm);
         map.bind(any, Esc, M::NONE, Action::CloseOverlay);
         map.bind(any, Tab, M::NONE, Action::NextFocus);

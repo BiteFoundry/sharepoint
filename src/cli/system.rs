@@ -248,7 +248,9 @@ pub(super) async fn cmd_doctor(
         if let Some(hint) = db_journal_hint {
             println!("DB journal:     {hint}");
         }
-        if let Some(err) = db_open_error {
+        if matches!(db_path.try_exists(), Ok(false)) {
+            println!("Cache DB: not created yet (initialized on first use)");
+        } else if let Some(err) = db_open_error {
             println!("DB open error:  {err}");
         }
         println!(

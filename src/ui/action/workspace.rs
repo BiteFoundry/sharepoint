@@ -281,6 +281,7 @@ fn dispatch_sync_and_updates(action: Action, app: &mut AppState, ui: &mut UiStat
         | Action::MouseZoom { .. }
         | Action::ToggleMouseCapture
         | Action::Quit
+        | Action::ForceQuit
         | Action::QuitConfirm
         | Action::Noop
         | Action::Focus(_)

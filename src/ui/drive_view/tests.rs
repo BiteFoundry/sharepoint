@@ -515,6 +515,10 @@ async fn wired_button_ids_register_in_full_ui_and_dispatch_on_click() {
     )]);
 
     let (mut app, mut ui, _rx) = build_test_app_and_ui();
+    app.active_source = crate::ui::app::ActiveViewSource::Drive {
+        drive_id: "d1".into(),
+        label: "Library".into(),
+    };
     let img_item = DriveItem {
         id: "btn-img-1".into(),
         drive_id: "d1".into(),

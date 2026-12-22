@@ -39,7 +39,7 @@ pub fn resolve_key_with_leader(key: KeyEvent, ui: &mut UiState) -> Option<Action
                 && norm.modifiers.contains(KeyModifiers::CONTROL)
             {
                 ui.leader = None;
-                return Some(Action::Quit);
+                return Some(Action::ForceQuit);
             }
             let has_ctrl_or_alt = norm
                 .modifiers

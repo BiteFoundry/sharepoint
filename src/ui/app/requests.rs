@@ -536,7 +536,7 @@ impl AppState {
         });
     }
 
-    pub fn spawn_upload_clipboard_png(&self) {
+    pub fn spawn_upload_clipboard_png(&mut self) {
         let Some(drive_id) = self.active_drive_id() else {
             let _ = self.ui_tx.send(UiMsg::Toast {
                 message: "Select a OneDrive or SharePoint folder first".into(),
@@ -549,7 +549,7 @@ impl AppState {
         let storage = self.storage.clone();
         let tx = self.ui_tx.clone();
 
-        tokio::spawn(async move {
+        self.spawn_write(async move {
             let png_res = tokio::task::spawn_blocking(read_clipboard_png_bytes).await;
             let bytes = match png_res {
                 Ok(Ok(b)) => b,

@@ -151,7 +151,23 @@ pub enum LocalUploadPreview {
     Image(Arc<[u8]>),
 }
 
+pub enum QuickInputTarget {
+    CreateFolder {
+        drive_id: String,
+        parent_id: Option<String>,
+    },
+    RenameItem {
+        drive_id: String,
+        item_id: String,
+    },
+}
+
 pub enum UiMsg {
+    QuickInputFailed {
+        target: QuickInputTarget,
+        value: String,
+        error: String,
+    },
     BootstrapLoaded {
         my_drive: Option<DriveInfo>,
         sites: Vec<SharePointSite>,
@@ -273,6 +289,7 @@ pub enum UiMsg {
 }
 
 pub struct UiState {
+    pub force_quit: bool,
     pub focus: Focus,
     pub zoomed_pane: Option<Focus>,
     pub leader: Option<LeaderState>,
@@ -364,6 +381,7 @@ impl UiState {
             &crate::config::config_dir(),
         );
         Self {
+            force_quit: false,
             focus: Focus::List,
             zoomed_pane: None,
             leader: None,
@@ -518,6 +536,7 @@ pub(super) struct PendingImageDownload {
 }
 
 pub struct AppState {
+    pub in_flight_writes: Vec<tokio::task::JoinHandle<()>>,
     pub config: AppConfig,
     pub persona: Persona,
     pub auth: AuthManager,
@@ -594,6 +613,18 @@ pub enum LoadMoreOutcome {
 }
 
 impl AppState {
+    pub(crate) fn spawn_write(
+        &mut self,
+        task: impl std::future::Future<Output = ()> + Send + 'static,
+    ) {
+        self.in_flight_writes.push(tokio::spawn(task));
+    }
+
+    pub(crate) fn pending_writes(&mut self) -> usize {
+        self.in_flight_writes.retain(|h| !h.is_finished());
+        self.in_flight_writes.len()
+    }
+
     pub fn new(
         config: AppConfig,
         persona: Persona,
@@ -615,6 +646,7 @@ impl AppState {
             graph,
             storage,
             sync_ctrl,
+            in_flight_writes: Vec::new(),
             ui_tx,
             download_dir,
             me: None,

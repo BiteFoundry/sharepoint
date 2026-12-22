@@ -39,6 +39,7 @@ pub use self::mouse::handle_move as handle_mouse_move;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Quit,
+    ForceQuit,
     QuitConfirm,
     Noop,
 
@@ -222,7 +223,7 @@ pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
     // A committed mouse selection turns Ctrl+C / `y` into copy and Esc into clear.
     if ui.drag_selection.has_selection() {
         match action {
-            Action::Quit | Action::BeginLeader('y') => {
+            Action::ForceQuit | Action::BeginLeader('y') => {
                 mouse::copy_selection(ui);
                 return false;
             }
@@ -234,7 +235,8 @@ pub fn dispatch(action: Action, app: &mut AppState, ui: &mut UiState) -> bool {
         }
     }
 
-    if matches!(action, Action::Quit) {
+    if matches!(action, Action::ForceQuit) {
+        ui.force_quit = true;
         return true;
     }
 
@@ -361,10 +363,11 @@ pub(super) fn dispatch_workspace(action: Action, app: &mut AppState, ui: &mut Ui
     match action {
         Action::Quit => true,
         Action::QuitConfirm => {
-            ui.push_overlay(Overlay::confirm(
-                "Quit SharePoint / OneDrive TUI?",
-                Some(Action::Quit),
-            ));
+            let message = match app.pending_writes() {
+                0 => "Quit SharePoint / OneDrive TUI?".to_string(),
+                n => format!("{n} upload/file operation(s) still running. Wait and quit? (Already-sent remote requests may still complete)"),
+            };
+            ui.push_overlay(Overlay::confirm(message, Some(Action::Quit)));
             false
         }
         Action::Noop => false,

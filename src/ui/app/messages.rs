@@ -12,10 +12,12 @@ use crate::models::{
 use super::super::action::Action;
 use super::super::notification;
 use super::super::overlays::html_preview::HtmlPreviewOverlay;
-use super::super::overlays::Overlay;
+use super::super::overlays::{quick_input::QuickInputOverlay, Overlay};
 use super::super::toast::ToastKind;
 use super::helpers::copy_text_to_clipboard;
-use super::state::{ActiveViewSource, AppState, LocalUploadPreview, UiMsg, UiState};
+use super::state::{
+    ActiveViewSource, AppState, LocalUploadPreview, QuickInputTarget, UiMsg, UiState,
+};
 
 impl AppState {
     pub fn apply_ui_msg(&mut self, msg: UiMsg, ui: &mut UiState) {
@@ -169,6 +171,39 @@ impl AppState {
                         ToastKind::Success,
                     );
                 }
+            }
+            UiMsg::QuickInputFailed {
+                target,
+                value,
+                error,
+            } => {
+                let mut input = match target {
+                    QuickInputTarget::RenameItem { drive_id, item_id } => {
+                        QuickInputOverlay::rename_item(drive_id, item_id, value)
+                    }
+                    QuickInputTarget::CreateFolder {
+                        drive_id,
+                        parent_id,
+                    } => {
+                        if self.active_folder_target()
+                            != Some((drive_id.clone(), parent_id.clone()))
+                        {
+                            let parent = parent_id.as_deref().unwrap_or("root");
+                            return ui.toast(
+                                format!(
+                                    "Could not create '{value}' in {drive_id}/{parent}: {error}"
+                                ),
+                                ToastKind::Warning,
+                            );
+                        }
+                        QuickInputOverlay {
+                            value,
+                            ..QuickInputOverlay::new_folder()
+                        }
+                    }
+                };
+                input.error = Some(error);
+                ui.push_overlay(Overlay::quick_input(input));
             }
             UiMsg::TaskError { label, error } => {
                 let was_loading = self.loading_folder;

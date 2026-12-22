@@ -10,7 +10,7 @@ use crate::ops::{
 };
 use crate::storage::Storage;
 
-use super::super::app::{AppState, LocalUploadPreview, UiMsg, UiState};
+use super::super::app::{AppState, LocalUploadPreview, QuickInputTarget, UiMsg, UiState};
 use super::super::overlays::quick_input::QuickInputOverlay;
 use super::super::overlays::Overlay;
 use super::super::toast::ToastKind;
@@ -44,6 +44,12 @@ pub(super) fn try_dispatch(
         Action::UploadClipboardImage => {
             ui.toast("Reading clipboard image...", ToastKind::Info);
             app.spawn_upload_clipboard_png();
+        }
+        Action::OpenNewFolder if app.active_drive_id().is_none() => {
+            ui.toast(
+                "Switch to a drive or library to create a folder",
+                ToastKind::Warning,
+            );
         }
         Action::OpenNewFolder => {
             ui.push_overlay(Overlay::quick_input(QuickInputOverlay::new_folder()));
@@ -166,7 +172,7 @@ fn tui_upload_options(
 fn handle_execute_upload_local_file(
     local_path: PathBuf,
     overwrite_confirmed: bool,
-    app: &AppState,
+    app: &mut AppState,
     ui: &mut UiState,
 ) {
     let Some(drive_id) = app.active_drive_id() else {
@@ -186,7 +192,7 @@ fn handle_execute_upload_local_file(
         .unwrap_or("file")
         .to_string();
     ui.toast(format!("Uploading {fname}..."), ToastKind::Info);
-    tokio::spawn(async move {
+    app.spawn_write(async move {
         let opts = tui_upload_options(
             &storage,
             &drive_id,
@@ -256,7 +262,7 @@ fn handle_execute_upload_local_file(
     });
 }
 
-fn handle_create_folder(name: String, app: &AppState, ui: &mut UiState) {
+fn handle_create_folder(name: String, app: &mut AppState, ui: &mut UiState) {
     let Some(drive_id) = app.active_drive_id() else {
         ui.toast("No active drive selected", ToastKind::Warning);
         return;
@@ -265,7 +271,7 @@ fn handle_create_folder(name: String, app: &AppState, ui: &mut UiState) {
     let graph = app.graph.clone();
     let storage = app.storage.clone();
     let tx = app.ui_tx.clone();
-    tokio::spawn(async move {
+    app.spawn_write(async move {
         match graph
             .create_folder(&drive_id, parent_id.as_deref(), &name)
             .await
@@ -275,8 +281,12 @@ fn handle_create_folder(name: String, app: &AppState, ui: &mut UiState) {
                 let _ = tx.send(UiMsg::FolderCreated { folder, parent_id });
             }
             Err(err) => {
-                let _ = tx.send(UiMsg::TaskError {
-                    label: "Create folder".into(),
+                let _ = tx.send(UiMsg::QuickInputFailed {
+                    target: QuickInputTarget::CreateFolder {
+                        drive_id,
+                        parent_id,
+                    },
+                    value: name,
                     error: format!("{err:#}"),
                 });
             }
@@ -294,12 +304,12 @@ fn find_raw_item_pair(app: &AppState, drive_id: &str, item_id: &str) -> Option<(
         .map(|it| (it.drive_id.clone(), it.id.clone()))
 }
 
-fn handle_rename_item(drive_id: String, item_id: String, new_name: String, app: &AppState) {
+fn handle_rename_item(drive_id: String, item_id: String, new_name: String, app: &mut AppState) {
     let raw_pair = find_raw_item_pair(app, &drive_id, &item_id);
     let graph = app.graph.clone();
     let storage = app.storage.clone();
     let tx = app.ui_tx.clone();
-    tokio::spawn(async move {
+    app.spawn_write(async move {
         match rename_or_move_item_cached(
             &graph,
             &storage,
@@ -323,8 +333,9 @@ fn handle_rename_item(drive_id: String, item_id: String, new_name: String, app: 
                 let _ = tx.send(UiMsg::ItemRenamed(updated));
             }
             Err(err) => {
-                let _ = tx.send(UiMsg::TaskError {
-                    label: "Rename".into(),
+                let _ = tx.send(UiMsg::QuickInputFailed {
+                    target: QuickInputTarget::RenameItem { drive_id, item_id },
+                    value: new_name,
                     error: format!("{err:#}"),
                 });
             }
@@ -371,7 +382,7 @@ fn handle_move_item(
     let graph = app.graph.clone();
     let storage = app.storage.clone();
     let tx = app.ui_tx.clone();
-    tokio::spawn(async move {
+    app.spawn_write(async move {
         match rename_or_move_item_cached(
             &graph,
             &storage,
@@ -433,12 +444,12 @@ fn handle_confirm_delete_selected(app: &AppState, ui: &mut UiState) {
     }
 }
 
-fn handle_execute_delete(drive_id: String, item_id: String, name: String, app: &AppState) {
+fn handle_execute_delete(drive_id: String, item_id: String, name: String, app: &mut AppState) {
     let raw_pair = find_raw_item_pair(app, &drive_id, &item_id);
     let graph = app.graph.clone();
     let storage = app.storage.clone();
     let tx = app.ui_tx.clone();
-    tokio::spawn(async move {
+    app.spawn_write(async move {
         match graph.delete_item(&drive_id, &item_id).await {
             Ok(()) => {
                 let _ = storage.delete_drive_item(&drive_id, &item_id);
@@ -467,7 +478,7 @@ fn handle_execute_delete(drive_id: String, item_id: String, name: String, app: &
     });
 }
 
-fn handle_create_share_link(app: &AppState, ui: &mut UiState) {
+fn handle_create_share_link(app: &mut AppState, ui: &mut UiState) {
     if let Some(item) = app.active_item() {
         let graph = app.graph.clone();
         let tx = app.ui_tx.clone();
@@ -478,7 +489,7 @@ fn handle_create_share_link(app: &AppState, ui: &mut UiState) {
             format!("Creating share link for {}...", item.name),
             ToastKind::Info,
         );
-        tokio::spawn(async move {
+        app.spawn_write(async move {
             match graph
                 .create_share_link(&did, &iid, "view", "organization", None)
                 .await

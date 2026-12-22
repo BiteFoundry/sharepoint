@@ -15,6 +15,18 @@ use crate::{
     models::DownloadedFile,
 };
 
+async fn flush_download(
+    mut writer: impl tokio::io::AsyncWrite + Unpin,
+    dest_path: &Path,
+) -> Result<()> {
+    if let Err(err) = writer.flush().await {
+        drop(writer);
+        let _ = tokio::fs::remove_file(dest_path).await;
+        return Err(err).context("Failed to flush downloaded file");
+    }
+    Ok(())
+}
+
 impl GraphClient {
     // -----------------------------------------------------------------------
     // Downloads (with explicit redirect Authorization header stripping!)
@@ -289,10 +301,7 @@ impl GraphClient {
             }
             total_written += chunk.len() as u64;
         }
-        writer
-            .flush()
-            .await
-            .context("Failed to flush downloaded file")?;
+        flush_download(writer, &dest_path).await?;
 
         let mime_type = suggested_mime
             .map(str::trim)
@@ -326,4 +335,17 @@ impl GraphClient {
             c_tag: None,
         })
     }
+}
+
+#[tokio::test]
+async fn failed_flush_removes_only_the_partial_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    std::fs::write(&path, b"partial").unwrap();
+    let read_only = tokio::fs::File::open(&path).await.unwrap();
+    let mut writer = tokio::io::BufWriter::new(read_only);
+    writer.write_all(b"buffered").await.unwrap();
+    let err = flush_download(writer, &path).await.unwrap_err();
+    assert_eq!(err.to_string(), "Failed to flush downloaded file");
+    assert!(!path.try_exists().unwrap());
 }

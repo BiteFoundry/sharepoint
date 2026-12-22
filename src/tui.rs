@@ -375,7 +375,9 @@ pub async fn run_tui(
     let mut term_backlog = TermEventBacklog::new();
     let mut pending_batch: VecDeque<CrosstermEvent> = VecDeque::new();
 
+    let mut wait_for_writes = false;
     loop {
+        app.pending_writes();
         if st.pending_resize {
             st.pending_resize = false;
             refresh_cell_px_paused(Some(&event_reader), &guard, || {
@@ -521,6 +523,7 @@ pub async fn run_tui(
                 let before = LayoutSnapshot::capture(&app, &ui);
                 batch.progressed = true;
                 if handle_terminal_event(ev, &mut app, &mut ui, &mut st) {
+                    wait_for_writes = !ui.force_quit;
                     should_quit = true;
                     break;
                 }
@@ -542,6 +545,14 @@ pub async fn run_tui(
         }
     }
 
+    if wait_for_writes {
+        for write in app.in_flight_writes.drain(..) {
+            let _ = write.await;
+        }
+        while let Ok(msg) = ui_rx.try_recv() {
+            app.apply_ui_msg(msg, &mut ui);
+        }
+    }
     event_reader.pause();
     drop(event_reader);
     app.html_server.shutdown();
